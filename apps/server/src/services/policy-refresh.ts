@@ -12,6 +12,17 @@ export async function refreshPolicies(db: PrismaClient, cfg: AppConfig) {
     revision: policyRevision(p), allowedGroups: parseCsvList(p.vpnAllowedGroups),
     roles: parseRoleMap(p.groupRoleMap),
   }]));
+
+  // Provenance sweep (REVIEW-003 №2): sessions issued through a secondary
+  // provider do not survive a rotation or removal of that provider.
+  const sources = new Map(providers(cfg).map(p => [p.oidcIssuerUrl, policyRevision(p)]));
+  const sourced = await db.session.findMany({
+    where: { sourceRevision: { not: null } },
+    select: { id: true, sourceIssuer: true, sourceRevision: true },
+  });
+  const stale = sourced.filter(s => sources.get(s.sourceIssuer ?? "") !== s.sourceRevision).map(s => s.id);
+  if (stale.length > 0) await db.session.deleteMany({ where: { id: { in: stale } } });
+
   let after = 0;
   for (;;) {
     const page = await db.user.findMany({

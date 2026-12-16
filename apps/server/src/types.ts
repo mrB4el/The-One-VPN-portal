@@ -17,6 +17,8 @@ export interface ClaimsView {
   subject: string;
   externalId?: string;
   displayName: string;
+  /** The raw `name` claim, when the IdP actually sent one (never the subject fallback). */
+  name?: string;
   email?: string;
   emailVerified?: boolean;
   authTime?: number;

@@ -33,7 +33,7 @@ export async function createSession(
   db: PrismaClient,
   userId: number,
   ttlSeconds: number,
-  login?: { revision: string; created: boolean; matchedGroup: string | null; alternate?: {issuer:string;subject:string;directoryObjectId:string} },
+  login?: { revision: string; sourceRevision?: string; created: boolean; matchedGroup: string | null; alternate?: {issuer:string;subject:string;directoryObjectId:string} },
 ): Promise<CreatedSession> {
   const id = randomUUID();
   const csrfToken = randomBytes(32).toString("hex");
@@ -42,23 +42,29 @@ export async function createSession(
   const issued = await db.$transaction(async (tx) => {
     // Lock the user row so concurrent admin policy writes cannot race the check.
     const locked = await tx.$queryRaw<
-      (EligibilityFields & {policyRevision: string | null;lastSeenAt: Date | null})[]
-    >`SELECT "lastSeenAt", "policyRevision", "enabledByPolicy", "adminBlocked", "status" FROM "User" WHERE id = ${userId} FOR UPDATE`;
+      (EligibilityFields & {policyRevision: string | null;issuer: string;lastSeenAt: Date | null})[]
+    >`SELECT "lastSeenAt", "policyRevision", "issuer", "enabledByPolicy", "adminBlocked", "status" FROM "User" WHERE id = ${userId} FOR UPDATE`;
 
     const user = locked[0];
     const alternate = login?.alternate;
+    // A stale primary confirmation denies through the common audit path (#7).
+    let confirmed = true;
     if (alternate) {
       const limit = Number(user?.lastSeenAt ?? 0) + ttlSeconds * 1000;
-      if (!user?.lastSeenAt || limit <= Date.now()) return false;
-      expiresAt = new Date(Math.min(+expiresAt,limit));
+      if (!user?.lastSeenAt || limit <= Date.now()) confirmed = false;
+      else expiresAt = new Date(Math.min(+expiresAt,limit));
     }
     const linked = !alternate || !!await tx.externalIdentity.findFirst({where:{
       ...alternate,userId,detachedAt:null,directoryStatus:"ACTIVE",user:{role:"USER",issuer:{not:alternate.issuer}},
     }});
-    const allowed = linked && !!user && isWebEligible(user) && (!login || user.policyRevision === login.revision) &&
+    const allowed = linked && confirmed && !!user && isWebEligible(user) && (!login || user.policyRevision === login.revision) &&
       !directoryVeto(await tx.externalIdentity.findMany({where:{userId},select:directoryFields}));
     if (allowed) {
-      await tx.session.create({ data: { id, userId, csrfToken, expiresAt } });
+      // Provenance (REVIEW-003 №2): which provider issued this session and
+      // its policy revision at issuance, so rotation/removal invalidates it.
+      await tx.session.create({ data: { id, userId, csrfToken, expiresAt,
+        sourceIssuer: login ? (alternate?.issuer ?? user?.issuer ?? null) : null,
+        sourceRevision: login ? (login.sourceRevision ?? login.revision) : null } });
     }
     if (login) {
       await recordAudit(tx, {
@@ -97,8 +103,13 @@ export async function getSession(
     include: { user: {include:{identities:{select:directoryFields}}} },
   });
   if (row === null) return null;
-  const expected = typeof revision === "string" ? revision : revision?.get(row.user.issuer);
-  if ((revision !== undefined && row.user.policyRevision !== expected) ||
+  // Provenance (REVIEW-003 №2): a session inherited from a secondary
+  // provider is validated against that provider's current revision.
+  const sourced = row.sourceRevision !== null && row.sourceIssuer !== null;
+  const expected = typeof revision === "string" ? revision
+    : revision?.get(sourced ? row.sourceIssuer! : row.user.issuer);
+  const stored = sourced ? row.sourceRevision : row.user.policyRevision;
+  if ((revision !== undefined && stored !== expected) ||
       row.expiresAt.getTime() <= Date.now() || !isWebEligible(row.user) || directoryVeto(row.user.identities)) {
     await db.session.deleteMany({ where: { id: sessionId } });
     return null;
@@ -120,6 +131,27 @@ export async function destroySession(
   sessionId: string,
 ): Promise<void> {
   await db.session.deleteMany({ where: { id: sessionId } });
+}
+
+/**
+ * Logout (REVIEW-003 №6): serialize with owner-locked writers (policy
+ * refresh, identity link) by locking the owner row first, then the
+ * session row. Audits only a successful delete, exactly once.
+ */
+export async function logoutSession(
+  db: PrismaClient,
+  sessionId: string,
+  userId: number,
+): Promise<boolean> {
+  return db.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+    const locked = await tx.$queryRaw<{id:string}[]>`SELECT id FROM "Session" WHERE id = ${sessionId}::uuid FOR UPDATE`;
+    const deleted = locked.length > 0 ? await tx.session.deleteMany({ where: { id: sessionId } }) : { count: 0 };
+    if (deleted.count > 0) await recordAudit(tx, {
+      actorType: "user", actorId: String(userId), action: "auth.logout", success: true,
+    });
+    return deleted.count > 0;
+  });
 }
 
 export async function purgeExpiredSessions(db: PrismaClient): Promise<number> {

@@ -21,6 +21,9 @@ async function linked(subject:string) {
     await db.externalIdentity.update({where:{issuer_subject:id},data:{directoryObjectId:subject}});
     await observeIdentity(db,id,"ACTIVE",new Date(),900);
   }
+  // Mirror the binding onto the user before re-login, otherwise the
+  // identity guard in findOrCreateUser rejects the mismatched mapping.
+  await db.user.update({where:{id:userId},data:{externalId:subject}});
   await p.login();
   const revision = policyRevision(cfg);
   await db.user.update({where:{id:userId},data:{policyRevision:revision,lastSeenAt:new Date(),externalId:subject}});

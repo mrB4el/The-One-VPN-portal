@@ -65,7 +65,9 @@ export function resolveRole(
 
 /** Change the domain tag when semantics change, even if env values do not. */
 export function policyRevisions(cfg: AppConfig) {
-  return new Map(providers(cfg).filter(p => !p.linkOnly).map(p => [p.oidcIssuerUrl, policyRevision(p)]));
+  // Every provider — including linkOnly secondaries — so sessions with
+  // provenance (REVIEW-003 №2) can be validated against their source.
+  return new Map(providers(cfg).map(p => [p.oidcIssuerUrl, policyRevision(p)]));
 }
 
 export function policyRevision(cfg: AppConfig | ProviderConfig): string {

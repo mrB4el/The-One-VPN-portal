@@ -7,10 +7,10 @@ import { callbackPath, consumeFlow, storeFlow, FLOW_TTL_SECONDS } from "../auth/
 import {
   createSession,
   getSession,
+  logoutSession,
   csrfMatches,
 } from "../services/session.js";
 import { directoryLogin } from "../services/directory-poll.js";
-import { recordAudit } from "../services/audit.js";
 import { providers, cookieSecure, parseCsvList, parseRoleMap } from "../config.js";
 
 import { linkRoutes } from "./link.js";
@@ -118,7 +118,8 @@ export async function authRoutes(
       }
 
       const session = await createSession(db, outcome.userId, config.sessionTtlSeconds, {
-        revision, alternate:secondary?.alternate, created: outcome.created, matchedGroup: outcome.decision.matchedGroup,
+        revision, sourceRevision: secondary ? policyRevision(selected) : undefined,
+        alternate:secondary?.alternate, created: outcome.created, matchedGroup: outcome.decision.matchedGroup,
       });
       reply.cookie(config.cookieName, session.id, {
         httpOnly: true,
@@ -151,12 +152,8 @@ export async function authRoutes(
       throw new ApiError("CSRF_FAILED", "CSRF token missing or invalid", 403);
     }
 
-    await db.$transaction(async tx => {
-      const deleted = await tx.session.deleteMany({ where: { id: session.sessionId } });
-      if (deleted.count) await recordAudit(tx, {
-        actorType: "user", actorId: String(session.userId), action: "auth.logout", success: true,
-      });
-    });
+    // Serialize with owner-locked writers (REVIEW-003 №6).
+    await logoutSession(db, session.sessionId, session.userId);
 
     reply.clearCookie(config.cookieName, { path: "/" });
     return reply.code(204).send();
