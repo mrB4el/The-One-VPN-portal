@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-16 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `1080ee9` includes hardening; stage 2 + REVIEW-003 fixes in working tree (user owns commit).
+- **Commit status:** `develop` at `bcdd767` — stage 2 + REVIEW-003 fixes committed (user owns commits); working tree clean.
 
 ---
 
@@ -47,8 +47,9 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `oidc.test.ts` | ✅ **16/16 pass** — two signed issuers; bad-signature case now rejected (§4.1 resolved) |
 | Full vitest suite | ✅ **190/190 pass · 18/18 files** (2026-12-16, REVIEW-003 GREEN) |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
-| `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh` passed on isolated PostgreSQL 16 (pre-REVIEW-003; new migration `20261216130000_session_source` applied by test global-setup, compose smoke not re-run yet) |
-| Git | `develop` at `1080ee9` + stage 2 edits + REVIEW-003 fixes (uncommitted; user owns commit) |
+| `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-16: **SMOKE OK**, migrations **7/7**, legacy data preserved, runtime link/unlink + veto, api uid 1000, restart stable |
+| Web SPA | ✅ `apps/web` (Vite 6 + React 19 + TS): `pnpm -r build` exit 0; pages Login/Me/Admin (§19); dev port 5173 = CORS default |
+| Git | `develop` at `bcdd767` (stage 2 + REVIEW-003 fixes); uncommitted: REPORT-001 + PROGRESS + apps/web |
 
 ---
 
@@ -156,8 +157,8 @@ is green (suite 7/7; full suite 69/69). The assertion was **not** weakened.
 - ✅ Docker image, Compose and `prisma migrate status` verified on disposable DB, not the dev database.
 
 ### 4.4 Deliverables not produced
-- **§26 report** (the 8-point format) for the completed stages — not written.
-- **Git commit** — nothing staged/committed.
+- ~~§26 report~~ ✅ written: [REPORT-001.md](REPORT-001.md) (8-point format, stages 1–2).
+- ~~Git commit~~ ✅ `89e7cea` (stage 2 drafts) + `bcdd767` (REVIEW-003 fixes), user-committed.
 - **Shared worker and panel adapters** — admin endpoints create `SyncJob` rows (PENDING), but
   the job-processing worker is not implemented yet.
 
@@ -212,6 +213,10 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-16 — web UI v1**: Скаффолд `apps/web` (Vite 6 + React 19 + TypeScript) в pnpm-workspace: страницы Login / Me / Admin по ТЗ §19, API-клиент с CSRF (токен из `/api/me`, только в памяти), `Idempotency-Key` для resync, честный показ `PENDING`-задач (worker — Phase 2). `tsc --noEmit` и `vite build` exit 0; корневой `pnpm -r build` exit 0. Dev-порт 5173 совпадает с дефолтным `CORS_ORIGIN`. Для операторов: `POST_LOGIN_REDIRECT` должен указывать на SPA (напр. `http://localhost:5173/#/me`). Отдельный `VITE_API_BASE` переопределяет адрес API. Commit — за пользователем.
+
+- **2026-12-16 — ближние шаги**: compose-smoke `--upgrade` перепроверен на актуальном дереве: **SMOKE OK**, миграции **7/7** (включая `session_source`), легаси-данные/назначения/подписки сохранены, runtime link/unlink + directory veto, api uid 1000, рестарт стабилен. Написан §26-отчёт [REPORT-001.md](REPORT-001.md). Коммиты за пользователем: `89e7cea`, `bcdd767`; REPORT-001 + PROGRESS пока не закоммичены.
 
 - **2026-12-16 — REVIEW-003 GREEN**: Исправлены пункты №2 (provenance сессий: `Session.sourceIssuer/sourceRevision`, миграция `20261216130000_session_source`, provenance-aware `getSession`, `policyRevisions` по всем провайдерам, provenance-sweep при рестарте), №3 (Graph `checkMemberGroups` батчами ≤20; неполный ответ/`@odata.nextLink` → fail-closed `UNKNOWN`; `allowedGroups` передаётся graph-клиенту), №5 (отдельный claim `name` — подсказка больше не сравнивает subject с displayName; без `name` → `suggested:false`), №6 (`logoutSession`: блокировка владельца, затем сессии, ровно один аудит), №7 (общий путь аудита отказа в `createSession`, без раннего `return`). Регрессии: +3 (сериализация logout, аудит отказа, подсказка без name). Vitest **190/190 · 18/18**, `tsc` и `build` exit 0. №1 закрыт в `89e7cea`; №4 — известное ограничение (browser), не блокирует. Commit — за пользователем.
 

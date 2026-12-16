@@ -1,0 +1,259 @@
+/**
+ * Typed client for the portal API (§17 contract).
+ *
+ * - The session is an HttpOnly cookie; the browser sends it automatically
+ *   with `credentials: "include"` (same-site in dev: localhost:5173 ->
+ *   localhost:8080, and the backend CORS default already allows the
+ *   frontend origin).
+ * - Mutating endpoints require the `x-csrf-token` header; the token is
+ *   fetched from GET /api/me and kept in memory only — never persisted.
+ * - Error bodies are { error: { code, message, retryable, requestId } }.
+ */
+
+export const API_BASE: string = import.meta.env.VITE_API_BASE ?? "http://localhost:8080";
+
+export class ApiClientError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+    public readonly httpStatus: number,
+    public readonly retryable: boolean,
+    public readonly requestId: string,
+  ) {
+    super(message);
+    this.name = "ApiClientError";
+  }
+}
+
+let csrfToken: string | undefined;
+
+export function setCsrfToken(token: string): void {
+  csrfToken = token;
+}
+
+export function clearCsrfToken(): void {
+  csrfToken = undefined;
+}
+
+interface ErrorBody {
+  error: { code: string; message: string; retryable: boolean; requestId: string };
+}
+
+async function parse(res: Response): Promise<unknown> {
+  const text = await res.text();
+  if (text === "") return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+async function request(
+  path: string,
+  init: RequestInit = {},
+  withCsrf = false,
+): Promise<unknown> {
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    ...(init.headers as Record<string, string> | undefined),
+  };
+  if (init.body !== undefined) headers["Content-Type"] = "application/json";
+  if (withCsrf && csrfToken !== undefined) headers["x-csrf-token"] = csrfToken;
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    credentials: "include",
+    ...init,
+    headers,
+  });
+
+  const body = await parse(res);
+  if (!res.ok) {
+    const err = (body as ErrorBody | null)?.error;
+    if (err !== undefined) {
+      throw new ApiClientError(err.code, err.message, res.status, err.retryable, err.requestId);
+    }
+    throw new ApiClientError("INTERNAL", `HTTP ${res.status}`, res.status, false, "");
+  }
+  return body;
+}
+
+// ---------- /me (§19 user UI) ----------
+
+export interface MeUser {
+  id: number;
+  displayName: string;
+  email: string;
+  role: string;
+  status: string;
+}
+
+export interface MeResponse {
+  user: MeUser;
+  csrfToken: string;
+}
+
+export interface AccessResponse {
+  allowed: boolean;
+  reason: string;
+  matchedGroup?: string;
+  status: string;
+  enabledByPolicy: boolean;
+  lastSeenAt: string;
+  note: string;
+}
+
+export async function getMe(): Promise<MeResponse> {
+  return (await request("/api/me")) as MeResponse;
+}
+
+export async function getAccess(): Promise<AccessResponse> {
+  return (await request("/api/me/access")) as AccessResponse;
+}
+
+// ---------- auth ----------
+
+export function loginUrl(provider?: string): string {
+  const suffix = provider !== undefined && provider !== "default" ? `?provider=${encodeURIComponent(provider)}` : "";
+  return `${API_BASE}/auth/login${suffix}`;
+}
+
+export async function logout(): Promise<void> {
+  await request("/auth/logout", { method: "POST" }, true);
+  clearCsrfToken();
+}
+
+// ---------- admin (§17) ----------
+
+export interface AdminUserRow {
+  id: number;
+  displayName: string;
+  email: string;
+  role: string;
+  status: string;
+  adminBlocked: boolean;
+  enabledByPolicy: boolean;
+  disabledReason: string | null;
+  lastSeenAt: string;
+  groups: string[];
+}
+
+export interface AdminUsersResponse {
+  total: number;
+  users: AdminUserRow[];
+}
+
+export interface BackendUserView {
+  backendId: number;
+  externalResourceId: string;
+  desiredStatus: string;
+  confirmedStatus: string | null;
+  lastSyncedAt: string | null;
+  lastError: string | null;
+}
+
+export interface DeviceView {
+  backendId: number;
+  protocol: string;
+  policy: string;
+  title: string;
+  desiredStatus: string;
+  confirmedStatus: string | null;
+}
+
+export interface JobView {
+  id: number;
+  action: string;
+  status: string;
+  attempts: number;
+  lastError: string | null;
+  createdAt: string;
+}
+
+export interface AdminUserDetail {
+  id: number;
+  issuer: string;
+  subject: string;
+  displayName: string;
+  email: string;
+  role: string;
+  status: string;
+  adminBlocked: boolean;
+  enabledByPolicy: boolean;
+  disabledReason: string | null;
+  lastSeenAt: string;
+  groups: string[];
+  backendUsers: BackendUserView[];
+  devices: DeviceView[];
+  recentJobs: JobView[];
+}
+
+export interface SyncJobRow {
+  id: number;
+  userId: number;
+  backendId: number;
+  action: string;
+  status: string;
+  attempts: number;
+  lastError: string | null;
+  availableAt: string;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface AuditRow {
+  id: number;
+  actorType: string;
+  actorId: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  backendId: number | null;
+  success: boolean;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export async function getAdminUsers(limit = 200, offset = 0): Promise<AdminUsersResponse> {
+  return (await request(`/api/admin/users?limit=${limit}&offset=${offset}`)) as AdminUsersResponse;
+}
+
+export async function getAdminUser(id: number): Promise<AdminUserDetail> {
+  return (await request(`/api/admin/users/${id}`)) as AdminUserDetail;
+}
+
+export async function getAdminJobs(status?: string, limit = 50): Promise<{ jobs: SyncJobRow[] }> {
+  const suffix = status !== undefined ? `&status=${encodeURIComponent(status)}` : "";
+  return (await request(`/api/admin/jobs?limit=${limit}${suffix}`)) as { jobs: SyncJobRow[] };
+}
+
+export async function getAdminAudit(limit = 50): Promise<{ events: AuditRow[] }> {
+  return (await request(`/api/admin/audit?limit=${limit}`)) as { events: AuditRow[] };
+}
+
+export interface ActionResponse {
+  userId: number;
+  status?: string;
+  jobsEnqueued?: number;
+  replayed?: boolean;
+  note?: string;
+}
+
+export async function blockUser(id: number): Promise<ActionResponse> {
+  return (await request(`/api/admin/users/${id}/block`, { method: "POST" }, true)) as ActionResponse;
+}
+
+export async function unblockUser(id: number): Promise<ActionResponse> {
+  return (await request(`/api/admin/users/${id}/unblock`, { method: "POST" }, true)) as ActionResponse;
+}
+
+export async function resyncUser(id: number): Promise<ActionResponse> {
+  // Canonical lower-case UUID, as required by the backend contract.
+  const key = crypto.randomUUID();
+  return (
+    await request(`/api/admin/users/${id}/resync`, {
+      method: "POST",
+      headers: { "Idempotency-Key": key },
+    }, true)
+  ) as ActionResponse;
+}
