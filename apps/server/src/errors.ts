@@ -4,6 +4,7 @@ export type ErrorCode =
   | "FORBIDDEN"
   | "AUTH_FAILED"
   | "NO_VPN_GROUP"
+  | "PROFILE_DISABLED"
   | "IDENTITY_INACTIVE"
   | "LOCALLY_BLOCKED"
   | "SESSION_REQUIRED"

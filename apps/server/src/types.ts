@@ -18,6 +18,8 @@ export interface ClaimsView {
   externalId?: string;
   displayName: string;
   email?: string;
+  emailVerified?: boolean;
+  authTime?: number;
   groups: string[];
   /** Only a complete snapshot may replace stored memberships or grant access. */
   groupsComplete: boolean;

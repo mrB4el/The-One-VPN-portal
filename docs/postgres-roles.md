@@ -20,7 +20,7 @@ Unlike an initdb-only hook, `scripts/postgres-init.sql` runs on populated volume
 
 ## Migration policy
 
-Use `portal_migrator` for deployment, not `migrate dev` (which may require a shadow database). New tables and sequences are private by default. Maintain explicit grants in `scripts/postgres-grants.sql` for both fresh and upgraded databases. Existing `User` grants cover new fields. `AuthFlow` allows SELECT, INSERT and DELETE, not UPDATE. The grant step requires migration `20261216100000_auth_policy`.
+Use `portal_migrator` for deployment, not `migrate dev` (which may require a shadow database). New tables and sequences are private by default. Maintain explicit grants in `scripts/postgres-grants.sql` for both fresh and upgraded databases. Existing `User` grants cover new fields. `AuthFlow` allows SELECT, INSERT and DELETE, not UPDATE. The grant step requires migration `20261216110000_external_identity`. `ExternalIdentity` allows SELECT, INSERT and UPDATE of `directoryObjectId`, `directoryStatus`, `lastAttemptAt`, `checkedAt`, `validUntil`, `detachedAt` only (through migration `20261216123000_identity_link`). Ownership, issuer and subject cannot be rewritten by runtime. See [migration notes](external-identity.md).
 
 `AuditEvent` allows SELECT and INSERT only. Runtime cannot update, delete or truncate audit rows, or delete a `Backend` to trigger the audit foreign key's `SET NULL`. This is not tamper-proof storage against the owner or superuser. `BackendUser` updates are limited to suspension state, version and timestamp. Use separate privileged fixtures for tests that truncate tables or seed backends; do not grant the API those capabilities.
 

@@ -8,7 +8,7 @@ import { getSession, csrfMatches } from "../services/session.js";
 export function makeSessionGuard(
   db: PrismaClient,
   cookieName: string,
-  revision: string,
+  revision: ReadonlyMap<string,string>,
 ) {
   return async function sessionGuard(
     req: FastifyRequest,

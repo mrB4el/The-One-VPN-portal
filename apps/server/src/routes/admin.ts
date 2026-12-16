@@ -1,4 +1,4 @@
-import { policyRevision } from "../services/policy.js";
+import { policyRevisions } from "../services/policy.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { JobStatus } from "@prisma/client";
@@ -60,7 +60,7 @@ export async function adminRoutes(
   deps: AppDeps,
 ): Promise<void> {
   const { config, db } = deps;
-  const sessionGuard = makeSessionGuard(db, config.cookieName, policyRevision(config));
+  const sessionGuard = makeSessionGuard(db, config.cookieName, policyRevisions(config));
   const roleGuard = makeRoleGuard(["OPERATOR", "ADMIN"]);
   const csrfGuard = makeCsrfGuard();
   const readOpts = { preHandler: [sessionGuard, roleGuard] };

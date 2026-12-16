@@ -56,6 +56,7 @@ export interface AppConfig {
   logLevel: string;
   databaseUrl: string;
   publicUrl: string;
+  extraProviders: readonly ProviderConfig[];
   oidcIssuerUrl: string;
   oidcClientId: string;
   oidcClientSecret: string;
@@ -98,7 +99,52 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   for (const [key, value] of Object.entries(parsed.data)) {
     out[toCamelKey(key)] = value;
   }
-  return out as unknown as AppConfig;
+  const cfg = out as unknown as AppConfig;
+  try {
+    const entries = providerSchema.parse(JSON.parse(env.OIDC_EXTRA_PROVIDERS ?? "[]"));
+    const ids = new Set(["default"]);
+    const issuers = new Set([new URL(cfg.oidcIssuerUrl).href]);
+    if (cfg.nodeEnv === "production" && cfg.oidcAllowInsecure) throw new Error();
+    cfg.extraProviders = entries.map(entry => {
+      const url = new URL(entry.issuer);
+      const local = cfg.oidcAllowInsecure && url.protocol === "http:" && url.hostname === "127.0.0.1";
+      if ((!local && url.protocol !== "https:") || url.username || url.password || url.search || url.hash ||
+          ids.has(entry.id) || issuers.has(url.href)) throw new Error();
+      ids.add(entry.id);
+      issuers.add(url.href);
+      const secret = entry.clientSecretRef ? env[entry.clientSecretRef] : "";
+      if (entry.clientSecretRef && !secret?.trim()) throw new Error();
+      return {
+        linkOnly:entry.linkOnly, id: entry.id, oidcIssuerUrl: entry.issuer, oidcClientId: entry.clientId,
+        oidcClientSecret: secret ?? "", oidcScopes: entry.oidcScopes, oidcGroupsClaim: entry.groupsClaim,
+        vpnAllowedGroups: entry.allowedGroups, groupRoleMap: entry.roleMap,
+        publicUrl: cfg.publicUrl, oidcAllowInsecure: !!local,
+      };
+    });
+  } catch {
+    throw new Error("Invalid OIDC_EXTRA_PROVIDERS, secret reference or insecure production OIDC");
+  }
+  return cfg;
+}
+
+const providerSchema = z.array(z.object({
+  id: z.string().regex(/^[a-z][a-z0-9-]{0,47}$/),
+  issuer: z.string().url(), clientId: z.string().trim().min(1),
+  clientSecretRef: z.string().regex(/^OIDC_SECRET_[A-Z0-9_]+$/).optional(),
+  oidcScopes: z.string().refine(v => v.split(/\s+/).includes("openid")).default("openid profile email"),
+  groupsClaim: z.string().trim().min(1).default("groups"),
+  linkOnly: z.boolean().default(false),
+  allowedGroups: z.string().default(""), roleMap: z.string().default(""),
+}).strict()).max(32);
+
+export type ProviderConfig = Pick<AppConfig, "oidcIssuerUrl" | "oidcClientId" | "oidcClientSecret" |
+  "oidcScopes" | "oidcGroupsClaim" | "publicUrl" | "oidcAllowInsecure" | "vpnAllowedGroups" | "groupRoleMap"> & {id:string; linkOnly?:boolean};
+
+export function providers(cfg: AppConfig): ProviderConfig[] {
+  const {oidcIssuerUrl, oidcClientId, oidcClientSecret, oidcScopes, oidcGroupsClaim,
+    publicUrl, oidcAllowInsecure, vpnAllowedGroups, groupRoleMap} = cfg;
+  return [{id:"default", oidcIssuerUrl, oidcClientId, oidcClientSecret, oidcScopes, oidcGroupsClaim,
+    publicUrl, oidcAllowInsecure, vpnAllowedGroups, groupRoleMap}, ...cfg.extraProviders];
 }
 
 export function parseCsvList(value: string): string[] {

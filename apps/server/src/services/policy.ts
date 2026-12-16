@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import type { AppConfig } from "../config.js";
+import { providers, type ProviderConfig, type AppConfig } from "../config.js";
 import type { Role } from "../types.js";
 
 export type PolicyReason =
+  | "PROFILE_DISABLED"
   | "IDENTITY_INACTIVE"
   | "NO_VPN_GROUP"
   | "LOCALLY_BLOCKED"
@@ -63,7 +64,11 @@ export function resolveRole(
 }
 
 /** Change the domain tag when semantics change, even if env values do not. */
-export function policyRevision(cfg: AppConfig): string {
+export function policyRevisions(cfg: AppConfig) {
+  return new Map(providers(cfg).filter(p => !p.linkOnly).map(p => [p.oidcIssuerUrl, policyRevision(p)]));
+}
+
+export function policyRevision(cfg: AppConfig | ProviderConfig): string {
   const hash = (values: string[]) => createHash("sha256").update(JSON.stringify(values)).digest("hex");
   const source = hash(["claims-v1", cfg.oidcIssuerUrl, cfg.oidcClientId, cfg.oidcGroupsClaim, cfg.oidcScopes]);
   return `${source}:${hash(["policy-v1", cfg.vpnAllowedGroups, cfg.groupRoleMap])}`;

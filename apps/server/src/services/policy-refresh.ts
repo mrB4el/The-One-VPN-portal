@@ -1,5 +1,6 @@
+import { directoryFields, directoryVeto } from "./directory-status.js";
 import type { PrismaClient } from "@prisma/client";
-import { type AppConfig, parseCsvList, parseRoleMap } from "../config.js";
+import { type AppConfig, providers, parseCsvList, parseRoleMap } from "../config.js";
 import { evaluateAccess, policyRevision, resolveRole } from "./policy.js";
 import { enqueueSuspensions } from "./outbox.js";
 import { recordAudit } from "./audit.js";
@@ -7,26 +8,30 @@ import { isWebEligible } from "./session.js";
 
 /** Before listen. Never reactivate denied users from a stored snapshot. */
 export async function refreshPolicies(db: PrismaClient, cfg: AppConfig) {
-  const revision = policyRevision(cfg);
-  const allowedGroups = parseCsvList(cfg.vpnAllowedGroups);
-  const roles = parseRoleMap(cfg.groupRoleMap);
+  const policies = new Map(providers(cfg).filter(p => !p.linkOnly).map(p => [p.oidcIssuerUrl, {
+    revision: policyRevision(p), allowedGroups: parseCsvList(p.vpnAllowedGroups),
+    roles: parseRoleMap(p.groupRoleMap),
+  }]));
   let after = 0;
   for (;;) {
     const page = await db.user.findMany({
-      where: { id: { gt: after }, enabledByPolicy: true,
-        OR: [{policyRevision: null}, {policyRevision: {not: revision}}] },
-      select: {id: true}, take: 100, orderBy: {id: "asc"},
+      where: { id: { gt: after }, enabledByPolicy: true },
+      select: {id: true, issuer: true, policyRevision: true}, take: 100, orderBy: {id: "asc"},
     });
     if (!page.length) return;
-    for (const {id} of page) {
+    for (const {id, issuer, policyRevision: stored} of page) {
       after = id;
+      const policy = policies.get(issuer);
+      if (policy && stored === policy.revision) continue;
+      const {revision, allowedGroups, roles} = policy ?? {revision:null, allowedGroups:[], roles:{}};
       await db.$transaction(async tx => {
         await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
         const user = await tx.user.findUnique({where: {id}, include: {
-          groups: {where: {group: {providerId: cfg.oidcIssuerUrl}}, include: {group: true}},
+          identities: {select:directoryFields},
+          groups: {where: {group: {providerId: issuer}}, include: {group: true}},
         }});
-        if (!user?.enabledByPolicy || user.policyRevision === revision) return;
-        const trusted = isWebEligible(user) && user.issuer === cfg.oidcIssuerUrl &&
+        if (!user?.enabledByPolicy || (policy && user.policyRevision === revision)) return;
+        const trusted = !directoryVeto(user.identities) && revision !== null && isWebEligible(user) && user.issuer === issuer &&
           user.policyRevision !== null && /^[a-f0-9]{64}:[a-f0-9]{64}$/.test(user.policyRevision) &&
           user.policyRevision.split(":")[0] === revision.split(":")[0];
         const groups = user.groups.map(link => link.group.name);

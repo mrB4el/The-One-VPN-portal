@@ -1,16 +1,20 @@
-import { policyRevision } from "../services/policy.js";
+import { createOidcRegistry } from "../providers/oidc/registry.js";
+import { policyRevision, policyRevisions } from "../services/policy.js";
 import type { FastifyInstance } from "fastify";
 import type { AppDeps } from "../app.js";
 import { ApiError, type ErrorCode } from "../errors.js";
-import { consumeFlow, storeFlow, FLOW_TTL_SECONDS } from "../auth/flow.js";
+import { callbackPath, consumeFlow, storeFlow, FLOW_TTL_SECONDS } from "../auth/flow.js";
 import {
   createSession,
   getSession,
   csrfMatches,
 } from "../services/session.js";
-import { findOrCreateUser } from "../services/identity.js";
+import { directoryLogin } from "../services/directory-poll.js";
 import { recordAudit } from "../services/audit.js";
-import { cookieSecure, parseCsvList, parseRoleMap } from "../config.js";
+import { providers, cookieSecure, parseCsvList, parseRoleMap } from "../config.js";
+
+import { linkRoutes } from "./link.js";
+import { alternateLogin } from "../services/link.js";
 
 const FLOW_COOKIE = "portal_flow";
 
@@ -22,15 +26,23 @@ export async function authRoutes(
   app: FastifyInstance,
   deps: AppDeps,
 ): Promise<void> {
-  const { config, db, oidc, logger } = deps;
+  const { config, db, logger } = deps;
+  const entries = providers(config).map(p => ({...p,directoryKind:deps.directories?.clients.get(p.oidcIssuerUrl)?.kind}));
+  const registry = createOidcRegistry(entries.map(p => ({id:p.id, kind:"generic", config:p})), logger);
+  const service = (id: string) => id === "default" && deps.oidc ? deps.oidc : registry.get(id);
+  const linkCallback = linkRoutes(app,deps,service);
+  const revisions = policyRevisions(config);
   const strictRateLimit = { max: config.rateLimitStrictMax };
 
   app.get(
     "/auth/login",
     { config: { rateLimit: strictRateLimit } },
-    async (_req, reply) => {
-      const { authorizationUrl, flow } = await oidc.beginLogin();
-      reply.cookie(FLOW_COOKIE, await storeFlow(db, config, flow), {
+    async (req, reply) => {
+      const { provider = "default" } = req.query as {provider?: unknown};
+      const selected = entries.find(p => p.id === provider);
+      if (!selected) throw new ApiError("INVALID_REQUEST", "Unknown identity provider", 400);
+      const { authorizationUrl, flow } = await service(selected.id).beginLogin();
+      reply.cookie(FLOW_COOKIE, await storeFlow(db, selected, flow), {
         httpOnly: true,
         secure: cookieSecure(config),
         sameSite: "lax",
@@ -41,13 +53,13 @@ export async function authRoutes(
     },
   );
 
-  app.get(
-    "/auth/callback",
+  for (const selected of entries) app.get(
+    callbackPath(selected.id),
     { config: { rateLimit: strictRateLimit } },
     async (req, reply) => {
       const raw = req.cookies[FLOW_COOKIE];
       reply.clearCookie(FLOW_COOKIE, { path: "/", secure: cookieSecure(config) });
-      const flow = await consumeFlow(db, config, raw);
+      const flow = await consumeFlow(db, selected, raw);
       if (!flow) {
         throw new ApiError("AUTH_FAILED", "Login flow expired or missing", 403);
       }
@@ -67,7 +79,8 @@ export async function authRoutes(
       }
       let claims;
       try {
-        claims = await oidc.completeLogin(flow, params);
+        claims = await service(selected.id).completeLogin(flow, params);
+        if (claims.issuer !== selected.oidcIssuerUrl) throw new Error("Issuer mismatch");
       } catch {
         logger.error(
           { requestId: req.id },
@@ -76,14 +89,20 @@ export async function authRoutes(
         throw new ApiError("AUTH_FAILED", "OIDC token validation failed", 403);
       }
 
-      const revision = policyRevision(config);
-      const outcome = await findOrCreateUser(db, claims, {
+      if (flow.link) return linkCallback(req,reply,flow,claims);
+      const revision = policyRevision(selected.linkOnly ? entries[0]! : selected);
+      const secondary = selected.linkOnly ? await alternateLogin(db,deps.directories,claims,config.oidcIssuerUrl,revision) : undefined;
+      const outcome = secondary ?? await directoryLogin(db, claims, {
         revision,
         login: true,
-        allowedGroups: parseCsvList(config.vpnAllowedGroups),
-        roleMap: parseRoleMap(config.groupRoleMap),
-      });
+        allowedGroups: parseCsvList(selected.vpnAllowedGroups),
+        roleMap: parseRoleMap(selected.groupRoleMap),
+      }, deps.directories);
 
+      if (outcome.decision.reason === "PROFILE_DISABLED") {
+        reply.clearCookie(config.cookieName, { path:"/", secure:cookieSecure(config) });
+        throw new ApiError("PROFILE_DISABLED", "Profile disabled", 403);
+      }
       if (!outcome.decision.allowed) {
         const code =
           outcome.decision.reason === "IDENTITY_INACTIVE"
@@ -99,13 +118,13 @@ export async function authRoutes(
       }
 
       const session = await createSession(db, outcome.userId, config.sessionTtlSeconds, {
-        revision, created: outcome.created, matchedGroup: outcome.decision.matchedGroup,
+        revision, alternate:secondary?.alternate, created: outcome.created, matchedGroup: outcome.decision.matchedGroup,
       });
       reply.cookie(config.cookieName, session.id, {
         httpOnly: true,
         secure: cookieSecure(config),
         sameSite: "lax",
-        maxAge: config.sessionTtlSeconds,
+        maxAge: Math.max(1,Math.ceil((+session.expiresAt-Date.now())/1000)),
         path: "/",
       });
       reply.redirect(config.postLoginRedirect, 302);
@@ -119,7 +138,7 @@ export async function authRoutes(
       return reply.code(204).send();
     }
 
-    const session = await getSession(db, raw, policyRevision(config));
+    const session = await getSession(db, raw, revisions);
     if (session === null) {
       reply.clearCookie(config.cookieName, { path: "/" });
       return reply.code(204).send();

@@ -50,6 +50,7 @@ model User {
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 
+  identities  ExternalIdentity[]
   sessions    Session[]
   groups      UserGroup[]
   backendUsers BackendUser[]
@@ -58,6 +59,33 @@ model User {
 
   @@unique([issuer, subject])
   @@index([email])
+}
+
+// User.issuer/subject remain the policy authority during the transition.
+enum DirectoryStatus {
+  UNMANAGED
+  UNKNOWN
+  ACTIVE
+  DISABLED
+  DELETED
+}
+
+model ExternalIdentity {
+  detachedAt        DateTime?
+  issuer            String
+  subject           String
+  userId            Int
+  directoryObjectId String?
+  directoryStatus   DirectoryStatus @default(UNMANAGED)
+  lastAttemptAt     DateTime?
+  checkedAt         DateTime?
+  validUntil        DateTime?
+  createdAt         DateTime @default(now())
+  user              User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([validUntil])
+  @@id([issuer, subject])
+  @@unique([userId, issuer])
 }
 
 model Group {
@@ -207,6 +235,7 @@ model Session {
 }
 
 model AuthFlow {
+  linkContext  Json?
   id           String   @id
   issuer       String
   clientId     String

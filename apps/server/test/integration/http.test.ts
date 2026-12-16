@@ -61,6 +61,7 @@ function fakeOidc(): OidcService {
           groups: ["vpn-users"],
         };
       }
+      if (code === "alternate") return {...base,subject:"alt-sub",displayName:"Alt",groups:["vpn-users"]};
       if (code === "pending") return { ...base, subject: "sub-pending", displayName: "Pending", groups: ["vpn-users"] };
       if (code === "allow-1") {
         return {
@@ -117,6 +118,7 @@ async function seedUser(
       issuer: ISSUER,
       subject,
       displayName: `Seeded ${subject}`,
+      identities: { create: { issuer: ISSUER, subject } },
       role,
       status: "ACTIVE",
       enabledByPolicy: true,
@@ -763,6 +765,21 @@ async function loginAuditCase(code: string) {
   const handle = login.cookies.find(c => c.name === "portal_flow")!.value;
   return app.inject({url:`/auth/callback?state=state-http-test&code=${code}`, headers:{cookie:`portal_flow=${handle}`}});
 }
+
+it("returns only disabled status on a verified alternate login, without issuing a session", async () => {
+  const {observeIdentity} = await import("../../src/services/directory-status.js");
+  const owner = await db.user.create({data:{issuer:"https://other.invalid",subject:"main-sub",displayName:"private",
+    identities:{create:[{issuer:"https://other.invalid",subject:"main-sub"},{issuer:ISSUER,subject:"alt-sub"}]}}});
+  await observeIdentity(db,{issuer:"https://other.invalid",subject:"main-sub"},"DISABLED",new Date(),900);
+  const res = await loginAuditCase("alternate");
+  expect(res.statusCode).toBe(403);
+  expect(res.json().error.code).toBe("PROFILE_DISABLED");
+  expect(res.body).not.toContain("private");
+  expect(res.body).not.toContain("other.invalid");
+  expect(res.cookies.some(c => c.name === cfg.cookieName && c.value)).toBe(false);
+  expect(await db.session.count({where:{userId:owner.id}})).toBe(0);
+  expect(await db.user.count({where:{subject:"alt-sub"}})).toBe(0);
+});
 
 it("does not audit login success while revocation is pending", async () => {
   const {userId} = await seedUser("sub-pending", "USER");

@@ -1,8 +1,13 @@
 import * as client from "openid-client";
 import type { Logger } from "pino";
-import type { AppConfig } from "../config.js";
-import type { ClaimsView } from "../types.js";
-import type { CallbackFlow, OidcFlow, OidcService } from "./flow.js";
+import type { AppConfig } from "../../config.js";
+import type { ClaimsView } from "../../types.js";
+import { callbackPath } from "../../auth/flow.js";
+import type { CallbackFlow, OidcFlow, OidcService } from "../../auth/flow.js";
+
+export type OidcConfig = Pick<AppConfig, "oidcIssuerUrl" | "oidcClientId" | "oidcClientSecret" |
+  "oidcAllowInsecure" | "oidcGroupsClaim" | "oidcScopes" | "publicUrl"> & {id?: string; directoryKind?: "authentik" | "graph"};
+import { objectId } from "../directory/client.js";
 
 /**
  * OIDC Authorization Code + PKCE service (openid-client v6).
@@ -16,7 +21,7 @@ import type { CallbackFlow, OidcFlow, OidcService } from "./flow.js";
  * Plaintext-HTTP IdP communication is possible only through the explicit
  * OIDC_ALLOW_INSECURE opt-in; the default stays HTTPS-only (§16).
  */
-export function createOidcService(cfg: AppConfig, logger: Logger): OidcService {
+export function createOidcService(cfg: OidcConfig, logger: Logger): OidcService {
   let configurationPromise: Promise<client.Configuration> | null = null;
 
   async function getConfiguration(): Promise<client.Configuration> {
@@ -74,7 +79,7 @@ export function createOidcService(cfg: AppConfig, logger: Logger): OidcService {
   }
 
   return {
-    async beginLogin(): Promise<{ authorizationUrl: string; flow: OidcFlow }> {
+    async beginLogin(fresh = false): Promise<{ authorizationUrl: string; flow: OidcFlow }> {
       const config = await getConfiguration();
 
       const state = client.randomState();
@@ -82,11 +87,12 @@ export function createOidcService(cfg: AppConfig, logger: Logger): OidcService {
       const codeVerifier = client.randomPKCECodeVerifier();
       const codeChallenge = await client.calculatePKCECodeChallenge(codeVerifier);
 
-      const redirectUri = new URL("/auth/callback", cfg.publicUrl).toString();
+      const redirectUri = new URL(callbackPath(cfg.id), cfg.publicUrl).toString();
 
       const authorizationUrl = client.buildAuthorizationUrl(config, {
         redirect_uri: redirectUri,
         scope: cfg.oidcScopes,
+        ...(fresh && {prompt:"login",max_age:"0"}),
         state,
         nonce,
         code_challenge: codeChallenge,
@@ -166,7 +172,10 @@ export function createOidcService(cfg: AppConfig, logger: Logger): OidcService {
           ? idToken.email
           : undefined;
 
-      return { issuer, subject, displayName, email, groups, groupsComplete: complete === true, active };
+      const externalId = cfg.directoryKind ? objectId(cfg.directoryKind,
+        cfg.directoryKind === "graph" ? idToken.oid : idToken.ak_pk) : undefined;
+      return { issuer, subject, externalId, emailVerified:idToken.email_verified === true,
+        authTime:typeof idToken.auth_time === "number" ? idToken.auth_time : undefined, displayName, email, groups, groupsComplete: complete === true, active };
     },
   };
 }

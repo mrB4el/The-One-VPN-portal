@@ -1,3 +1,4 @@
+import { directoryFields, directoryVeto } from "./directory-status.js";
 import { ApiError } from "../errors.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { ClaimsView, Role } from "../types.js";
@@ -28,7 +29,7 @@ export interface IdentityOutcome {
 export async function findOrCreateUser(
   db: PrismaClient,
   claims: ClaimsView,
-  opts: { allowedGroups: string[]; roleMap: Record<string, Role>; revision?: string; login?: boolean },
+  opts: { allowedGroups: string[]; roleMap: Record<string, Role>; revision?: string; login?: boolean; requireDirectory?: boolean },
 ): Promise<IdentityOutcome> {
   // Fail-closed on incomplete snapshots: role and policy only ever
   // see the normalized (deduped, sorted) group list, or [] when the
@@ -43,12 +44,40 @@ export async function findOrCreateUser(
     // same row lock; READ COMMITTED refreshes the snapshot after each wait.
     const key = JSON.stringify([claims.issuer, claims.subject]);
     await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${key}::text, 0))`;
-    await tx.$queryRaw`SELECT id FROM "User" WHERE issuer = ${claims.issuer} AND subject = ${claims.subject} FOR UPDATE`;
-    const existing = await tx.user.findFirst({
-      where: { issuer: claims.issuer, subject: claims.subject },
-    });
+    const issuer_subject = { issuer: claims.issuer, subject: claims.subject };
+    const mapping = await tx.externalIdentity.findUnique({ where: { issuer_subject } });
+    // During the expand phase only the authoritative identity may log in.
+    // Never adopt a missing mapping or overwrite a different account's policy.
+    if (mapping) {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${mapping.userId} FOR UPDATE`;
+    }
+    const existing = mapping
+      ? await tx.user.findUniqueOrThrow({ where: { id: mapping.userId }, include:{identities:{select:directoryFields}} })
+      : null;
+    const enrolling = opts.requireDirectory && (!mapping || mapping.directoryStatus === "UNMANAGED");
+    if (enrolling && mapping) {
+      await tx.externalIdentity.updateMany({where:{...issuer_subject,userId:mapping.userId,directoryStatus:"UNMANAGED"},
+        data:{directoryStatus:"UNKNOWN"}});
+    }
+    const veto = (existing && directoryVeto(existing.identities)) || (enrolling ? "DIRECTORY_STALE" : null);
+    // Alternate login may report a veto, never change the owner's policy or roles.
+    if (existing && opts.login && existing.issuer !== claims.issuer && veto &&
+        !await tx.user.findUnique({where:{issuer_subject},select:{id:true}}) &&
+        await tx.externalIdentity.findFirst({where:{userId:existing.id,issuer:existing.issuer,subject:existing.subject}})) {
+      await recordAudit(tx,{actorType:"user",actorId:String(existing.id),targetType:"user",
+        targetId:String(existing.id),action:"auth.login.denied",success:false,metadata:{reason:veto}});
+      return { userId:existing.id, created:false, role:"USER" as const,
+        decision:{allowed:false,reason:"PROFILE_DISABLED" as const,matchedGroup:null} };
+    }
+    if ((!mapping && await tx.user.findUnique({ where: { issuer_subject }, select: { id: true } })) ||
+        (existing && (existing.issuer !== claims.issuer || existing.subject !== claims.subject ||
+          existing.externalId !== mapping?.directoryObjectId))) {
+      throw new ApiError("CONFLICT", "Identity mapping requires review", 409);
+    }
 
-    const decision = evaluateAccess({
+    const decision: PolicyDecision = veto
+      ? {allowed:false, reason:"PROFILE_DISABLED", matchedGroup:null}
+      : evaluateAccess({
       claims: { groups, active: claims.active },
       adminBlocked: existing?.adminBlocked ?? false,
       allowedGroups: opts.allowedGroups,
@@ -62,7 +91,7 @@ export async function findOrCreateUser(
           metadata: { created, reason: decision.reason, matchedGroup: decision.matchedGroup },
         });
       }
-      return { userId, created, decision, role };
+      return { userId, created, decision, role: veto ? "USER" as const : role };
     }
 
     if (existing === null) {
@@ -71,13 +100,15 @@ export async function findOrCreateUser(
           issuer: claims.issuer,
           subject: claims.subject,
           externalId: claims.externalId ?? null,
+          identities: { create: { ...issuer_subject, directoryObjectId: claims.externalId ?? null,
+            directoryStatus: opts.requireDirectory ? "UNKNOWN" : "UNMANAGED" } },
           displayName: claims.displayName,
           email: claims.email ?? null,
-          role,
+          role: veto ? "USER" : role,
           policyRevision: opts.revision ?? null,
           enabledByPolicy: decision.allowed,
           status: decision.allowed ? "PROVISIONING" : "DISABLED",
-          disabledReason: decision.reason,
+          disabledReason: veto ?? decision.reason,
           lastSeenAt: new Date(),
         },
       });
@@ -105,6 +136,16 @@ export async function findOrCreateUser(
       return finish(user.id, true);
     }
 
+    if (claims.externalId !== undefined && claims.externalId !== existing.externalId) {
+      if (existing.externalId !== null) {
+        throw new ApiError("CONFLICT", "Directory binding requires review", 409);
+      }
+      await tx.externalIdentity.update({
+        where: { issuer_subject, userId: existing.id },
+        data: { directoryObjectId: claims.externalId },
+      });
+    }
+
     // Existing user: refresh display attributes + re-evaluate policy.
     const displayChanged =
       existing.displayName !== claims.displayName ||
@@ -115,14 +156,14 @@ export async function findOrCreateUser(
     const nextStatus = existing.adminBlocked
       ? "BLOCKED"
       : !decision.allowed
-        ? "DISABLED"
+        ? (existing.status === "REVOKE_PENDING" ? "REVOKE_PENDING" : "DISABLED")
         : existing.status === "ACTIVE" || existing.status === "REVOKE_PENDING"
           ? existing.status
           : "PROVISIONING";
 
     const disabledReason = existing.adminBlocked
       ? "admin.block"
-      : decision.reason;
+      : veto ?? decision.reason;
 
     // Never overwrite a concurrent administrative block with stale login data.
     const user = await tx.user.update({
@@ -131,7 +172,7 @@ export async function findOrCreateUser(
         displayName: claims.displayName,
         email: claims.email ?? null,
         externalId: claims.externalId ?? existing.externalId,
-        role,
+        role: veto ? "USER" : role,
         policyRevision: opts.revision ?? null,
         enabledByPolicy: decision.allowed,
         status: nextStatus,

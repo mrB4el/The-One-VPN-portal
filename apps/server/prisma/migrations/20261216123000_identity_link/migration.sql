@@ -1,0 +1,4 @@
+BEGIN;
+ALTER TABLE "AuthFlow" ADD COLUMN "linkContext" JSONB;
+ALTER TABLE "ExternalIdentity" ADD COLUMN "detachedAt" TIMESTAMP(3);
+COMMIT;
