@@ -97,6 +97,14 @@ async function startFakeIdp(): Promise<FakeIdp> {
             token = await sign(claims, pair.privateKey);
           } else if (code === "nogroups") {
             token = await sign({ ...claims, groups: [] }, pair.privateKey);
+          } else if (code === "missing") {
+            token = await sign({ ...claims, groups: undefined }, pair.privateKey);
+          } else if (code === "mixed") {
+            token = await sign({ ...claims, groups: ["vpn-users", 42] }, pair.privateKey);
+          } else if (code === "overage") {
+            token = await sign({ ...claims, _claim_names: { groups: "src1" } }, pair.privateKey);
+          } else if (code === "hasgroups") {
+            token = await sign({ ...claims, hasgroups: true }, pair.privateKey);
           } else if (code === "wrongnonce") {
             token = await sign({ ...claims, nonce: "not-the-flow-nonce" }, pair.privateKey);
           } else if (code === "expired") {
@@ -199,7 +207,7 @@ describe("oidc service (fake AS over plaintext HTTP)", () => {
     expect(claims.active).toBe(true);
   });
 
-  it("normalises a missing groups claim to an empty list", async () => {
+  it("treats an explicit empty list as complete", async () => {
     const service = makeService();
     const { flow } = await service.beginLogin();
     idp.setNonce(flow.nonce);
@@ -207,6 +215,16 @@ describe("oidc service (fake AS over plaintext HTTP)", () => {
       code: "nogroups",
       state: flow.state,
     });
+    expect(claims.groups).toEqual([]);
+    expect(claims.groupsComplete).toBe(true);
+  });
+
+  it.each(["missing", "mixed", "overage", "hasgroups"])("does not trust %s groups", async (code) => {
+    const service = makeService();
+    const { flow } = await service.beginLogin();
+    idp.setNonce(flow.nonce);
+    const claims = await service.completeLogin(flow, { code, state: flow.state });
+    expect(claims.groupsComplete).toBe(false);
     expect(claims.groups).toEqual([]);
   });
 

@@ -19,6 +19,8 @@ export interface ClaimsView {
   displayName: string;
   email?: string;
   groups: string[];
+  /** Only a complete snapshot may replace stored memberships or grant access. */
+  groupsComplete: boolean;
   active: boolean;
 }
 

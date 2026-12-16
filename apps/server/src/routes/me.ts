@@ -48,22 +48,18 @@ export async function meRoutes(
         throw new ApiError("SESSION_REQUIRED", "Authentication required", 401);
       }
 
-      const memberships = await deps.db.userGroup.findMany({
-        where: { userId },
-        include: { group: true },
+      const user = await deps.db.user.findUnique({
+        where: { id: userId },
+        include: { groups: { include: { group: true } } },
       });
-      const groups = memberships.map((m) => m.group.name);
-
-      const user = await deps.db.user.findUnique({ where: { id: userId } });
       if (user === null) {
         throw new ApiError("USER_NOT_FOUND", "User not found", 404);
       }
-
+      const groups = user.groups
+        .filter(({ group }) => group.providerId === user.issuer)
+        .map(({ group }) => group.name);
       const decision = evaluateAccess({
-        // IdP-side freshness (active flag, group removals) is verified by
-        // SCIM/polling + reconciliation (Phase 4); here we evaluate the
-        // locally known state.
-        claims: { groups, active: true },
+        claims: { groups, active: user.enabledByPolicy },
         adminBlocked: user.adminBlocked,
         allowedGroups: parseCsvList(deps.config.vpnAllowedGroups),
       });
@@ -76,7 +72,7 @@ export async function meRoutes(
         enabledByPolicy: user.enabledByPolicy,
         lastSeenAt: user.lastSeenAt,
         note:
-          "IdP freshness is verified by reconciliation; local state may lag between syncs",
+          "Based on the last local identity check, not a live directory lookup",
       };
     },
   );

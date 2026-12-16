@@ -41,7 +41,7 @@ export function redactMetadata(value: unknown, depth = 0): unknown {
  * there is no update/delete path by design.
  */
 export async function recordAudit(
-  db: PrismaClient,
+  db: Pick<PrismaClient, "auditEvent">,
   input: AuditInput,
 ): Promise<void> {
   await db.auditEvent.create({

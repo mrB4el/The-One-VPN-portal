@@ -7,9 +7,9 @@ import {
   purgeExpiredSessions,
 } from "../../src/services/session.js";
 
-const DATABASE_URL =
-  process.env.DATABASE_URL ??
-  "postgresql://portal:***@127.0.0.1:5432/portal?schema=public";
+import { testDatabaseUrl } from "../database.js";
+
+const DATABASE_URL = testDatabaseUrl(process.env);
 
 const db = new PrismaClient({ datasourceUrl: DATABASE_URL });
 
@@ -21,6 +21,7 @@ async function makeUser(subject: string): Promise<number> {
       displayName: "Session Tester",
       role: "USER",
       status: "PROVISIONING",
+      enabledByPolicy: true,
     },
   });
   return user.id;
@@ -69,5 +70,43 @@ describe("sessions — DB-backed, TTL-enforced", () => {
     expect(purged).toBeGreaterThanOrEqual(1);
     const remaining = await db.session.count({ where: { userId } });
     expect(remaining).toBe(1);
+  });
+});
+
+describe("sessions — policy & block enforcement (SEC-002)", () => {
+  it("getSession returns null after the user is disabled by policy", async () => {
+    const userId = await makeUser("sub-session-policy");
+    const session = await createSession(db, userId, 3600);
+    await db.user.update({ where: { id: userId }, data: { enabledByPolicy: false } });
+    expect(await getSession(db, session.id)).toBeNull();
+  });
+
+  it("getSession returns null for an adminBlocked user", async () => {
+    const userId = await makeUser("sub-session-blocked");
+    const session = await createSession(db, userId, 3600);
+    await db.user.update({ where: { id: userId }, data: { adminBlocked: true } });
+    expect(await getSession(db, session.id)).toBeNull();
+  });
+
+  const revokedStatuses = ["DISABLED", "BLOCKED", "REVOKE_PENDING", "FAILED"] as const;
+  for (const status of revokedStatuses) {
+    it(`getSession returns null when user status is ${status}`, async () => {
+      const userId = await makeUser(`sub-session-status-${status}`);
+      const session = await createSession(db, userId, 3600);
+      await db.user.update({ where: { id: userId }, data: { status } });
+      expect(await getSession(db, session.id)).toBeNull();
+    });
+  }
+
+  it("createSession rejects a user already denied by policy", async () => {
+    const userId = await makeUser("sub-session-deny-create");
+    await db.user.update({ where: { id: userId }, data: { enabledByPolicy: false } });
+    await expect(createSession(db, userId, 3600)).rejects.toThrow();
+  });
+
+  it("createSession rejects an adminBlocked user", async () => {
+    const userId = await makeUser("sub-session-blocked-create");
+    await db.user.update({ where: { id: userId }, data: { adminBlocked: true } });
+    await expect(createSession(db, userId, 3600)).rejects.toThrow();
   });
 });

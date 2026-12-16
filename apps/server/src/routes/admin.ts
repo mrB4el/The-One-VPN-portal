@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
 import type { AppDeps } from "../app.js";
 import { ApiError } from "../errors.js";
 import {
@@ -7,9 +7,27 @@ import {
   makeRoleGuard,
   makeCsrfGuard,
 } from "../plugins/session-guard.js";
-import { evaluateAccess } from "../services/policy.js";
+import { enqueueSuspensions } from "../services/outbox.js";
 import { recordAudit } from "../services/audit.js";
-import { parseCsvList, parseRoleMap } from "../config.js";
+
+const uuidSchema = z.string().uuid();
+
+/**
+ * Canonical lower-case UUID from the Idempotency-Key header.
+ * Anything else (missing, malformed, upper-case) is a 400.
+ */
+function parseRequestId(header: string | undefined): string {
+  const raw = header ?? "";
+  const parsed = uuidSchema.safeParse(raw);
+  if (!parsed.success || raw !== raw.toLowerCase()) {
+    throw new ApiError(
+      "INVALID_REQUEST",
+      "Idempotency-Key header must be a canonical lower-case UUID",
+      400,
+    );
+  }
+  return parsed.data;
+}
 
 function clampInt(
   value: string | undefined,
@@ -186,65 +204,38 @@ export async function adminRoutes(
     writeOpts,
     async (req) => {
       const id = parseId((req.params as Record<string, string>).id ?? "");
-      const user = await db.user.findUnique({ where: { id } });
-      if (user === null) {
-        throw new ApiError("USER_NOT_FOUND", "User not found", 404);
-      }
-
-      // Local block is recorded immediately (§13.1); backend revoke jobs
-      // are enqueued and executed by the worker (Phase 2).
-      await db.user.update({
-        where: { id },
-        data: {
-          adminBlocked: true,
-          status: "BLOCKED",
-          enabledByPolicy: false,
-          disabledReason: "admin.block",
-        },
-      });
-
-      const backends = await db.backend.findMany({ where: { enabled: true } });
-      let jobsEnqueued = 0;
-      for (const backend of backends) {
-        // Deterministic idempotency key: repeated block clicks never
-        // duplicate a pending revoke job.
-        const key = `admin-block:${id}:${backend.id}`;
-        const existing = await db.syncJob.findFirst({
-          where: { idempotencyKey: key, status: "PENDING" },
+      return db.$transaction(async (tx) => {
+        // Take the user row lock first, as in session issuance and identity sync.
+        const changed = await tx.user.updateMany({
+          where: { id },
+          data: {
+            adminBlocked: true,
+            status: "BLOCKED",
+            enabledByPolicy: false,
+            disabledReason: "admin.block",
+          },
         });
-        if (existing === null) {
-          await db.syncJob.create({
-            data: {
-              userId: id,
-              backendId: backend.id,
-              action: "suspend",
-              idempotencyKey: key,
-              payloadJson: {},
-            },
-          });
-          jobsEnqueued += 1;
-        }
-      }
-
-      await recordAudit(db, {
-        actorType: req.user?.role === "ADMIN" ? "admin" : "operator",
-        actorId: String(req.user?.id ?? "unknown"),
-        action: "admin.user.block",
-        targetType: "user",
-        targetId: String(id),
-        success: true,
-        metadata: { jobsEnqueued, backendsEnabled: backends.length },
+        if (!changed.count) throw new ApiError("USER_NOT_FOUND", "User not found", 404);
+        await tx.session.deleteMany({ where: { userId: id } });
+        const summary = await enqueueSuspensions(tx, id);
+        await recordAudit(tx, {
+          actorType: req.user?.role === "ADMIN" ? "admin" : "operator",
+          actorId: String(req.user?.id ?? "unknown"),
+          action: "admin.user.block",
+          targetType: "user",
+          targetId: String(id),
+          success: true,
+          metadata: summary,
+        });
+        return {
+          userId: id,
+          status: "BLOCKED",
+          jobsEnqueued: summary.jobsEnqueued,
+          note: summary.assignments === 0
+            ? "No backend assignments recorded"
+            : "Local block only; this response does not confirm VPN termination",
+        };
       });
-
-      return {
-        userId: id,
-        status: "BLOCKED",
-        jobsEnqueued,
-        note:
-          backends.length === 0
-            ? "No backends configured yet — nothing to revoke on the backend side"
-            : undefined,
-      };
     },
   );
 
@@ -253,74 +244,34 @@ export async function adminRoutes(
     writeOpts,
     async (req) => {
       const id = parseId((req.params as Record<string, string>).id ?? "");
-      const user = await db.user.findUnique({
-        where: { id },
-        include: { groups: { include: { group: true } } },
-      });
-      if (user === null) {
-        throw new ApiError("USER_NOT_FOUND", "User not found", 404);
-      }
+      // Removing an admin hold is not a new identity assertion.
+      return db.$transaction(async (tx) => {
+        const [user] = await tx.$queryRaw<Array<{ adminBlocked: boolean; status: string }>>`
+          SELECT "adminBlocked", status FROM "User" WHERE id = ${id} FOR UPDATE`;
+        if (!user) throw new ApiError("USER_NOT_FOUND", "User not found", 404);
+        if (!user.adminBlocked) return { userId: id, status: user.status, jobsEnqueued: 0 };
 
-      const groups = user.groups.map((g) => g.group.name);
-      const decision = evaluateAccess({
-        claims: { groups, active: true },
-        adminBlocked: false,
-        allowedGroups: parseCsvList(config.vpnAllowedGroups),
-      });
-
-      const nextStatus = decision.allowed ? "PROVISIONING" : "DISABLED";
-      await db.user.update({
-        where: { id },
-        data: {
-          adminBlocked: false,
-          status: nextStatus,
-          enabledByPolicy: decision.allowed,
-          disabledReason: decision.reason,
-        },
-      });
-
-      // Resume jobs for backends that currently hold a suspended state.
-      const suspended = await db.backendUser.findMany({
-        where: { userId: id, desiredStatus: "disabled" },
-        include: { backend: true },
-      });
-      let jobsEnqueued = 0;
-      for (const row of suspended) {
-        if (!row.backend.enabled) continue;
-        const key = `admin-unblock:${id}:${row.backendId}`;
-        const existing = await db.syncJob.findFirst({
-          where: { idempotencyKey: key, status: "PENDING" },
+        await tx.user.update({
+          where: { id },
+          data: {
+            adminBlocked: false,
+            enabledByPolicy: false,
+            status: "DISABLED",
+            disabledReason: "REAUTH_REQUIRED",
+          },
         });
-        if (existing === null) {
-          await db.syncJob.create({
-            data: {
-              userId: id,
-              backendId: row.backendId,
-              action: "resume",
-              idempotencyKey: key,
-              payloadJson: {},
-            },
-          });
-          jobsEnqueued += 1;
-        }
-      }
-
-      await recordAudit(db, {
-        actorType: req.user?.role === "ADMIN" ? "admin" : "operator",
-        actorId: String(req.user?.id ?? "unknown"),
-        action: "admin.user.unblock",
-        targetType: "user",
-        targetId: String(id),
-        success: true,
-        metadata: {
-          statusFrom: user.status,
-          statusTo: nextStatus,
-          jobsEnqueued,
-          matchedGroup: decision.matchedGroup,
-        },
+        await tx.session.deleteMany({ where: { userId: id } });
+        await recordAudit(tx, {
+          actorType: req.user?.role === "ADMIN" ? "admin" : "operator",
+          actorId: String(req.user?.id ?? "unknown"),
+          action: "admin.user.unblock",
+          targetType: "user",
+          targetId: String(id),
+          success: true,
+          metadata: { statusFrom: user.status, statusTo: "DISABLED", reason: "REAUTH_REQUIRED", jobsEnqueued: 0 },
+        });
+        return { userId: id, status: "DISABLED", jobsEnqueued: 0 };
       });
-
-      return { userId: id, status: nextStatus, jobsEnqueued };
     },
   );
 
@@ -329,44 +280,66 @@ export async function adminRoutes(
     writeOpts,
     async (req) => {
       const id = parseId((req.params as Record<string, string>).id ?? "");
-      const user = await db.user.findUnique({ where: { id } });
-      if (user === null) {
-        throw new ApiError("USER_NOT_FOUND", "User not found", 404);
-      }
+      const requestId = parseRequestId(
+        req.headers["idempotency-key"] as string | undefined,
+      );
 
-      const backends = await db.backend.findMany({ where: { enabled: true } });
-      let jobsEnqueued = 0;
-      for (const backend of backends) {
-        await db.syncJob.create({
-          data: {
-            userId: id,
-            backendId: backend.id,
-            action: "resync",
-            idempotencyKey: `resync:${id}:${backend.id}:${randomUUID()}`,
-            payloadJson: {},
-          },
+      return db.$transaction(async (tx) => {
+        // Lock the target user so concurrent resyncs with the same
+        // requestId serialize on the receipt insert.
+        const [locked] = await tx.$queryRaw<Array<{ id: number }>>`
+          SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+        if (!locked) {
+          throw new ApiError("USER_NOT_FOUND", "User not found", 404);
+        }
+
+        // Receipt first: a replay of the same requestId enqueues nothing
+        // and writes no extra audit.
+        const receipts = await tx.resyncReceipt.createMany({
+          data: [{ userId: id, requestId }],
+          skipDuplicates: true,
         });
-        jobsEnqueued += 1;
-      }
+        if (receipts.count === 0) {
+          return { userId: id, jobsEnqueued: 0, replayed: true };
+        }
 
-      await recordAudit(db, {
-        actorType: req.user?.role === "ADMIN" ? "admin" : "operator",
-        actorId: String(req.user?.id ?? "unknown"),
-        action: "admin.user.resync",
-        targetType: "user",
-        targetId: String(id),
-        success: true,
-        metadata: { jobsEnqueued, backendsEnabled: backends.length },
+        // Only backends this user is assigned to AND that are enabled.
+        const assignments = await tx.backendUser.findMany({
+          where: { userId: id, backend: { enabled: true } },
+        });
+
+        const jobsEnqueued = assignments.length;
+        if (jobsEnqueued > 0) {
+          await tx.syncJob.createMany({
+            data: assignments.map((row) => ({
+              userId: id,
+              backendId: row.backendId,
+              action: "resync",
+              idempotencyKey: `resync:${id}:${row.backendId}:${requestId}`,
+              payloadJson: { version: row.version, assignmentId: row.id },
+            })),
+          });
+        }
+
+        await recordAudit(tx, {
+          actorType: req.user?.role === "ADMIN" ? "admin" : "operator",
+          actorId: String(req.user?.id ?? "unknown"),
+          action: "admin.user.resync",
+          targetType: "user",
+          targetId: String(id),
+          success: true,
+          metadata: { requestId, jobsEnqueued },
+        });
+
+        return {
+          userId: id,
+          jobsEnqueued,
+          note:
+            jobsEnqueued === 0
+              ? "No enabled backend assignments; retry with a new key after assignment"
+              : undefined,
+        };
       });
-
-      return {
-        userId: id,
-        jobsEnqueued,
-        note:
-          backends.length === 0
-            ? "No backends configured yet — jobs will be created once adapters are registered"
-            : undefined,
-      };
     },
   );
 

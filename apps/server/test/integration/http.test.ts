@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import pino from "pino";
 import type { FastifyInstance } from "fastify";
@@ -8,9 +8,9 @@ import { encodeFlow, type OidcFlow, type OidcService } from "../../src/auth/flow
 import { createSession } from "../../src/services/session.js";
 import type { ClaimsView } from "../../src/types.js";
 
-const DATABASE_URL =
-  process.env.DATABASE_URL ??
-  "postgresql://***@127.0.0.1:5432/portal?schema=public";
+import { testDatabaseUrl } from "../database.js";
+
+const DATABASE_URL = testDatabaseUrl(process.env);
 const ISSUER = "https://idp.example.test";
 
 let db: PrismaClient;
@@ -44,6 +44,7 @@ function fakeOidc(): OidcService {
         displayName: "",
         email: undefined,
         groups: [],
+        groupsComplete: true,
         active: true,
       };
       if (code === "allow-1") {
@@ -103,6 +104,7 @@ async function seedUser(
       displayName: `Seeded ${subject}`,
       role,
       status: "ACTIVE",
+      enabledByPolicy: true,
     },
   });
   const session = await createSession(db, user.id, cfg.sessionTtlSeconds);
@@ -299,6 +301,17 @@ describe("admin API (RBAC §5, §16)", () => {
     expect(ok.statusCode).toBe(200);
   });
 
+  it("does not grant access from a foreign issuer with an identically named group", async () => {
+    const { userId, sessionId } = await seedUser("sub-http-foreign", "USER");
+    const group = await db.group.create({ data: { providerId: "https://foreign.invalid", name: "vpn-users" } });
+    await db.userGroup.create({ data: { userId, groupId: group.id } });
+    const response = await app.inject({
+      method: "GET", url: "/api/me/access", cookies: { [cfg.cookieName]: sessionId },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ allowed: false, matchedGroup: null });
+  });
+
   it("blocking requires a CSRF token and takes effect immediately", async () => {
     const admin = await seedUser("sub-http-admin-blocker", "ADMIN");
 
@@ -319,6 +332,10 @@ describe("admin API (RBAC §5, §16)", () => {
     });
     expect(target).not.toBeNull();
 
+    // A second session created BEFORE the block must also be revoked.
+    await createSession(db, target!.id, cfg.sessionTtlSeconds);
+    expect(await db.session.count({ where: { userId: target!.id } })).toBeGreaterThanOrEqual(2);
+
     const adminMe = await app.inject({
       method: "GET",
       url: "/api/me",
@@ -334,29 +351,51 @@ describe("admin API (RBAC §5, §16)", () => {
     expect(noCsrf.statusCode).toBe(403);
     expect(noCsrf.json().error.code).toBe("CSRF_FAILED");
 
-    const blocked = await app.inject({
-      method: "POST",
-      url: `/api/admin/users/${target?.id}/block`,
-      headers: {
-        cookie: `${cfg.cookieName}=${admin.sessionId}`,
-        "x-csrf-token": csrf,
-      },
-    });
+    // Either issuance wins and block revokes it, or block wins and issuance fails.
+    const [blocked] = await Promise.all([
+      app.inject({
+        method: "POST",
+        url: `/api/admin/users/${target?.id}/block`,
+        headers: {
+          cookie: `${cfg.cookieName}=${admin.sessionId}`,
+          "x-csrf-token": csrf,
+        },
+      }),
+      createSession(db, target!.id, cfg.sessionTtlSeconds).catch((err) => {
+        expect(err).toMatchObject({ code: "FORBIDDEN", httpStatus: 403 });
+      }),
+    ]);
     expect(blocked.statusCode).toBe(200);
 
     const reloaded = await db.user.findUnique({ where: { id: target?.id ?? -1 } });
     expect(reloaded?.adminBlocked).toBe(true);
 
-    // §27 at the API level: the blocked user's access is refused.
+    // §27 at the API level: blocking revokes every session of the target —
+    // the old cookie is refused with 401, not merely marked un-allowed.
     const access = await app.inject({
       method: "GET",
       url: "/api/me/access",
       headers: { cookie: `${cfg.cookieName}=${targetSession}` },
     });
-    expect(access.statusCode).toBe(200);
-    expect(access.json().allowed).toBe(false);
-    expect(access.json().reason).toBe("LOCALLY_BLOCKED");
+    expect(access.statusCode).toBe(401);
 
+    // The second, pre-block session is gone too: no target sessions remain.
+    const remaining = await db.session.count({ where: { userId: target?.id ?? -1 } });
+    expect(remaining).toBe(0);
+
+    // The admin's own session is unaffected by blocking a user.
+    const adminAfter = await app.inject({
+      method: "GET",
+      url: "/api/me",
+      headers: { cookie: `${cfg.cookieName}=${admin.sessionId}` },
+    });
+    expect(adminAfter.statusCode).toBe(200);
+
+    const backend = await db.backend.create({ data: {
+      kind: "test", name: "sec004", baseUrl: "https://example.invalid", credentialsRef: "test-ref",
+    } });
+    const userId = target!.id;
+    await db.backendUser.create({ data: { userId, backendId: backend.id, desiredStatus: "disabled" } });
     const unblocked = await app.inject({
       method: "POST",
       url: `/api/admin/users/${target?.id}/unblock`,
@@ -366,11 +405,31 @@ describe("admin API (RBAC §5, §16)", () => {
       },
     });
     expect(unblocked.statusCode).toBe(200);
+    expect(await db.syncJob.count({ where: { userId, action: "resume" } })).toBe(0);
+    expect(unblocked.json()).toMatchObject({ status: "DISABLED", jobsEnqueued: 0 });
+    expect(await db.user.findUnique({ where: { id: userId } })).toMatchObject({
+      adminBlocked: false, enabledByPolicy: false,
+    });
+    await expect(createSession(db, userId, 60)).rejects.toMatchObject({ httpStatus: 403 });
 
+    const stale = await app.inject({
+      method: "GET", url: "/api/me",
+      headers: { cookie: `${cfg.cookieName}=${targetSession}` },
+    });
+    expect(stale.statusCode).toBe(401);
+    // Unblocking does not resurrect the old session.
+    const login = await app.inject({ method: "GET", url: "/auth/login" });
+    const flow = login.cookies.find(c => c.name === flowName)!;
+    const callback = await app.inject({
+      method: "GET", url: "/auth/callback?code=allow-1&state=state-http-test",
+      cookies: { [flowName!]: flow.value },
+    });
+    expect(callback.statusCode).toBe(302);
+    const freshSession = callback.cookies.find(c => c.name === cfg.cookieName)!;
     const accessAfter = await app.inject({
       method: "GET",
       url: "/api/me/access",
-      headers: { cookie: `${cfg.cookieName}=${targetSession}` },
+      headers: { cookie: `${cfg.cookieName}=${freshSession.value}` },
     });
     expect(accessAfter.json().allowed).toBe(true);
   });
@@ -435,5 +494,128 @@ describe("logout", () => {
     });
     expect(after.statusCode).toBe(401);
     expect(after.json().error.code).toBe("SESSION_EXPIRED");
+  });
+});
+
+describe("SEC-005/006 block enqueue & resync idempotency", () => {
+  let adminSession: string;
+  let csrf: string;
+  let userId: number;
+  let assignedId: number;
+  let unassignedId: number;
+
+  const blockUser = () =>
+    app.inject({
+      method: "POST",
+      url: `/api/admin/users/${userId}/block`,
+      headers: { cookie: `${cfg.cookieName}=${adminSession}`, "x-csrf-token": csrf },
+    });
+
+  const resync = (key?: string) =>
+    app.inject({
+      method: "POST",
+      url: `/api/admin/users/${userId}/resync`,
+      headers: {
+        cookie: `${cfg.cookieName}=${adminSession}`,
+        "x-csrf-token": csrf,
+        ...(key === undefined ? {} : { "idempotency-key": key }),
+      },
+    });
+
+  beforeAll(async () => {
+    const admin = await seedUser("sub-sec005-admin", "ADMIN");
+    adminSession = admin.sessionId;
+    const me = await app.inject({
+      method: "GET",
+      url: "/api/me",
+      headers: { cookie: `${cfg.cookieName}=${adminSession}` },
+    });
+    csrf = me.json().csrfToken as string;
+
+    const [a, b] = await Promise.all([
+      db.backend.create({ data: { kind: "test", name: "sec005-assigned", baseUrl: "https://a.invalid", credentialsRef: "ref-a" } }),
+      db.backend.create({ data: { kind: "test", name: "sec005-unassigned", baseUrl: "https://b.invalid", credentialsRef: "ref-b" } }),
+    ]);
+    assignedId = a.id;
+    unassignedId = b.id;
+  });
+
+  beforeEach(async () => {
+    userId = (await seedUser(`sec005-${crypto.randomUUID()}`, "USER")).userId;
+    await db.backendUser.create({ data: { userId, backendId: assignedId, desiredStatus: "enabled" } });
+  });
+
+  it("concurrent blocks enqueue one suspend only for the assigned backend", async () => {
+    const [r1, r2] = await Promise.all([blockUser(), blockUser()]);
+    expect(r1.statusCode).toBe(200);
+    expect(r2.statusCode).toBe(200);
+    expect(r1.json().jobsEnqueued + r2.json().jobsEnqueued).toBe(1);
+    const jobs = await db.syncJob.findMany({ where: { userId } });
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({ backendId: assignedId, action: "suspend", status: "PENDING" });
+    expect(await db.syncJob.count({ where: { userId, backendId: unassignedId } })).toBe(0);
+    const row = await db.backendUser.findFirst({ where: { userId, backendId: assignedId } });
+    expect(row).toMatchObject({ desiredStatus: "disabled", version: 1, confirmedStatus: null });
+    expect(await db.user.findUnique({ where: { id: userId } })).toMatchObject({ adminBlocked: true });
+  });
+
+  it("re-blocking after the job is DONE enqueues nothing new", async () => {
+    expect((await blockUser()).statusCode).toBe(200);
+    await db.syncJob.updateMany({ where: { userId }, data: { status: "DONE" } });
+    const r = await blockUser();
+    expect(r.statusCode).toBe(200);
+    expect(r.json().jobsEnqueued).toBe(0);
+    expect(await db.syncJob.count({ where: { userId } })).toBe(1);
+  });
+
+  it("a new desired-status transition bumps version and enqueues a distinct job", async () => {
+    expect((await blockUser()).statusCode).toBe(200);
+    await db.backendUser.updateMany({ where: { userId, backendId: assignedId }, data: { desiredStatus: "enabled", version: 2 } });
+    await db.user.update({ where: { id: userId }, data: { adminBlocked: false } });
+    const r = await blockUser();
+    expect(r.statusCode).toBe(200);
+    expect(r.json().jobsEnqueued).toBe(1);
+    const row = await db.backendUser.findFirst({ where: { userId, backendId: assignedId } });
+    expect(row).toMatchObject({ desiredStatus: "disabled", version: 3 });
+    const jobs = await db.syncJob.findMany({ where: { userId }, orderBy: { id: "asc" } });
+    expect(jobs).toHaveLength(2);
+    expect(jobs[1]!.idempotencyKey).not.toBe(jobs[0]!.idempotencyKey);
+    expect(jobs[0]!.status).toBe("SUPERSEDED");
+    expect(jobs[1]!.payloadJson).toMatchObject({ version: 3 });
+    expect(jobs[1]!.action).toBe("suspend");
+  });
+
+  it("rolls back sessions, block and jobs together if audit persistence fails", async () => {
+    // Disposable test DB only. Reject the audit insert at the end of the transaction.
+    await db.$executeRaw`ALTER TABLE "AuditEvent" ADD CONSTRAINT test_reject_block
+      CHECK (action <> 'admin.user.block') NOT VALID`;
+    try {
+      expect((await blockUser()).statusCode).toBe(500);
+      expect(await db.user.findUnique({ where: { id: userId } })).toMatchObject({ adminBlocked: false });
+      expect(await db.session.count({ where: { userId } })).toBe(1);
+      expect(await db.syncJob.count({ where: { userId } })).toBe(0);
+      expect(await db.backendUser.findFirst({ where: { userId } })).toMatchObject({ version: 0, desiredStatus: "enabled" });
+    } finally {
+      await db.$executeRaw`ALTER TABLE "AuditEvent" DROP CONSTRAINT test_reject_block`;
+    }
+  });
+
+  it("resync requires a UUID Idempotency-Key and dedupes by it", async () => {
+    const missing = await resync();
+    expect(missing.statusCode).toBe(400);
+    const key = crypto.randomUUID();
+    expect((await resync("invalid")).statusCode).toBe(400);
+    const pair = await Promise.all([resync(key), resync(key)]);
+    expect(pair.map(r => r.statusCode)).toEqual([200, 200]);
+    expect(pair.map(r => r.json().jobsEnqueued).sort()).toEqual([0, 1]);
+    await db.backendUser.create({ data: { userId, backendId: unassignedId } });
+    const second = await resync(key);
+    expect(second.statusCode).toBe(200);
+    expect(second.json()).toMatchObject({ jobsEnqueued: 0, replayed: true });
+    expect(await db.auditEvent.count({ where: {
+      targetId: String(userId), action: "admin.user.resync",
+    } })).toBe(1);
+    expect(await db.syncJob.count({ where: { userId, backendId: unassignedId } })).toBe(0);
+    expect(await db.syncJob.count({ where: { userId, backendId: assignedId, action: "resync" } })).toBe(1);
   });
 });

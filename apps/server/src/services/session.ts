@@ -1,10 +1,30 @@
 import { randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
+import { ApiError } from "../errors.js";
 
 export interface CreatedSession {
   id: string;
   csrfToken: string;
   expiresAt: Date;
+}
+
+/** Fields required for web eligibility checks (SEC-002 shared helper). */
+export interface EligibilityFields {
+  enabledByPolicy: boolean;
+  adminBlocked: boolean;
+  status: string;
+}
+
+/**
+ * A user may hold web sessions only when policy-enabled, not admin-blocked,
+ * and in an active or provisioning lifecycle state.
+ */
+export function isWebEligible(u: EligibilityFields): boolean {
+  return (
+    u.enabledByPolicy &&
+    !u.adminBlocked &&
+    (u.status === "ACTIVE" || u.status === "PROVISIONING")
+  );
 }
 
 export async function createSession(
@@ -15,9 +35,23 @@ export async function createSession(
   const id = randomUUID();
   const csrfToken = randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
-  await db.session.create({
-    data: { id, userId, csrfToken, expiresAt },
+
+  await db.$transaction(async (tx) => {
+    // Lock the user row so concurrent admin policy writes cannot race the check.
+    const locked = await tx.$queryRaw<
+      EligibilityFields[]
+    >`SELECT "enabledByPolicy", "adminBlocked", "status" FROM "User" WHERE id = ${userId} FOR UPDATE`;
+
+    const user = locked[0];
+    if (!user || !isWebEligible(user)) {
+      throw new ApiError("FORBIDDEN", "Session not allowed", 403);
+    }
+
+    await tx.session.create({
+      data: { id, userId, csrfToken, expiresAt },
+    });
   });
+
   return { id, csrfToken, expiresAt };
 }
 
@@ -42,7 +76,7 @@ export async function getSession(
     include: { user: true },
   });
   if (row === null) return null;
-  if (row.expiresAt.getTime() <= Date.now()) {
+  if (row.expiresAt.getTime() <= Date.now() || !isWebEligible(row.user)) {
     await db.session.deleteMany({ where: { id: sessionId } });
     return null;
   }

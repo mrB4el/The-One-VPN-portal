@@ -139,12 +139,18 @@ export function createOidcService(cfg: AppConfig, logger: Logger): OidcService {
         throw new Error("ID token is missing the `iss` claim");
       }
 
-      const rawGroups = (idToken as Record<string, unknown>)[cfg.oidcGroupsClaim];
-      const groups = Array.isArray(rawGroups)
-        ? rawGroups.filter((g): g is string => typeof g === "string")
-        : typeof rawGroups === "string"
-          ? [rawGroups]
-          : [];
+      const token = idToken as Record<string, unknown>;
+      const key = cfg.oidcGroupsClaim;
+      const raw = token[key];
+      const names = token._claim_names;
+      const overage = token.hasgroups === true ||
+        (typeof names === "object" && names !== null && Object.hasOwn(names, key));
+      const list: unknown[] | undefined = Array.isArray(raw)
+        ? raw : typeof raw === "string" ? [raw] : undefined;
+      const complete = !overage && list?.every(
+        (value): value is string => typeof value === "string" && value.trim().length > 0,
+      );
+      const groups = complete && list ? list : [];
 
       // A freshly validated ID token implies an active identity; deactivation
       // and removals are handled by reconciliation (Phase 4), not here.
@@ -160,7 +166,7 @@ export function createOidcService(cfg: AppConfig, logger: Logger): OidcService {
           ? idToken.email
           : undefined;
 
-      return { issuer, subject, displayName, email, groups, active };
+      return { issuer, subject, displayName, email, groups, groupsComplete: complete === true, active };
     },
   };
 }
