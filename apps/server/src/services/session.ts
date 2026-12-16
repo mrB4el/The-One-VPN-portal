@@ -1,3 +1,4 @@
+import { directoryFields, directoryVeto } from "./directory-status.js";
 import { recordAudit } from "./audit.js";
 import { randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
@@ -32,20 +33,30 @@ export async function createSession(
   db: PrismaClient,
   userId: number,
   ttlSeconds: number,
-  login?: { revision: string; created: boolean; matchedGroup: string | null },
+  login?: { revision: string; created: boolean; matchedGroup: string | null; alternate?: {issuer:string;subject:string;directoryObjectId:string} },
 ): Promise<CreatedSession> {
   const id = randomUUID();
   const csrfToken = randomBytes(32).toString("hex");
-  const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
+  let expiresAt = new Date(Date.now() + ttlSeconds * 1000);
 
   const issued = await db.$transaction(async (tx) => {
     // Lock the user row so concurrent admin policy writes cannot race the check.
     const locked = await tx.$queryRaw<
-      (EligibilityFields & {policyRevision: string | null})[]
-    >`SELECT "policyRevision", "enabledByPolicy", "adminBlocked", "status" FROM "User" WHERE id = ${userId} FOR UPDATE`;
+      (EligibilityFields & {policyRevision: string | null;lastSeenAt: Date | null})[]
+    >`SELECT "lastSeenAt", "policyRevision", "enabledByPolicy", "adminBlocked", "status" FROM "User" WHERE id = ${userId} FOR UPDATE`;
 
     const user = locked[0];
-    const allowed = !!user && isWebEligible(user) && (!login || user.policyRevision === login.revision);
+    const alternate = login?.alternate;
+    if (alternate) {
+      const limit = Number(user?.lastSeenAt ?? 0) + ttlSeconds * 1000;
+      if (!user?.lastSeenAt || limit <= Date.now()) return false;
+      expiresAt = new Date(Math.min(+expiresAt,limit));
+    }
+    const linked = !alternate || !!await tx.externalIdentity.findFirst({where:{
+      ...alternate,userId,detachedAt:null,directoryStatus:"ACTIVE",user:{role:"USER",issuer:{not:alternate.issuer}},
+    }});
+    const allowed = linked && !!user && isWebEligible(user) && (!login || user.policyRevision === login.revision) &&
+      !directoryVeto(await tx.externalIdentity.findMany({where:{userId},select:directoryFields}));
     if (allowed) {
       await tx.session.create({ data: { id, userId, csrfToken, expiresAt } });
     }
@@ -78,16 +89,17 @@ export interface LoadedSession {
 export async function getSession(
   db: PrismaClient,
   sessionId: string | undefined,
-  revision?: string,
+  revision?: string | ReadonlyMap<string,string>,
 ): Promise<LoadedSession | null> {
   if (!sessionId) return null;
   const row = await db.session.findUnique({
     where: { id: sessionId },
-    include: { user: true },
+    include: { user: {include:{identities:{select:directoryFields}}} },
   });
   if (row === null) return null;
-  if ((revision !== undefined && row.user.policyRevision !== revision) ||
-      row.expiresAt.getTime() <= Date.now() || !isWebEligible(row.user)) {
+  const expected = typeof revision === "string" ? revision : revision?.get(row.user.issuer);
+  if ((revision !== undefined && row.user.policyRevision !== expected) ||
+      row.expiresAt.getTime() <= Date.now() || !isWebEligible(row.user) || directoryVeto(row.user.identities)) {
     await db.session.deleteMany({ where: { id: sessionId } });
     return null;
   }

@@ -1,33 +1,45 @@
+import { loadDirectories } from "./providers/directory/registry.js";
+import { enrollDirectories, startPolling } from "./services/directory-poll.js";
+import { expireDirectoryAccess } from "./services/directory-status.js";
 import { refreshPolicies } from "./services/policy-refresh.js";
 import { purgeExpiredSessions } from "./services/session.js";
 import { PrismaClient } from "@prisma/client";
 import { loadConfig } from "./config.js";
 import { createLogger } from "./logger.js";
 import { buildApp } from "./app.js";
-import { createOidcService } from "./auth/oidc.js";
+
 
 async function main(): Promise<void> {
   const config = loadConfig();
   const logger = createLogger(config.logLevel);
   const db = new PrismaClient({ datasourceUrl: config.databaseUrl });
-  const oidc = createOidcService(config, logger);
 
+
+  const directories = loadDirectories(config);
+  await enrollDirectories(db,directories);
   await refreshPolicies(db, config);
   const cleanup = () => Promise.all([
     purgeExpiredSessions(db), db.authFlow.deleteMany({ where: { expiresAt: { lte: new Date() } } }),
   ]);
   await cleanup();
+  let running = false;
   const timer = setInterval(() => {
-    void cleanup().catch(() => logger.error("Session and flow cleanup failed"));
+    if (running) return;
+    running = true;
+    void Promise.allSettled([cleanup(), expireDirectoryAccess(db)]).then(results => {
+      running = false;
+      if (results.some(r => r.status === "rejected")) logger.error("Directory expiry or session cleanup failed");
+    });
   }, 60_000).unref();
-  const app = await buildApp({ config, db, logger, oidc });
+  const app = await buildApp({ config, db, logger, directories });
   await app.listen({ port: config.port, host: config.host });
   logger.info({ port: config.port, host: config.host }, "portal listening");
 
+  const stopPolling = startPolling(db,directories,() => logger.warn("Directory check failed"));
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, "shutting down");
     clearInterval(timer);
-    await app.close();
+    await Promise.all([app.close(),stopPolling()]);
     await db.$disconnect();
     process.exit(0);
   };

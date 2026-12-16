@@ -2,6 +2,8 @@
 BEGIN;
 REVOKE ALL ON TABLE public._prisma_migrations, public."AuditEvent", public."Backend",
   public."BackendUser", public."VpnDevice" FROM PUBLIC, portal_runtime;
+REVOKE ALL ON public."ExternalIdentity" FROM PUBLIC, portal_runtime;
+GRANT SELECT, INSERT, UPDATE ("detachedAt", "directoryObjectId", "directoryStatus", "lastAttemptAt", "checkedAt", "validUntil") ON public."ExternalIdentity" TO portal_runtime;
 GRANT SELECT ON public."Backend", public."VpnDevice" TO portal_runtime;
 GRANT SELECT, UPDATE ("desiredStatus", version, "updatedAt") ON public."BackendUser" TO portal_runtime;
 GRANT SELECT, INSERT ON public."AuditEvent", public."Group", public."ResyncReceipt" TO portal_runtime;

@@ -14,7 +14,7 @@ PROJECT="sec009-smoke-$(openssl rand -hex 4)"
 # Compose accepts --env-file; give it an empty file so nothing is auto-loaded.
 ENVFILE="$(mktemp)"
 if command -v cygpath >/dev/null; then ENVFILE="$(cygpath -m "$ENVFILE")"; fi
-unset OIDC_CLIENT_SECRET COMPOSE_FILE COMPOSE_PROFILES
+unset OIDC_CLIENT_SECRET OIDC_EXTRA_PROVIDERS COMPOSE_FILE COMPOSE_PROFILES
 export COMPOSE_PROJECT_NAME="$PROJECT"
 
 export POSTGRES_PASSWORD="$(openssl rand -hex 16)"
@@ -63,6 +63,14 @@ if [[ ${1:-} == --upgrade ]]; then
     '
   dc exec -T postgres psql -X -v ON_ERROR_STOP=1 -U portal <<'SQL'
 INSERT INTO "AuditEvent" ("actorType", action, success) VALUES ('test', 'legacy', true);
+INSERT INTO "User" (id,issuer,subject,"externalId","displayName",email,"updatedAt") VALUES
+ (301,'https://one.invalid','same','directory-301','Legacy','same@example.invalid',now()),
+ (302,'https://two.invalid','same',NULL,'Legacy','same@example.invalid',now());
+INSERT INTO "Backend" (id,kind,name,"baseUrl","credentialsRef","updatedAt")
+ VALUES (501,'fixture','legacy','https://panel.invalid','fixture',now());
+INSERT INTO "BackendUser" ("userId","backendId","externalResourceId","updatedAt") VALUES (301,501,'resource-301',now());
+INSERT INTO "VpnDevice" ("userId","backendId",protocol,title,"subscriptionCiphertext","updatedAt")
+ VALUES (301,501,'CSQTT','legacy','opaque-fixture-301',now());
 SQL
 fi
 dc up --build -d --wait --wait-timeout 120
@@ -155,14 +163,38 @@ assert.deepEqual(await consumeFlow(db,binding,handle),flow);
 assert.equal(await consumeFlow(db,binding,handle),null);
 const {userId} = await findOrCreateUser(db,{issuer:binding.oidcIssuerUrl,subject:'1',displayName:'test',
   groups:['staff'],groupsComplete:true,active:true},{allowedGroups:['staff'],roleMap:{},revision:'smoke'});
+const again = await findOrCreateUser(db,{issuer:binding.oidcIssuerUrl,subject:'1',displayName:'test',
+  externalId:'smoke-directory',groups:['staff'],groupsComplete:true,active:true},
+  {allowedGroups:['staff'],roleMap:{},revision:'smoke'});
+assert.equal(again.userId,userId);
+assert.equal((await db.externalIdentity.findFirstOrThrow({where:{userId}})).directoryObjectId,'smoke-directory');
 const session = await createSession(db,userId,600,{revision:'smoke',created:true,matchedGroup:'staff'});
 await destroySession(db,session.id);
+const {changeLink} = await import('./dist/services/link.js');
+const {sessionHash} = await import('./dist/auth/flow.js');
+const {observeIdentity: mark} = await import('./dist/services/directory-status.js');
+await mark(db,{issuer:binding.oidcIssuerUrl,subject:'1'},'ACTIVE',new Date(),900);
+const issuer = 'https://secondary.invalid';
+const dirs = {ttl:900,clients:new Map([[issuer,{lookup:async ()=>'ACTIVE'}]])};
+for (const stage of ['confirm','unlink']) {
+  const s = await createSession(db,userId,600);
+  await changeLink(db,dirs,{stage,issuer,started:Date.now(),owner:userId,sessionHash:sessionHash(s.id),
+    provider:'office',subject:'secondary',objectId:'42'},s.id,binding.oidcIssuerUrl,'smoke');
+  assert.equal(await db.session.count({where:{userId}}),0);
+}
+assert.ok((await db.externalIdentity.findFirstOrThrow({where:{issuer}})).detachedAt);
+console.log('runtime link and unlink: ok');
 await assert.rejects(db.$executeRaw`UPDATE "AuthFlow" SET state='test'`, e => e.meta?.code === '42501');
-console.log('runtime flow, identity, login audit and session: ok');
+const {observeIdentity} = await import('./dist/services/directory-status.js');
+await observeIdentity(db,{issuer:binding.oidcIssuerUrl,subject:'1'},'DISABLED',new Date(),900);
+assert.equal((await db.user.findUniqueOrThrow({where:{id:userId}})).enabledByPolicy,false);
+console.log('runtime directory veto, flow, identity, login audit and session: ok');
 await db.user.updateMany({data:{displayName:'updated'}});
 await db.backendUser.updateMany({data:{desiredStatus:'disabled',version:1}});
 await db.auditEvent.create({data:{actorType:'test', action:'smoke',success:true}});
 for (const sql of ['UPDATE "AuditEvent" SET success=false','DELETE FROM "AuditEvent"',
+  'UPDATE "ExternalIdentity" SET "userId"=1', 'DELETE FROM "ExternalIdentity"',
+  'UPDATE "ExternalIdentity" SET subject=subject',
   'TRUNCATE "AuditEvent"','DELETE FROM "Backend"','DELETE FROM _prisma_migrations',
   'UPDATE "BackendUser" SET "externalResourceId"=NULL',
   `SELECT nextval('"Backend_id_seq"')`, 'CREATE TABLE denied(id int)']) {
@@ -172,7 +204,18 @@ await db.$disconnect();
 JS
 if [[ ${1:-} == --upgrade ]]; then
   [[ $(dc exec -T postgres psql -U portal -Atc "SELECT count(*) FROM \"AuditEvent\" WHERE action='legacy'") == 1 ]] || fail 'legacy row missing'
-  echo 'legacy audit row preserved'
+  dc exec -T postgres psql -X -v ON_ERROR_STOP=1 -U portal <<'SQL'
+DO $$ BEGIN
+ IF (SELECT count(*) FROM "ExternalIdentity" WHERE subject='same') <> 2 OR NOT EXISTS (
+   SELECT FROM "ExternalIdentity" e JOIN "BackendUser" b USING ("userId")
+   JOIN "VpnDevice" d USING ("userId","backendId") WHERE e."userId"=301 AND e.issuer='https://one.invalid'
+   AND e."directoryObjectId"='directory-301' AND b."externalResourceId"='resource-301'
+   AND d."subscriptionCiphertext"='opaque-fixture-301' AND d."backendId"=501
+ ) OR NOT EXISTS (SELECT FROM "ExternalIdentity" WHERE "userId"=302 AND issuer='https://two.invalid' AND "directoryObjectId" IS NULL)
+ THEN RAISE EXCEPTION 'Legacy identity or subscription mismatch'; END IF;
+END $$;
+SQL
+  echo 'legacy audit, identities, assignment and subscription preserved'
 fi
 echo 'runtime identity, DML and permission denials: ok'
 

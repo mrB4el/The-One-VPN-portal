@@ -12,10 +12,12 @@ import { adminRoutes } from "./routes/admin.js";
 import type { OidcService } from "./auth/flow.js";
 
 export interface AppDeps {
+  directories?: import("./providers/directory/registry.js").Directories;
   config: AppConfig;
   db: PrismaClient;
   logger: Logger;
-  oidc: OidcService;
+  /** Single-provider test override; normal deployments construct the registry. */
+  oidc?: OidcService;
 }
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {

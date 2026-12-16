@@ -24,7 +24,7 @@ export async function setup(): Promise<void> {
   const db = new PrismaClient({ datasourceUrl: DATABASE_URL });
   try {
     await db.$executeRawUnsafe(
-      'TRUNCATE TABLE "AuthFlow", "ResyncReceipt", "AuditEvent", "SyncJob", "VpnDevice", "BackendUser", "UserGroup", "Session", "User", "Group", "Backend" RESTART IDENTITY CASCADE',
+      'TRUNCATE TABLE "ExternalIdentity", "AuthFlow", "ResyncReceipt", "AuditEvent", "SyncJob", "VpnDevice", "BackendUser", "UserGroup", "Session", "User", "Group", "Backend" RESTART IDENTITY CASCADE',
     );
   } finally {
     await db.$disconnect();

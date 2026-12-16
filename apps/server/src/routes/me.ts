@@ -1,10 +1,10 @@
-import { policyRevision } from "../services/policy.js";
+import { policyRevisions } from "../services/policy.js";
 import type { FastifyInstance } from "fastify";
 import type { AppDeps } from "../app.js";
 import { ApiError } from "../errors.js";
 import { makeSessionGuard } from "../plugins/session-guard.js";
 import { evaluateAccess } from "../services/policy.js";
-import { parseCsvList, parseRoleMap } from "../config.js";
+import { parseCsvList, providers } from "../config.js";
 
 /**
  * User API (§17). These endpoints NEVER accept an arbitrary userId —
@@ -14,7 +14,7 @@ export async function meRoutes(
   app: FastifyInstance,
   deps: AppDeps,
 ): Promise<void> {
-  const guard = makeSessionGuard(deps.db, deps.config.cookieName, policyRevision(deps.config));
+  const guard = makeSessionGuard(deps.db, deps.config.cookieName, policyRevisions(deps.config));
 
   function rejectUserId(req: { query: unknown }): void {
     const query = req.query as Record<string, unknown>;
@@ -62,7 +62,7 @@ export async function meRoutes(
       const decision = evaluateAccess({
         claims: { groups, active: user.enabledByPolicy },
         adminBlocked: user.adminBlocked,
-        allowedGroups: parseCsvList(deps.config.vpnAllowedGroups),
+        allowedGroups: parseCsvList(providers(deps.config).find(p => p.oidcIssuerUrl === user.issuer)?.vpnAllowedGroups ?? ""),
       });
 
       return {

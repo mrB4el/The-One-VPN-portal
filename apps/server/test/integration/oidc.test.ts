@@ -4,7 +4,11 @@ import http from "node:http";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import pino from "pino";
-import { createOidcService } from "../../src/auth/oidc.js";
+import { createOidcService } from "../../src/providers/oidc/client.js";
+import { buildApp } from "../../src/app.js";
+import { PrismaClient } from "@prisma/client";
+import { testDatabaseUrl } from "../database.js";
+import { refreshPolicies } from "../../src/services/policy-refresh.js";
 import { loadConfig } from "../../src/config.js";
 import type { OidcService } from "../../src/auth/flow.js";
 
@@ -18,7 +22,7 @@ interface FakeIdp {
 }
 
 let idp: FakeIdp;
-let currentNonce = "";
+
 
 /**
  * A throwaway authorization server over plaintext HTTP.
@@ -36,6 +40,7 @@ async function startFakeIdp(): Promise<FakeIdp> {
   jwk.kid = KID;
 
   let issuerUrl = "";
+  let currentNonce = "";
 
   function sign(claims: Record<string, unknown>, key: CryptoKey): Promise<string> {
     return new jose.SignJWT(claims)
@@ -83,17 +88,21 @@ async function startFakeIdp(): Promise<FakeIdp> {
           const claims: Record<string, unknown> = {
             iss: issuerUrl,
             aud: CLIENT_ID,
+            auth_time: now, email_verified:true,
             iat: now,
             exp: now + 3600,
             sub: "sub-as-default",
             name: "AS Default User",
             email: "as@example.test",
+            ak_pk:42, oid:"33333333-3333-3333-3333-333333333333",
             groups: ["vpn-users", "devs"],
             nonce: currentNonce,
           };
 
           let token: string;
-          if (code === "allow") {
+          if (code === "stale") {
+            token = await sign({...claims,auth_time:now-3600},pair.privateKey);
+          } else if (code === "allow") {
             token = await sign(claims, pair.privateKey);
           } else if (code === "nogroups") {
             token = await sign({ ...claims, groups: [] }, pair.privateKey);
@@ -154,6 +163,144 @@ async function startFakeIdp(): Promise<FakeIdp> {
   };
 }
 
+it("isolates two signed issuers, callback paths, sessions and roles", async () => {
+  const second = await startFakeIdp();
+  const db = new PrismaClient({datasourceUrl:testDatabaseUrl(process.env)});
+  const env = {
+    DATABASE_URL:testDatabaseUrl(process.env), OIDC_ALLOW_INSECURE:"true",
+    OIDC_ISSUER_URL:idp.issuerUrl, OIDC_CLIENT_ID:CLIENT_ID, VPN_ALLOWED_GROUPS:"vpn-users",
+    GROUP_ROLE_MAP:"devs:ADMIN", OIDC_EXTRA_PROVIDERS:JSON.stringify([
+      {id:"office",issuer:second.issuerUrl,clientId:CLIENT_ID,allowedGroups:"devs"},
+    ]),
+  };
+  const config = loadConfig(env);
+  const app = await buildApp({db, config, logger:pino({level:"silent"})});
+  try {
+    const begin = async (server: FakeIdp, suffix: string, callback: string) => {
+      const res = await app.inject(`/auth/login${suffix}`);
+      expect(res.statusCode).toBe(302);
+      const target = new URL(res.headers.location!);
+      expect(target.origin).toBe(server.issuerUrl);
+      expect(target.searchParams.get("redirect_uri")).toBe(config.publicUrl + callback);
+      server.setNonce(target.searchParams.get("nonce")!);
+      const headers = {cookie:`portal_flow=${res.cookies.find(c => c.name === "portal_flow")!.value}`};
+      return (path = callback) => app.inject({url:`${path}?code=allow&state=${target.searchParams.get("state")}`,headers});
+    };
+    const primary = "/auth/callback", office = primary + "/office";
+    expect((await app.inject("/auth/login?provider=missing")).statusCode).toBe(400);
+    expect((await app.inject("/auth/login?provider=office&provider=default")).statusCode).toBe(400);
+    const wrong = await begin(second,"?provider=office",office);
+    expect((await wrong(primary)).statusCode).toBe(403);
+    expect((await wrong()).statusCode).toBe(403);
+    const a = await begin(idp,"",primary);
+    const b = await begin(second,"?provider=office",office);
+    const [one,two] = await Promise.all([a(),b()]);
+    const session = (reply: typeof one) => {
+      expect(reply.statusCode).toBe(302);
+      return {cookie:`${config.cookieName}=${reply.cookies.find(c => c.name === config.cookieName)!.value}`};
+    };
+    const first = session(one), other = session(two);
+    const me = (headers:typeof first, url="/api/me") => app.inject({url,headers});
+    const m1 = (await me(first)).json().user, m2 = (await me(other)).json().user;
+    expect(m1.role).toBe("ADMIN");
+    expect(m2.role).toBe("USER");
+    expect(m1.id).not.toBe(m2.id);
+    expect((await me(other,"/api/me/access")).json().matchedGroup).toBe("devs");
+    expect((await me(other,"/api/admin/jobs")).statusCode).toBe(403);
+    await refreshPolicies(db,config);
+    expect((await me(other)).statusCode).toBe(200);
+    await refreshPolicies(db,loadConfig({...env,OIDC_EXTRA_PROVIDERS:"[]"}));
+    expect((await me(other)).statusCode).toBe(401);
+    expect((await me(first)).statusCode).toBe(200);
+  } finally {
+    await app.close(); await db.$disconnect(); second.srv.close();
+  }
+});
+
+it("requires dual fresh proof and confirmation before secondary login; preserves owner role and blocks unsafe unlink", async () => {
+  const a = await startFakeIdp(), b = await startFakeIdp();
+  const db = new PrismaClient({datasourceUrl:testDatabaseUrl(process.env)});
+  const config = loadConfig({DATABASE_URL:testDatabaseUrl(process.env),OIDC_ALLOW_INSECURE:"true",
+    OIDC_ISSUER_URL:a.issuerUrl, OIDC_CLIENT_ID:CLIENT_ID, VPN_ALLOWED_GROUPS:"vpn-users",
+    OIDC_EXTRA_PROVIDERS:JSON.stringify([{id:"office",issuer:b.issuerUrl,clientId:CLIENT_ID,
+      linkOnly:true,allowedGroups:"devs",roleMap:"devs:ADMIN"}])});
+  let enabled = true;
+  const directories = {ttl:900,retry:30,poll:300,clients:new Map([
+    [a.issuerUrl,{kind:"authentik" as const,lookup:async () => "ACTIVE" as const}],
+    [b.issuerUrl,{kind:"graph" as const,lookup:async () => enabled ? "ACTIVE" as const : "DISABLED" as const}],
+  ])};
+  const app = await buildApp({db,config,directories,logger:pino({level:"silent"})});
+  let sid = "", csrf = "", confirmation = "";
+  const post = (action:string, proof="", token=csrf) => app.inject({method:"POST",url:"/api/me/identities/"+action,
+    headers:{cookie:[sid,proof].filter(Boolean).join("; "),"x-csrf-token":token},payload:{provider:"office",confirmation}});
+  const cookieOf = (res:any,name="portal_flow") => `${name}=${res.cookies.find((c:any)=>c.name===name)!.value}`;
+  const step = (res:any, server:FakeIdp, code="allow", fresh=false) => {
+    const start = server === a && res.statusCode !== 302;
+    if (start) {
+      expect(res.statusCode).toBe(200);
+      expect(res.headers.location).toBeUndefined();
+      expect(res.headers["cache-control"]).toBe("no-store");
+    }
+    const u = new URL(start ? res.json().authorizationUrl : res.headers.location);
+    expect(u.origin).toBe(server.issuerUrl);
+    if (fresh) expect(u.searchParams.get("max_age")).toBe("0");
+    server.setNonce(u.searchParams.get("nonce")!);
+    const path = new URL(u.searchParams.get("redirect_uri")!).pathname;
+    return app.inject({url:`${path}?code=${code}&state=${u.searchParams.get("state")}`,
+      headers:{cookie:[sid,cookieOf(res)].filter(Boolean).join("; ")}});
+  };
+  const login = async (server:FakeIdp) => step(await app.inject(server===a?"/auth/login":"/auth/login?provider=office"),server);
+  const authorize = async (server:FakeIdp) => {
+    const res = await login(server);
+    expect(res.statusCode).toBe(302);
+    sid = cookieOf(res,config.cookieName);
+    const me = (await app.inject({url:"/api/me",headers:{cookie:sid}})).json();
+    csrf = me.csrfToken;
+    return me.user;
+  };
+  try {
+    expect((await login(b)).statusCode).toBe(403);
+    expect(await db.user.count({where:{issuer:b.issuerUrl}})).toBe(0);
+    const owner = await authorize(a);
+    expect((await post("link","","bad")).statusCode).toBe(403);
+    expect((await step(await post("link"),a,"stale",true)).statusCode).toBe(403);
+    const swapped = await post("link");
+    await authorize(a);
+    expect((await step(swapped,a)).statusCode).toBe(403);
+    const mismatch = await step(await step(await post("link"),a),b);
+    confirmation = "0".repeat(64);
+    expect((await post("confirm",cookieOf(mismatch,"portal_confirm"))).statusCode).toBe(403);
+    const start = await post("link");
+    const target = await step(start,a,"allow",true);
+    expect((await step(start,a)).statusCode).toBe(403);
+    const preview = await step(target,b,"allow",true);
+    expect(preview.json()).toMatchObject({provider:"office",suggested:true});
+    expect(await db.externalIdentity.count({where:{userId:owner.id}})).toBe(1);
+    const proof = cookieOf(preview,"portal_confirm");
+    confirmation = preview.json().confirmation;
+    expect(confirmation).toMatch(/^[a-f0-9]{64}$/);
+    const results = await Promise.all([post("confirm",proof),post("confirm",proof)]);
+    expect(results.map(r=>r.statusCode).sort()).toEqual([204,403]);
+    const old = sid;
+    expect(await authorize(b)).toMatchObject({id:owner.id,role:"USER"});
+    expect(await db.user.count({where:{issuer:b.issuerUrl}})).toBe(0);
+    expect((await app.inject({url:"/api/me",headers:{cookie:old}})).statusCode).toBe(401);
+    await db.user.update({where:{id:owner.id},data:{lastSeenAt:new Date(0)}});
+    expect((await login(b)).statusCode).toBe(403);
+    await authorize(a);
+    enabled = false;
+    expect((await step(await post("unlink"),a,"allow",true)).statusCode).toBe(403);
+    expect((await login(a)).json().error.code).toBe("PROFILE_DISABLED");
+    expect(await db.session.count({where:{userId:owner.id}})).toBe(0);
+    enabled = true;
+    await login(b); // a positive observation alone cannot restore access
+    await authorize(a);
+    expect((await step(await post("unlink"),a,"allow",true)).statusCode).toBe(204);
+    expect((await login(b)).statusCode).toBe(403);
+    expect(await db.auditEvent.count({where:{targetId:String(owner.id),action:"identity.unlink",success:true}})).toBe(1);
+  } finally { await app.close(); await db.$disconnect(); a.srv.close(); b.srv.close(); }
+});
+
 beforeAll(async () => {
   idp = await startFakeIdp();
 });
@@ -162,7 +309,7 @@ afterAll(async () => {
   await new Promise<void>((resolve) => idp.srv.close(() => resolve()));
 });
 
-function makeService(): OidcService {
+function makeService(directoryKind?: "authentik" | "graph"): OidcService {
   const cfg = loadConfig({
     // Required by loadConfig but never used here (no DB in this suite).
     DATABASE_URL: "postgresql://***@127.0.0.1:5432/portal?schema=public",
@@ -173,10 +320,16 @@ function makeService(): OidcService {
     PUBLIC_URL: "http://localhost:8080",
     LOG_LEVEL: "silent",
   });
-  return createOidcService(cfg, pino({ level: "silent" }));
+  return createOidcService({...cfg,directoryKind}, pino({ level: "silent" }));
 }
 
 describe("oidc service (fake AS over plaintext HTTP)", () => {
+  it.each([["authentik","42"],["graph","33333333-3333-3333-3333-333333333333"],[undefined,undefined]] as const)("extracts only configured signed directory ID: %s", async (kind,id) => {
+    const service = makeService(kind);
+    const {flow} = await service.beginLogin();
+    idp.setNonce(flow.nonce);
+    expect((await service.completeLogin(flow,{code:"allow",state:flow.state})).externalId).toBe(id);
+  });
   it("beginLogin builds an authorization URL with PKCE, state and nonce", async () => {
     const service = makeService();
     const { authorizationUrl, flow } = await service.beginLogin();

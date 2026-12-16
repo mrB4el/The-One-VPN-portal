@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-16 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `48c052b` + uncommitted hardening; user owns commit.
+- **Commit status:** `1080ee9` includes hardening; stage 2 in working tree.
 
 ---
 
@@ -44,11 +44,11 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | Toolchain | node **v22.24.0**, pnpm **9.15.9** (nvm, WSL). `node-linker=hoisted` → `node_modules` at repo root |
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
-| `oidc.test.ts` | ✅ **11/11 pass** — bad-signature case now rejected (§4.1 resolved) |
-| Full vitest suite | ✅ **118/118 pass · 12/12 files** (2026-12-16) |
+| `oidc.test.ts` | ✅ **16/16 pass** — two signed issuers; bad-signature case now rejected (§4.1 resolved) |
+| Full vitest suite | ✅ **180/180 pass · 18/18 files** (2026-12-16) |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh` passed on isolated PostgreSQL 16 |
-| Git | `develop` at `48c052b` before hardening commit |
+| Git | `develop` at `1080ee9` + stage 2 edits |
 
 ---
 
@@ -147,22 +147,11 @@ is green (suite 7/7; full suite 69/69). The assertion was **not** weakened.
   a public signing key through JWKS; select a certificate key pair to use asymmetric signing,
   such as RS256."* → the operator must pick a certificate key pair. Record in `environment.md`.
 
-### 4.2 Multi-OIDC + identity linking (Phase 3 — requested by user)
-User wants **several OIDC providers configured at once** and to **link users across
-providers by matching email + name** (e.g. the same person authenticating via Entra ID
-*and* Authentik). **Not started; design not written.**
-
-**Conflict to resolve:** current identity key is `@@unique([issuer, subject])` and the
-ТЗ says "never expose other users' identifiers" / "no duplicates on retry". Linking by
-email/name needs a separate binding entity + migration, and an **account-takeover risk
-analysis** (an email can be claimed/re-used by a different provider; displayName can
-collide). Decide: link-on-login vs admin-confirmed link; which attribute is authoritative;
-what happens on mismatch. Record the decision as a new ADR.
+### 4.2 Multi-OIDC and identity linking (stage 2)
+[Multi-OIDC](../multi-oidc.md) and [ExternalIdentity migration](../external-identity.md) implemented. Verified with signed local issuers and disposable Docker databases. [Opt-in secondary linking](../identity-linking.md) implemented for USER. Require fresh proof and reject collisions; never union roles or switch authority. See ADR-0003.
 
 ### 4.3 Verification debt
-- ✅ Full `vitest run` **green end-to-end: 69/69 tests · 10/10 files** (2026-12-16).
-  (`audit.test.ts` had a syntax error — a missing `}` in a type annotation — that made
-  esbuild collect 0 tests; fixed.)
+- ✅ See current snapshot for latest Vitest results. Real IdP and active VPN checks outstanding.
 - ✅ `pnpm build` **exit 0**.
 - ✅ Docker image, Compose and `prisma migrate status` verified on disposable DB, not the dev database.
 
@@ -176,7 +165,7 @@ what happens on mismatch. Record the decision as a new ADR.
 
 ## 5. Next steps (suggested order)
 
-Follow the [updated specification](../specification.md) for ordering. SEC-001 through SEC-014 verified within scope. Next: extract provider interfaces after the user commits this stage. Test live VPN revocation once the adapter and worker exist.
+Follow the [updated specification](../specification.md) for ordering. SEC-001 through SEC-014 verified within scope. Next: verify both IdPs on staging, then UI for proof and confirmation. Use linkOnly for overlapping populations. Test live VPN revocation once the adapter and worker exist.
 
 ---
 
@@ -223,6 +212,90 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-16 — 2е**: №1: воспроизведено сохранение сессии после TTL. Проверка предыдущего снимка под блокировкой владельца добавлена в транзакцию отзыва. Далее — источник входа.
+
+- **2026-12-16 — [REVIEW-003](reviews/REVIEW-003.md)**: hold stage 2 approval. Fix expiry continuity and secondary session provenance first, then logout serialization and denial audit. Independent same-model static review corroborated expiry; separate sweep exists in index.ts. Add regression tests before changes. No source fixes or commit.
+
+- **2026-12-16 — Review 003 / checks**: develop 1080ee9 + unstaged and untracked stage 2. Current disposable run 180/180 in 18 files, typecheck, build, diff --check and Compose upgrade 6/6 passed (runtime link/unlink, legacy data, restart). Static lifecycle review in progress; no production changes.
+
+- **2026-12-16 — 2д docs**: operator deployment, consent API, session TTL, retained ownership, grants and handoff updated. Next live staging and browser integration.
+
+- **2026-12-16 — 2д GREEN**: signed flow, session swap, preview mismatch, replay, revocation, alternate role isolation and snapshot expiry; 180/180 in 18 files, WSL build + typecheck, isolated upgrade 6/6 incl runtime link/unlink and preserved assignments. No real IdPs, frontend or VPN enforcement tested. Next operator docs.
+
+- **2026-12-16 — 2d-link**: Preview mismatch rejected. RED stale primary snapshot still allowed alternate login; capped alternate session at primary policy TTL. Added runtime smoke link/unlink.
+
+- **2026-12-16 — 2d-link**: RED missing preview identifier; added per-preview confirmation digest in addition to browser handle + CSRF. Session swap denied. Next regression and Docker.
+
+- **2026-12-16 — 2d-link**: Signed E2E GREEN incl. stale proof, duplicate confirmation, blocked unlink, recovery, soft detach. Next bind confirmation to displayed candidate and test session swap.
+
+- **2026-12-16 — 2d-link**: Dual proof, explicit confirmation and secondary callback wired. Next signed E2E and compile.
+
+- **2026-12-16 — 2d-link**: Ownership and transaction layer: serialized mapping, retained detach, restricted secondary login, atomic session invalidation and audit. Next HTTP integration.
+
+- **2026-12-16 — 2d-link**: Added migration 20261216123000_identity_link (AuthFlow context + retained detached identity), signed auth_time and email_verified, policy isolation. Prisma generation + typecheck passed. Next transaction and routes.
+
+- **2026-12-16 — 2d-link**: Behavioral RED: unlinked office login returned 302 instead of 403. Next enforce secondary-only mode and session-bound reauth.
+
+- **2026-12-16 — 2d-link**: Signed E2E RED: config rejected linkOnly. Added schema flag to expose behavioral baseline.
+
+- **2026-12-16 — 2d-link**: develop 1080ee9 + pending 2а–г. Decision: opt-in linkOnly extra issuers, primary reauthentication then target proof, owner confirmation, no automatic merge. Soft detach preserves ownership and blocks standalone recreation. Next RED signed flow.
+
+- **2026-12-16 — Stage 2d GREEN**: [opt-in polling](../directory-polling.md) and signed IDs, 179/179 tests in 18 files, WSL typecheck/build, isolated Compose upgrade 5/5, restricted runtime, preserved data and restart OK. No migration. Mock HTTP only; next test real IdPs, proof-based linking. No confirmed tunnel termination.
+
+- **2026-12-16 — 2d acceptance cases**: added worker lifecycle and Graph → Authentik linked denial, Compose variables. Next full regression and upgrade.
+
+- **2026-12-16 — 2d targeted GREEN**: 22/22 integration, typecheck/build OK. Next test actual worker lifecycle, document opt-in and verify Compose.
+
+- **2026-12-16 — 2d wiring**: mandatory bootstrap, object-bound observations, per-issuer poller, shutdown and callback. Next verify PostgreSQL and signed token tests.
+
+- **2026-12-16 — 2d enrollment RED**: missing registry/poller; corrected fake authorization code to allow. Next wire signed IDs and poller.
+
+- **2026-12-16 — 2d adapters GREEN**: 16/16 including cooldown. Next: signed object IDs, required enrollment and background denial.
+
+- **2026-12-16 — Stage 2d RED**: adapter contract tests fail on missing directory client; next implement bounded HTTP lookups and polling.
+
+- **2026-12-16 — Stage 2c GREEN**: [directory status](../directory-status.md), 155/155 in 16 files, build/typecheck, disposable upgrade 5/5 incl. restricted runtime denial, legacy data preserved. Local sweep only. No live polling, UI, linking or VPN enforcement yet.
+
+- **2026-12-16 — 2c callback RED**: previous 409 for alternate disabled account. Added generic 403 PROFILE_DISABLED, clear cookie, no owner disclosure or grant. Verify full suite + restricted runtime.
+
+- **2026-12-16 — 2c targeted GREEN**: 50/50; typecheck/build OK. Next: alternate callback must expose only disabled status, never a full session.
+
+- **2026-12-16 — 2c RED → enforcement**: 4/4 failed because a subsequent login overrode the veto. Check aggregate at login, policy refresh, session creation/read and startup/minute sweep. Retest pending.
+
+- **2026-12-16 — 2c RED**: missing directory-status service. Added state and freshness fields; UNMANAGED only for single-provider compatibility. Next: atomic observation + expiry + login guards.
+
+- **2026-12-16 — Stage 2c start**: ADR-0007 status storage and aggregate denial before linking. No public writer for directory state. Test with disposable DB and controlled observations.
+
+- **2026-12-16 — [ADR-0007](../adr/0007-linked-identity-status.md)**: accepted any-linked-account veto; alternate login shows disabled status only. Design only. Next: persist per-link observations and enforce aggregate denial across refresh, callback and session issuance before enabling linking. Previous 150-test run does not cover this decision.
+
+- **2026-12-16 — Stage 2b verified**: directory reassignment test RED (9/10), then 150/150 across 15 files. Fresh and legacy Compose smoke 4/4 including restricted directory binding, unchanged user IDs, assignment, subscription fixture and audit. Typecheck/build/WSL diff check OK. No real DB touched. Follow [upgrade guide](../external-identity.md) before deployment.
+
+- **2026-12-16 — 2b targeted GREEN**: 58/58; Prisma validate/generate, typecheck/build, upgrade smoke 4/4 preserved both owners, backend assignment, ciphertext and audit. Next: prevent silent directory-ID reassignment; exercise restricted role.
+
+- **2026-12-16 — 2b expand**: transactional backfill, composite PK, one identity per owner/issuer, explicit runtime grants. Login uses mapping, admin row lock, strict legacy consistency and dual writes. Verify runtime and upgrade next.
+
+- **2026-12-16 — 2b RED**: all nine mapping tests failed; unmapped user accepted. Upgrade reached preserved-data assertions but ExternalIdentity absent. Add transactional backfill and owner checks.
+
+- **2026-12-16 — Stage 2b start**: 1080ee9 plus uncommitted 2a. Local Qwen drafted external identity tests. Added legacy mapping/owner and subscription preservation checks on disposable upgrade. No live DB changes.
+
+- **2026-12-16 — Stage 2a verified**: 140/140 across 14 files, typecheck/build, Compose upgrade smoke 3/3 with preserved audit row, WSL diff check. [Configuration](../multi-oidc.md) JSON/YAML parsed; no migration. No real IdP test, directory integration, linked users or live panel adapter yet.
+
+- **2026-12-16 — Signed multi-issuer GREEN**: 45/45 HTTP and OIDC tests against disposable PostgreSQL. Cross-callback denied and consumed; same sub/email, distinct accounts and roles; removing one provider revokes only its sessions. Added Compose passthrough. Full suite and image next.
+
+- **2026-12-16 — Provider config GREEN**: 22/22. Distinct static callbacks and per-issuer session/policy lookups wired; removed issuers fail closed. Verify two signed issuers next.
+
+- **2026-12-16 — Multi-issuer RED**: signed two-issuer test failed on unknown selection (500 vs 400); Qwen validation tests 10 failed / 4 passed. Next: isolate config and callback routes.
+
+- **2026-12-16 — OIDC registry GREEN**: 7/7 provider tests and WSL typecheck. Next: opt-in secondary issuers with distinct callbacks, per-source policy and no implicit linking.
+
+- **2026-12-16 — OIDC registry RED**: missing OIDC module (1 failed/6 passed). Preserve single-provider HTTP config.
+
+- **2026-12-16 — Registry GREEN**: 6/6 unit tests; no adapter fallback. Next: move OIDC client behind static registry.
+
+- **2026-12-16 — Registry RED**: Qwen tests reviewed and extended for per-instance suspension. Vitest cannot resolve missing registry; implement static registry and panel contract.
+
+- **2026-12-16 — Stage 2 start**: clean develop at 1080ee9. Extract static provider registries before identity migration.
 
 - **2026-12-16 — [REVIEW-002](reviews/REVIEW-002.md) GREEN**: SEC-008–014 closed for this stage. Both disposable Compose paths passed 3/3 migrations, real runtime flow/session/audit operations, negative privileges, restart and legacy audit preservation. 118/118 Vitest. No live IdP/VPN checks. User owns commit; next: provider contracts.
 

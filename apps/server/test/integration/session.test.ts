@@ -18,6 +18,7 @@ async function makeUser(subject: string): Promise<number> {
     data: {
       issuer: "https://idp.example.test",
       subject,
+      identities: {create:{issuer:"https://idp.example.test",subject}},
       displayName: "Session Tester",
       role: "USER",
       status: "PROVISIONING",

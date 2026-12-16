@@ -1,5 +1,9 @@
 # Environment variables
 
+[Optional linkOnly flag in OIDC_EXTRA_PROVIDERS](identity-linking.md).
+
+[Directory monitoring](directory-polling.md): `DIRECTORY_PROVIDERS`, `DIRECTORY_SECRET_*`, `DIRECTORY_POLL_SECONDS`, `DIRECTORY_RETRY_SECONDS`, `DIRECTORY_TTL_SECONDS` (loaded by `providers/directory/registry.ts`).
+
 All configuration is read from environment variables at startup
 (`apps/server/src/config.ts`). Invalid or missing values fail fast with a
 readable error. Copy `.env.example` → `.env` and fill in.
@@ -12,6 +16,8 @@ readable error. Copy `.env.example` → `.env` and fill in.
 | `LOG_LEVEL` | `info` | pino level; secrets are redacted regardless |
 | `DATABASE_URL` | — | **Required.** PostgreSQL 16 connection string |
 | `PUBLIC_URL` | `http://localhost:8080` | Base URL of this portal; used for the OIDC `redirect_uri` (`<PUBLIC_URL>/auth/callback`) |
+| `OIDC_EXTRA_PROVIDERS` | `[]` | JSON array of secondary issuers with independent policies; see [configuration](multi-oidc.md). |
+| `OIDC_SECRET_*` | unset | Required only when referenced by an extra provider. Inject into API only. |
 | `OIDC_ISSUER_URL` | — | **Required.** Authentik / Entra ID issuer URL |
 | `OIDC_CLIENT_ID` | — | **Required.** |
 | `OIDC_CLIENT_SECRET` | empty | Empty ⇒ public client with PKCE (no secret exchanged) |
