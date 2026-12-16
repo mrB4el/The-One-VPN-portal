@@ -1,5 +1,7 @@
+import { policyRevision } from "../services/policy.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { JobStatus } from "@prisma/client";
 import type { AppDeps } from "../app.js";
 import { ApiError } from "../errors.js";
 import {
@@ -58,7 +60,7 @@ export async function adminRoutes(
   deps: AppDeps,
 ): Promise<void> {
   const { config, db } = deps;
-  const sessionGuard = makeSessionGuard(db, config.cookieName);
+  const sessionGuard = makeSessionGuard(db, config.cookieName, policyRevision(config));
   const roleGuard = makeRoleGuard(["OPERATOR", "ADMIN"]);
   const csrfGuard = makeCsrfGuard();
   const readOpts = { preHandler: [sessionGuard, roleGuard] };
@@ -151,8 +153,9 @@ export async function adminRoutes(
   app.get("/api/admin/jobs", readOpts, async (req) => {
     const query = req.query as Record<string, string | undefined>;
     const limit = clampInt(query.limit, 50, 1, 200);
-    const status = query.status;
-    const where = status ? { status: status as never } : {};
+    const status = z.nativeEnum(JobStatus).optional().safeParse(query.status);
+    if (!status.success) throw new ApiError("INVALID_REQUEST", "Invalid job status", 400);
+    const where = status.data ? { status: status.data } : {};
     const jobs = await db.syncJob.findMany({
       where,
       orderBy: { createdAt: "desc" },

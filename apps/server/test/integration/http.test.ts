@@ -4,7 +4,8 @@ import pino from "pino";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
-import { encodeFlow, type OidcFlow, type OidcService } from "../../src/auth/flow.js";
+import { type OidcFlow, type OidcService } from "../../src/auth/flow.js";
+import { policyRevision } from "../../src/services/policy.js";
 import { createSession } from "../../src/services/session.js";
 import type { ClaimsView } from "../../src/types.js";
 
@@ -22,6 +23,9 @@ let cfg: ReturnType<typeof loadConfig>;
  * fake (no network, no signing), while routing, guards, sessions, policy
  * evaluation and persistence run for real against the dev database.
  */
+/** Every flow handed out by the fake, in order (for SEC-013 assertions). */
+const issuedFlows: OidcFlow[] = [];
+
 function fakeOidc(): OidcService {
   const flow: OidcFlow = {
     state: "state-http-test",
@@ -34,9 +38,10 @@ function fakeOidc(): OidcService {
 
   return {
     async beginLogin() {
+      issuedFlows.push(flow);
       return { authorizationUrl: flow.authorizationUrl, flow };
     },
-    async completeLogin(_flow: OidcFlow, params: Record<string, string>) {
+    async completeLogin(_flow: import("../../src/auth/flow.js").CallbackFlow, params: Record<string, string>) {
       const code = params.code ?? "";
       const base: ClaimsView = {
         issuer: ISSUER,
@@ -47,6 +52,16 @@ function fakeOidc(): OidcService {
         groupsComplete: true,
         active: true,
       };
+      if (code === "allow-sec013") {
+        return {
+          ...base,
+          subject: `sub-http-sec013-${crypto.randomUUID()}`,
+          displayName: "SEC-013 Allow User",
+          email: "sec013@example.test",
+          groups: ["vpn-users"],
+        };
+      }
+      if (code === "pending") return { ...base, subject: "sub-pending", displayName: "Pending", groups: ["vpn-users"] };
       if (code === "allow-1") {
         return {
           ...base,
@@ -105,6 +120,7 @@ async function seedUser(
       role,
       status: "ACTIVE",
       enabledByPolicy: true,
+      policyRevision: policyRevision(cfg),
     },
   });
   const session = await createSession(db, user.id, cfg.sessionTtlSeconds);
@@ -618,4 +634,177 @@ describe("SEC-005/006 block enqueue & resync idempotency", () => {
     expect(await db.syncJob.count({ where: { userId, backendId: unassignedId } })).toBe(0);
     expect(await db.syncJob.count({ where: { userId, backendId: assignedId, action: "resync" } })).toBe(1);
   });
+});
+
+describe("SEC-013 flow hygiene", () => {
+  /**
+   * Starts a login and returns the opaque flow cookie plus the flow the
+   * fake issued, so tests can address the server-side flow record.
+   */
+  async function startLogin(): Promise<{ cookie: string; flow: OidcFlow }> {
+    const res = await app.inject({ method: "GET", url: "/auth/login" });
+    const flowCookie = res.cookies.find((c) => c.name === "portal_flow");
+    expect(flowCookie).toBeDefined();
+    const flow = issuedFlows[issuedFlows.length - 1]!;
+    return { cookie: `${flowCookie!.name}=${flowCookie!.value}`, flow };
+  }
+
+  const callbackUrl = (code: string, state: string) =>
+    `/auth/callback?code=${code}&state=${encodeURIComponent(state)}`;
+
+  it("issues an opaque portal_flow cookie: 43 base64url chars, no readable JSON", async () => {
+    const res = await app.inject({ method: "GET", url: "/auth/login" });
+    const flowCookie = res.cookies.find((c) => c.name === "portal_flow");
+    expect(flowCookie).toBeDefined();
+    expect(flowCookie!.value).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // The old base64-JSON leak must be gone: no decodable state/nonce inside.
+    const decoded = Buffer.from(flowCookie!.value, "base64url").toString("utf8");
+    expect(decoded).not.toContain("state-http-test");
+    expect(decoded).not.toContain("codeVerifier");
+  });
+
+  it("simultaneous callbacks with the same cookie: exactly one 302, one 403; retry rejected", async () => {
+    const { cookie, flow } = await startLogin();
+    const url = callbackUrl("allow-sec013", flow.state);
+    const [first, second] = await Promise.all([
+      app.inject({ method: "GET", url, headers: { cookie } }),
+      app.inject({ method: "GET", url, headers: { cookie } }),
+    ]);
+    const statuses = [first.statusCode, second.statusCode].sort();
+    expect(statuses).toEqual([302, 403]);
+    // The losing attempt is not merely late — replaying is rejected again.
+    const retry = await app.inject({ method: "GET", url, headers: { cookie } });
+    expect(retry.statusCode).toBe(403);
+    expect(retry.json().error.code).toBe("AUTH_FAILED");
+  });
+
+  it.each(["&error=access_denied", "&state=duplicate"])("rejects ambiguous callback %s", async extra => {
+    const { cookie, flow } = await startLogin();
+    const url = callbackUrl("allow-sec013", flow.state);
+    expect((await app.inject({url: url + extra, headers:{cookie}})).statusCode).toBe(403);
+    expect((await app.inject({url, headers:{cookie}})).statusCode).toBe(403);
+  });
+
+  it("a mismatched state consumes the flow; the correct callback cannot revive it", async () => {
+    const { cookie, flow } = await startLogin();
+    const wrong = await app.inject({
+      method: "GET",
+      url: callbackUrl("allow-sec013", "WRONG-SEC013-STATE"),
+      headers: { cookie },
+    });
+    expect(wrong.statusCode).toBe(403);
+    expect(wrong.json().error.code).toBe("AUTH_FAILED");
+
+    const retry = await app.inject({
+      method: "GET",
+      url: callbackUrl("allow-sec013", flow.state),
+      headers: { cookie },
+    });
+    expect(retry.statusCode).toBe(403);
+    expect(retry.json().error.code).toBe("AUTH_FAILED");
+  });
+
+  it("an expired server-side flow is rejected even with cookie and correct state", async () => {
+    const { cookie, flow } = await startLogin();
+    // Force expiry server-side; the cookie alone must not authorise anything.
+    await db.authFlow.updateMany({
+      where: { state: flow.state },
+      data: { expiresAt: new Date(Date.now() - 60_000) },
+    });
+    const res = await app.inject({
+      method: "GET",
+      url: callbackUrl("allow-sec013", flow.state),
+      headers: { cookie },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe("AUTH_FAILED");
+  });
+
+  it("a flow row whose issuer was swapped is rejected at callback", async () => {
+    const { cookie, flow } = await startLogin();
+    await db.authFlow.updateMany({
+      where: { state: flow.state },
+      data: { issuer: "https://evil.example.test" },
+    });
+    const res = await app.inject({
+      method: "GET",
+      url: callbackUrl("allow-sec013", flow.state),
+      headers: { cookie },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe("AUTH_FAILED");
+  });
+
+  it("GET /api/admin/jobs with an invalid status query is 400 INVALID_REQUEST", async () => {
+    const admin = await seedUser("sub-http-sec013-jobs", "ADMIN");
+    const res = await app.inject({
+      method: "GET",
+      url: "/api/admin/jobs?status=NOT_A_STATUS",
+      headers: { cookie: `${cfg.cookieName}=${admin.sessionId}` },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe("INVALID_REQUEST");
+  });
+});
+
+it.each([{ groupRoleMap: "ops:ADMIN" }, { vpnAllowedGroups: "different" }])(
+  "rejects old admin sessions after configuration change %j", async change => {
+    const admin = await seedUser(`old-${Object.keys(change)[0]}`, "ADMIN");
+    const other = await buildApp({ db, logger: pino({level:"silent"}), oidc: fakeOidc(), config: {...cfg, ...change} });
+    try {
+      const res = await other.inject({ url: "/api/admin/jobs", headers: {cookie: `${cfg.cookieName}=${admin.sessionId}`} });
+      expect(res.statusCode).toBe(401);
+      expect(await db.session.count({where:{userId:admin.userId}})).toBe(0);
+    } finally { await other.close(); }
+  });
+
+async function loginAuditCase(code: string) {
+  const login = await app.inject({url:"/auth/login"});
+  const handle = login.cookies.find(c => c.name === "portal_flow")!.value;
+  return app.inject({url:`/auth/callback?state=state-http-test&code=${code}`, headers:{cookie:`portal_flow=${handle}`}});
+}
+
+it("does not audit login success while revocation is pending", async () => {
+  const {userId} = await seedUser("sub-pending", "USER");
+  await db.user.update({where:{id:userId},data:{status:"REVOKE_PENDING"}});
+  expect((await loginAuditCase("pending")).statusCode).toBe(403);
+  const where = {targetId:String(userId),targetType:"user"};
+  expect(await db.auditEvent.count({where:{...where,action:"auth.login"}})).toBe(0);
+  expect(await db.auditEvent.count({where:{...where,action:"auth.login.denied"}})).toBe(1);
+});
+
+it("rolls back login success on session insert failure", async () => {
+  const successes = () => db.auditEvent.count({where:{action:"auth.login",success:true}});
+  const before = await successes();
+  await db.$executeRaw`ALTER TABLE "Session" ADD CONSTRAINT test_no_session CHECK(false) NOT VALID`;
+  try {
+    expect((await loginAuditCase("allow-sec013")).statusCode).toBe(500);
+    expect(await successes()).toBe(before);
+  } finally { await db.$executeRaw`ALTER TABLE "Session" DROP CONSTRAINT test_no_session`; }
+});
+
+it("refreshes changed rules before serving and queues a denied assignment once", async () => {
+  const { refreshPolicies } = await import("../../src/services/policy-refresh.js");
+  const { findOrCreateUser } = await import("../../src/services/identity.js");
+  const {userId} = await findOrCreateUser(db, {
+    issuer:ISSUER,subject:"refresh-rules",displayName:"Refresh",groups:["vpn-users"],active:true,groupsComplete:true,
+  }, {allowedGroups:["vpn-users"],roleMap:{"vpn-users":"ADMIN"},revision:policyRevision({...cfg,groupRoleMap:"vpn-users:ADMIN"})});
+  await createSession(db,userId,600);
+  const backend = await db.backend.create({data:{kind:"test",name:"refresh",baseUrl:"https://example.invalid",credentialsRef:"ref"}});
+  await db.backendUser.create({data:{userId,backendId:backend.id,desiredStatus:"enabled"}});
+  const legacy = await seedUser("legacy-no-revision", "ADMIN");
+  await db.user.update({where:{id:legacy.userId},data:{policyRevision:null}});
+  await refreshPolicies(db,cfg);
+  expect(await db.user.findUniqueOrThrow({where:{id:legacy.userId}})).toMatchObject({
+    status:"DISABLED",enabledByPolicy:false,role:"USER",
+  });
+  expect(await db.session.count({where:{userId:legacy.userId}})).toBe(0);
+  const read = () => db.user.findUniqueOrThrow({where:{id:userId}});
+  expect(await read()).toMatchObject({role:"USER",enabledByPolicy:true});
+  expect(await db.session.count({where:{userId}})).toBe(0);
+  const deny = {...cfg,vpnAllowedGroups:"other"};
+  await refreshPolicies(db,deny);
+  await refreshPolicies(db,deny);
+  expect(await read()).toMatchObject({enabledByPolicy:false,status:"DISABLED"});
+  expect(await db.syncJob.count({where:{userId,action:"suspend"}})).toBe(1);
 });

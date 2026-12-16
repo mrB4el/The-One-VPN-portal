@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-16 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** reviewed baseline `62a3bea` (phases 1–2).
+- **Commit status:** `48c052b` + uncommitted hardening; user owns commit.
 
 ---
 
@@ -45,10 +45,10 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
 | `oidc.test.ts` | ✅ **11/11 pass** — bad-signature case now rejected (§4.1 resolved) |
-| Full vitest suite | ✅ **97/97 pass · 11/11 files** (2026-12-16) |
+| Full vitest suite | ✅ **118/118 pass · 12/12 files** (2026-12-16) |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
-| `docker build` / `compose` | ⏳ not yet verified |
-| Git | `develop` at `62a3bea` before review notes |
+| `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh` passed on isolated PostgreSQL 16 |
+| Git | `develop` at `48c052b` before hardening commit |
 
 ---
 
@@ -164,9 +164,7 @@ what happens on mismatch. Record the decision as a new ADR.
   (`audit.test.ts` had a syntax error — a missing `}` in a type annotation — that made
   esbuild collect 0 tests; fixed.)
 - ✅ `pnpm build` **exit 0**.
-- ⏳ `docker build -f apps/server/Dockerfile .` and `docker compose up -d --build`
-  still not verified (Dockerfile v2 + compose never built).
-- ⏳ `prisma migrate status` not re-checked.
+- ✅ Docker image, Compose and `prisma migrate status` verified on disposable DB, not the dev database.
 
 ### 4.4 Deliverables not produced
 - **§26 report** (the 8-point format) for the completed stages — not written.
@@ -178,7 +176,7 @@ what happens on mismatch. Record the decision as a new ADR.
 
 ## 5. Next steps (suggested order)
 
-Follow the [updated specification](../specification.md) for ordering. SEC-001 through SEC-006 complete for enqueueing. Next SEC-007: Docker build, migrations and Compose smoke tests. Test live VPN revocation once the adapter and worker exist.
+Follow the [updated specification](../specification.md) for ordering. SEC-001 through SEC-014 verified within scope. Next: extract provider interfaces after the user commits this stage. Test live VPN revocation once the adapter and worker exist.
 
 ---
 
@@ -225,6 +223,38 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-16 — [REVIEW-002](reviews/REVIEW-002.md) GREEN**: SEC-008–014 closed for this stage. Both disposable Compose paths passed 3/3 migrations, real runtime flow/session/audit operations, negative privileges, restart and legacy audit preservation. 118/118 Vitest. No live IdP/VPN checks. User owns commit; next: provider contracts.
+
+- **2026-12-16 — SEC-009 RED**: fresh 3/3 deployment exposed new tables by default. Revoked automatic grants, removed AuthFlow UPDATE; added runtime service tests. Next: fresh and legacy gates.
+
+- **2026-12-16 — SEC-009 review**: bootstrap, migration and runtime services separated. Review found permissive defaults for future objects. Added a negative smoke assertion; retest both paths with AuthFlow.
+
+- **2026-12-16 — REVIEW-002 API gate**: 118/118 passed, typecheck/build and WSL diff --check OK. Pending independent SEC-009 verification before closing review.
+
+- **2026-12-16 — Qwen review follow-up** — fake callback with code + error reproduced 302; reject it before exchange. Moved policy denial and logout audit into their transactions, validate revision shape and handle identity conflicts. See [upgrade notes](../security-hardening.md). Retest pending.
+
+- **2026-12-16 — Review pass 2** — 116/116 Vitest, typecheck/build OK; WSL diff check caught CRLF. Local Qwen flagged denial/logout audit boundaries and snapshot format. Follow up before final gate.
+
+- **2026-12-16 — Startup refresh** — block interleaving passed, missing refresh test RED. Added batched startup recheck, legacy/source-change fail closed, periodic cleanup. Full suite next.
+
+- **2026-12-16 — Targeted GREEN** — 56/56 across four files, typecheck and build OK. Next: startup policy refresh and synchronized block race.
+
+- **2026-12-16 — SEC-010–013 implementation** — additive auth_policy migration, Prisma validation/generation OK. One-shot DELETE RETURNING, login serialization, transactional audit and revision guards added. Next: startup invalidation, regression run.
+
+- **2026-12-16 — SEC-010–013 RED** — disposable PostgreSQL: 9 failed, 36 passed; duplicate callback, stale admin and premature success reproduced. Concurrent creation test passed without forcing interleaving.
+
+- **2026-12-16 — SEC-008/014 GREEN** — 5/5 isolated Fastify tests, typecheck OK. Next: auth races and policy revision.
+
+- **2026-12-16 — SEC-008/014 RED**: 4/5 failed, including raw URL logs and incorrect 400/413/429 contracts. No real credentials used.
+
+- **2026-12-16 — [REVIEW-001](reviews/REVIEW-001.md)**: reviewed `48c052b` + SEC-007 working tree. 97/97, typecheck, build and Compose smoke passed. Release held: callback query logging, runtime DB privileges and policy freshness first. Review only; no source changes.
+
+- **2026-12-16 — SEC-007 smoke GREEN**: isolated Compose build/up, health ok, anonymous me 401, uid 1000, both migrations applied, restart healthy with no duplicate migrations, Prisma status up to date. Git Bash: use native paths and re-read dynamic port after restart (observed 32781 → 32782).
+
+- **2026-12-16 — SEC-007 image**: standalone build `vpn-portal-api:sec007` succeeded with restricted context and production dependencies. Fixed Prisma path, tsconfig, OpenSSL and CMD. First smoke attempt failed on Git Bash temp path; adapting native path and adding checks.
+
+- **2026-12-16 — SEC-007 preflight**: Compose rejected .env.example line 18. Dockerfile omitted base tsconfig and referenced wrong Prisma path, Compose overrode CMD. Limit build context before building. Qwen drafted disposable smoke test.
 
 - **2026-12-16 — SEC-005/006 verified**: 97/97 across 11 files including concurrent resync. Typecheck and build passed. Upgrade from init on disposable PostgreSQL preserved a legacy pending job. No dev migration applied. See [outbox](../outbox.md) for rollout, mandatory resync Idempotency-Key, and remaining worker obligations.
 

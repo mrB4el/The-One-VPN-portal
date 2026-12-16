@@ -8,6 +8,7 @@ import { getSession, csrfMatches } from "../services/session.js";
 export function makeSessionGuard(
   db: PrismaClient,
   cookieName: string,
+  revision: string,
 ) {
   return async function sessionGuard(
     req: FastifyRequest,
@@ -17,7 +18,7 @@ export function makeSessionGuard(
     if (!cookie) {
       throw new ApiError("SESSION_REQUIRED", "Authentication required", 401);
     }
-    const session = await getSession(db, cookie);
+    const session = await getSession(db, cookie, revision);
     if (!session) {
       throw new ApiError("SESSION_EXPIRED", "Session is invalid or expired", 401);
     }

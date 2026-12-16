@@ -28,6 +28,14 @@ readable error. Copy `.env.example` → `.env` and fill in.
 | `RATE_LIMIT_STRICT_MAX` | `20` | Stricter limit applied to `/auth/*` |
 | `BODY_LIMIT_BYTES` | `262144` | 256 KiB request body cap |
 
+## Docker Compose (API and PostgreSQL only)
+
+- Use a private, untracked `.env` at repository root for Compose interpolation. `POSTGRES_USER` and `POSTGRES_DB` default to `portal`; use simple alphanumeric identifiers. Set `POSTGRES_PASSWORD` to a random URL-safe value, e.g. the output of `openssl rand -hex 24`. Empty values fail validation. Changing the password in `.env` alone does not rotate credentials in an existing volume.
+- Set distinct `MIGRATOR_PASSWORD` and `RUNTIME_PASSWORD` (alphanumeric, e.g. separate `openssl rand -hex 24` outputs). Compose builds a separate `DATABASE_URL` for each service. See [PostgreSQL roles](postgres-roles.md) and [policy migration and proxy logging](security-hardening.md) **before upgrading**. Never share expanded `docker compose config` output; use `config --quiet`. PostgreSQL has no published host port. Use a separate database for standalone WSL development.
+- API runs as `node`, with `NODE_ENV=production`, `HOST=0.0.0.0`, internal port 8080, HTTP IdP discovery not enabled. Host binding is `127.0.0.1:${PORT:-8080}`. Keep secure cookies and terminate HTTPS at a reverse proxy. Set external `PUBLIC_URL`, real OIDC issuer/client and the allowed groups. The example uses placeholder URLs; it does not configure a working IdP.
+- Back up existing data first. Startup applies pending migrations automatically; failure prevents the API starting. `docker compose down` preserves the named volume. Do not use `down -v` on persistent installations. The app health check includes a database query, not IdP or VPN availability.
+- `bash scripts/smoke-compose.sh` in Git Bash uses Docker Desktop, OpenSSL and curl, a random localhost port and disposable project. It checks startup, authentication boundary, image contents, migrations and restart, then removes only its own resources. No external login is attempted.
+
 ## Group snapshots and administrative unblock
 
 `OIDC_GROUPS_CLAIM` must supply a complete list of non-blank strings or a single group string. An explicit empty list removes all memberships from this issuer for this user. Missing or malformed values, `hasgroups: true` or a distributed claim marker for the group field deny login and revoke local sessions without replacing the last full snapshot. Graph expansion is not implemented. Ensure IdP mappings emit complete groups; a silently truncated list has no detectable marker.
