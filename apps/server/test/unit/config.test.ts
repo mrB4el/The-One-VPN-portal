@@ -1,0 +1,73 @@
+import { describe, it, expect } from "vitest";
+import { loadConfig, parseCsvList, parseRoleMap, cookieSecure } from "../../src/config.js";
+
+const MIN_ENV: NodeJS.ProcessEnv = {
+  DATABASE_URL: "postgresql://user:***@localhost/db",
+  OIDC_ISSUER_URL: "https://idp.example.test",
+  OIDC_CLIENT_ID: "portal-client",
+};
+
+describe("loadConfig — env parsing with UPPER_SNAKE => camelCase mapping", () => {
+  it("applies defaults and exposes camelCase fields", () => {
+    const cfg = loadConfig({ ...MIN_ENV });
+    expect(cfg.port).toBe(8080);
+    expect(cfg.host).toBe("0.0.0.0");
+    expect(cfg.cookieName).toBe("portal_session");
+    expect(cfg.oidcClientSecret).toBe("");
+    expect(cfg.nodeEnv).toBe("development");
+    expect(cfg.databaseUrl).toBe(MIN_ENV.DATABASE_URL);
+    expect(cfg.oidcGroupsClaim).toBe("groups");
+    expect(cfg.vpnAllowedGroups).toBe("");
+    expect(cfg.oidcAllowInsecure).toBeUndefined();
+  });
+
+  it("rejects missing required variables and names them", () => {
+    expect(() => loadConfig({})).toThrow(/OIDC_ISSUER_URL/);
+    expect(() => loadConfig({ DATABASE_URL: "x" })).toThrow(/OIDC_CLIENT_ID/);
+  });
+
+  it("parses COOKIE_SECURE and OIDC_ALLOW_INSECURE into booleans", () => {
+    const cfg = loadConfig({
+      ...MIN_ENV,
+      COOKIE_SECURE: "true",
+      OIDC_ALLOW_INSECURE: "false",
+    });
+    expect(cfg.cookieSecure).toBe(true);
+    expect(cfg.oidcAllowInsecure).toBe(false);
+  });
+
+  it("rejects garbage numeric values", () => {
+    expect(() => loadConfig({ ...MIN_ENV, PORT: "not-a-number" })).toThrow(/PORT/);
+  });
+});
+
+describe("cookieSecure — secure by default only in production", () => {
+  it("follows nodeEnv unless explicitly overridden", () => {
+    const base = loadConfig({ ...MIN_ENV });
+    expect(cookieSecure(base)).toBe(false); // development
+    expect(cookieSecure({ ...base, nodeEnv: "production" })).toBe(true);
+    expect(cookieSecure({ ...base, nodeEnv: "production", cookieSecure: false })).toBe(false);
+  });
+});
+
+describe("parseCsvList", () => {
+  it("splits, trims and drops empties", () => {
+    expect(parseCsvList("a, b ,, c")).toEqual(["a", "b", "c"]);
+    expect(parseCsvList("")).toEqual([]);
+    expect(parseCsvList("   ")).toEqual([]);
+  });
+});
+
+describe("parseRoleMap", () => {
+  it("maps group:role pairs, uppercasing roles", () => {
+    expect(parseRoleMap("admins:ADMIN, ops:operator, users:user")).toEqual({
+      admins: "ADMIN",
+      ops: "OPERATOR",
+      users: "USER",
+    });
+  });
+
+  it("skips malformed entries and unknown roles", () => {
+    expect(parseRoleMap("novalue, :ADMIN, x:BOSS")).toEqual({});
+  });
+});

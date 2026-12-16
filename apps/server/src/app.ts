@@ -1,0 +1,42 @@
+import fastify, { type FastifyInstance, type FastifyBaseLogger } from "fastify";
+import cookiePlugin from "@fastify/cookie";
+import type { PrismaClient } from "@prisma/client";
+import type { Logger } from "pino";
+import type { AppConfig } from "./config.js";
+import { ApiError, toErrorBody } from "./errors.js";
+import { registerSecurity } from "./plugins/security.js";
+import { healthRoutes } from "./routes/health.js";
+import { authRoutes } from "./routes/auth.js";
+import { meRoutes } from "./routes/me.js";
+import { adminRoutes } from "./routes/admin.js";
+import type { OidcService } from "./auth/flow.js";
+
+export interface AppDeps {
+  config: AppConfig;
+  db: PrismaClient;
+  logger: Logger;
+  oidc: OidcService;
+}
+
+export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
+  const app = fastify({
+    loggerInstance: deps.logger as FastifyBaseLogger,
+    bodyLimit: deps.config.bodyLimitBytes,
+  });
+
+  await app.register(cookiePlugin);
+  await registerSecurity(app, deps.config);
+
+  // Stable machine-readable errors; never leak internals (§17).
+  app.setErrorHandler((err, req, reply) => {
+    const status = err instanceof ApiError ? err.httpStatus : 500;
+    reply.code(status).send(toErrorBody(err, req.id));
+  });
+
+  await healthRoutes(app, deps);
+  await authRoutes(app, deps);
+  await meRoutes(app, deps);
+  await adminRoutes(app, deps);
+
+  return app;
+}

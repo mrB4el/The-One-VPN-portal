@@ -1,0 +1,195 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  OPERATOR
+  ADMIN
+}
+
+enum UserStatus {
+  PROVISIONING
+  ACTIVE
+  DISABLED
+  BLOCKED
+  FAILED
+  REVOKE_PENDING
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+  UNSUPPORTED
+}
+
+// ---------- identity ----------
+
+model User {
+  id              Int        @id @default(autoincrement())
+  issuer          String
+  subject         String
+  externalId      String?
+  displayName     String
+  email           String?
+  role            Role       @default(USER)
+  status          UserStatus @default(PROVISIONING)
+  enabledByPolicy Boolean    @default(false)
+  adminBlocked    Boolean    @default(false)
+  disabledReason  String?
+  lastSeenAt      DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  sessions    Session[]
+  groups      UserGroup[]
+  backendUsers BackendUser[]
+  devices     VpnDevice[]
+  jobs        SyncJob[]
+
+  @@unique([issuer, subject])
+  @@index([email])
+}
+
+model Group {
+  id         Int      @id @default(autoincrement())
+  providerId String
+  name       String
+  purpose    String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  users UserGroup[]
+
+  @@unique([providerId, name])
+}
+
+model UserGroup {
+  userId    Int
+  groupId   Int
+  updatedAt DateTime @updatedAt
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([userId, groupId])
+}
+
+// ---------- backends ----------
+
+model Backend {
+  id               Int      @id @default(autoincrement())
+  kind             String
+  name             String
+  baseUrl          String
+  credentialsRef   String
+  enabled          Boolean  @default(true)
+  capabilitiesJson Json     @default("{}")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  backendUsers BackendUser[]
+  devices      VpnDevice[]
+  jobs         SyncJob[]
+  auditEvents  AuditEvent[]
+
+  @@unique([kind, name])
+}
+
+model BackendUser {
+  id                 Int       @id @default(autoincrement())
+  userId             Int
+  backendId          Int
+  externalResourceId String?
+  desiredStatus      String    @default("enabled")
+  confirmedStatus    String?
+  lastSyncedAt       DateTime?
+  lastError          String?
+  version            Int       @default(0)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  backend Backend @relation(fields: [backendId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, backendId])
+}
+
+model VpnDevice {
+  id                   Int       @id @default(autoincrement())
+  userId               Int
+  backendId            Int
+  backendResourceId    String?
+  protocol             String
+  policy               String    @default("default-employee")
+  title                String
+  desiredStatus        String    @default("enabled")
+  confirmedStatus      String?
+  subscriptionCiphertext String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  backend Backend @relation(fields: [backendId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, backendId, protocol, policy])
+}
+
+// ---------- jobs / audit / sessions ----------
+
+model SyncJob {
+  id             Int       @id @default(autoincrement())
+  userId         Int
+  backendId      Int
+  action         String
+  status         JobStatus @default(PENDING)
+  attempts       Int       @default(0)
+  idempotencyKey String    @unique
+  payloadJson    Json      @default("{}")
+  lastError      String?
+  availableAt    DateTime  @default(now())
+  startedAt      DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime  @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  backend Backend @relation(fields: [backendId], references: [id], onDelete: Cascade)
+
+  @@index([status, availableAt])
+}
+
+model AuditEvent {
+  id           Int      @id @default(autoincrement())
+  actorType    String
+  actorId      String?
+  action       String
+  targetType   String?
+  targetId     String?
+  backendId    Int?
+  success      Boolean
+  metadataJson Json     @default("{}")
+  createdAt    DateTime @default(now())
+
+  backend Backend? @relation(fields: [backendId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+}
+
+model Session {
+  id        String   @id @db.Uuid
+  userId    Int
+  csrfToken String
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}

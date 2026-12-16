@@ -1,0 +1,166 @@
+import * as client from "openid-client";
+import type { Logger } from "pino";
+import type { AppConfig } from "../config.js";
+import type { ClaimsView } from "../types.js";
+import type { OidcFlow, OidcService } from "./flow.js";
+
+/**
+ * OIDC Authorization Code + PKCE service (openid-client v6).
+ *
+ * - Discovery runs once and is cached; a failed discovery is NOT cached
+ *   (§16: no silent fallbacks — errors surface to the caller).
+ * - completeLogin delegates every token check (JWKS signature, iss, aud,
+ *   exp/nbf with clock skew, nonce) to the library and normalises the ID
+ *   token claims into a ClaimsView. Any validation failure throws.
+ *
+ * Plaintext-HTTP IdP communication is possible only through the explicit
+ * OIDC_ALLOW_INSECURE opt-in; the default stays HTTPS-only (§16).
+ */
+export function createOidcService(cfg: AppConfig, logger: Logger): OidcService {
+  let configurationPromise: Promise<client.Configuration> | null = null;
+
+  async function getConfiguration(): Promise<client.Configuration> {
+    if (configurationPromise !== null) {
+      return configurationPromise;
+    }
+
+    const clientAuthentication =
+      cfg.oidcClientSecret !== ""
+        ? client.ClientSecretPost(cfg.oidcClientSecret)
+        : client.None();
+
+    // openid-client exposes plaintext-HTTP support as an *execute extension*
+    // (client.allowInsecureRequests), not a symbol-keyed option. Including it
+    // in `execute` both lifts the discovery protocol gate and arms the
+    // resulting Configuration for subsequent token/JWKS requests. Only when
+    // the operator explicitly opts in; the default stays HTTPS-only (§16).
+    // Defense-in-depth (2026-12-16): always arm non-repudiation so the ID
+    // token's JWS signature is verified against the IdP's JWKS on every login.
+    // The OIDC spec (3.1.3.7.6) permits relying on TLS alone in the
+    // authorization code flow; this portal does not rely on that - a forged
+    // token is rejected regardless of transport. Requires `jwks_uri` in the
+    // discovery document (all major IdPs expose it).
+    const executeExtensions: Array<(config: client.Configuration) => void> = [];
+    if (cfg.oidcAllowInsecure === true) {
+      executeExtensions.push(client.allowInsecureRequests);
+    }
+    executeExtensions.push(client.enableNonRepudiationChecks);
+
+    const discoveryOptions = { execute: executeExtensions };
+
+    const promise = client.discovery(
+      new URL(cfg.oidcIssuerUrl),
+      cfg.oidcClientId,
+      undefined,
+      clientAuthentication,
+      discoveryOptions,
+    );
+
+    configurationPromise = promise;
+
+    try {
+      const config = await promise;
+      if (cfg.oidcAllowInsecure === true) {
+        logger.warn(
+          "OIDC_ALLOW_INSECURE is enabled: plaintext-HTTP IdP traffic is permitted; use for local/test IdPs only",
+        );
+      }
+      return config;
+    } catch (err) {
+      // Never cache a failed discovery; the next login attempt retries.
+      configurationPromise = null;
+      throw err;
+    }
+  }
+
+  return {
+    async beginLogin(): Promise<{ authorizationUrl: string; flow: OidcFlow }> {
+      const config = await getConfiguration();
+
+      const state = client.randomState();
+      const nonce = client.randomNonce();
+      const codeVerifier = client.randomPKCECodeVerifier();
+      const codeChallenge = await client.calculatePKCECodeChallenge(codeVerifier);
+
+      const redirectUri = new URL("/auth/callback", cfg.publicUrl).toString();
+
+      const authorizationUrl = client.buildAuthorizationUrl(config, {
+        redirect_uri: redirectUri,
+        scope: cfg.oidcScopes,
+        state,
+        nonce,
+        code_challenge: codeChallenge,
+        code_challenge_method: "S256",
+      });
+
+      const flow: OidcFlow = {
+        state,
+        nonce,
+        codeVerifier,
+        authorizationUrl: authorizationUrl.toString(),
+        redirectUri,
+        createdAt: Date.now(),
+      };
+
+      return { authorizationUrl: authorizationUrl.toString(), flow };
+    },
+
+    async completeLogin(
+      flow: OidcFlow,
+      params: Record<string, string>,
+    ): Promise<ClaimsView> {
+      const config = await getConfiguration();
+
+      // Rebuild the authorization response URL: the library extracts `code`
+      // from it and cross-checks `state` against `checks.expectedState`.
+      const currentUrl = new URL(flow.redirectUri);
+      for (const [key, value] of Object.entries(params)) {
+        currentUrl.searchParams.set(key, value);
+      }
+
+      const tokenResponse = await client.authorizationCodeGrant(config, currentUrl, {
+        pkceCodeVerifier: flow.codeVerifier,
+        expectedState: params.state ?? "",
+        expectedNonce: flow.nonce,
+      });
+
+      const idToken = tokenResponse.claims();
+      if (idToken === undefined) {
+        throw new Error("Token response contained no ID token");
+      }
+
+      const subject = idToken.sub;
+      if (typeof subject !== "string" || subject.length === 0) {
+        throw new Error("ID token is missing the `sub` claim");
+      }
+
+      const issuer = idToken.iss;
+      if (typeof issuer !== "string" || issuer.length === 0) {
+        throw new Error("ID token is missing the `iss` claim");
+      }
+
+      const rawGroups = (idToken as Record<string, unknown>)[cfg.oidcGroupsClaim];
+      const groups = Array.isArray(rawGroups)
+        ? rawGroups.filter((g): g is string => typeof g === "string")
+        : typeof rawGroups === "string"
+          ? [rawGroups]
+          : [];
+
+      // A freshly validated ID token implies an active identity; deactivation
+      // and removals are handled by reconciliation (Phase 4), not here.
+      const active = true;
+
+      const displayName =
+        typeof idToken.name === "string" && idToken.name.length > 0
+          ? idToken.name
+          : subject;
+
+      const email =
+        typeof idToken.email === "string" && idToken.email.length > 0
+          ? idToken.email
+          : undefined;
+
+      return { issuer, subject, displayName, email, groups, active };
+    },
+  };
+}
