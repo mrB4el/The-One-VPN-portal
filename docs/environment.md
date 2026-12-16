@@ -28,6 +28,18 @@ readable error. Copy `.env.example` → `.env` and fill in.
 | `RATE_LIMIT_STRICT_MAX` | `20` | Stricter limit applied to `/auth/*` |
 | `BODY_LIMIT_BYTES` | `262144` | 256 KiB request body cap |
 
+## Group snapshots and administrative unblock
+
+`OIDC_GROUPS_CLAIM` must supply a complete list of non-blank strings or a single group string. An explicit empty list removes all memberships from this issuer for this user. Missing or malformed values, `hasgroups: true` or a distributed claim marker for the group field deny login and revoke local sessions without replacing the last full snapshot. Graph expansion is not implemented. Ensure IdP mappings emit complete groups; a silently truncated list has no detectable marker.
+
+`POST /api/admin/users/:id/unblock` removes a local block only. A blocked user transitions to `DISABLED` (`REAUTH_REQUIRED`), with no automatic `resume`. Ask the user to sign in again via OIDC. A successful policy check may restore portal access; this is not confirmation of VPN provisioning. Repeating unblock on an already unblocked user does not change their status.
+
+## Disposable test database (SEC-001)
+
+- `pnpm --filter server test:unit` does not load database setup.
+- Windows Git Bash: `bash scripts/test-wsl.sh` (Docker Desktop, OpenSSL, WSL with nvm/Node 22 and pnpm). Creates ephemeral PostgreSQL 16 capped at 384 MiB with a random local port and password, runs tests serially by file and stops the container on exit. Optional Vitest file filters follow the script name. After host interruption check `docker ps -a --filter label=portal.test=disposable` for leftovers.
+- Manual `pnpm test` requires **TEST_DATABASE_URL** exported in the shell. Only `postgresql://portal_test:<alphanumeric-password>@127.0.0.1:<port>/portal_test` (1024–65535, no query) is accepted. Reserve this role and DB exclusively for tests. Never use a tunnel or shared database. Setup runs migrations and **truncates tables**. `DATABASE_URL` is never a fallback; an explicitly supplied application URL naming `portal_test` is rejected. URL checks cannot prove a server is disposable, so prefer the script.
+
 ## Rules
 
 - Secrets (`OIDC_CLIENT_SECRET`, DB password, future backend service tokens)

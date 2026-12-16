@@ -5,8 +5,8 @@
 > snapshot at the top accurate; move finished items from *Open issues* into *Done*.
 
 - **Last updated:** 2026-12-16 (UTC+7)
-- **Branch:** `main` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** ⚠ nothing from phases 1–2 is committed yet (all untracked/modified).
+- **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
+- **Commit status:** reviewed baseline `62a3bea` (phases 1–2).
 
 ---
 
@@ -18,8 +18,8 @@ Authoritative spec: the ТЗ (pasted in session) + `docs/adr/0001-stack.md`.
 **MVP scope:** OIDC login (Authentik / Microsoft Entra ID) → find-or-create a local
 profile on first login → check membership against allowed VPN groups → issue only the
 user's own VPN config + subscription link → revoke access when the IdP deactivates /
-removes the account or the user leaves the allowed group. First backend adapter:
-`swgPanel`, **CSQTT only**. Dataplane, VPN servers and statistics stay with the
+removes the account or the user leaves the allowed group. Multi-panel design: see [ADR-0002](../adr/0002-panel-adapters.md).
+First adapter: `swgPanel` (CSQTT only). Also planned: 3X-UI and derivatives. Dataplane, VPN servers and statistics stay with the
 backend systems.
 
 **Hard constraints (ТЗ §25) — do not violate:**
@@ -44,11 +44,11 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | Toolchain | node **v22.24.0**, pnpm **9.15.9** (nvm, WSL). `node-linker=hoisted` → `node_modules` at repo root |
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
-| `oidc.test.ts` | ✅ **7/7 pass** — bad-signature case now rejected (§4.1 resolved) |
-| Full vitest suite | ✅ **69/69 pass · 10/10 files** (2026-12-16) |
+| `oidc.test.ts` | ✅ **11/11 pass** — bad-signature case now rejected (§4.1 resolved) |
+| Full vitest suite | ✅ **97/97 pass · 11/11 files** (2026-12-16) |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ⏳ not yet verified |
-| Git | ⚠ phases 1–2 uncommitted |
+| Git | `develop` at `62a3bea` before review notes |
 
 ---
 
@@ -171,18 +171,14 @@ what happens on mismatch. Record the decision as a new ADR.
 ### 4.4 Deliverables not produced
 - **§26 report** (the 8-point format) for the completed stages — not written.
 - **Git commit** — nothing staged/committed.
-- **swgPanel adapter worker** — admin endpoints create `SyncJob` rows (PENDING), but
+- **Shared worker and panel adapters** — admin endpoints create `SyncJob` rows (PENDING), but
   the job-processing worker is not implemented yet.
 
 ---
 
 ## 5. Next steps (suggested order)
 
-1. ~~Root-cause 4.1~~ ✅ done (defense-in-depth; §4.1). ~~Full suite + build~~ ✅ done.
-2. Verify **docker build/compose** + the live-session revoke path (ТЗ §27).
-3. Write the **§26 report**; **commit** phases 1–2 (temp probes already deleted).
-4. Design + implement **Phase 3** (multi-OIDC + linking) as a new ADR + migration.
-5. Implement **swgPanel (CSQTT) adapter worker**.
+Follow the [updated specification](../specification.md) for ordering. SEC-001 through SEC-006 complete for enqueueing. Next SEC-007: Docker build, migrations and Compose smoke tests. Test live VPN revocation once the adapter and worker exist.
 
 ---
 
@@ -229,6 +225,44 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-16 — SEC-005/006 verified**: 97/97 across 11 files including concurrent resync. Typecheck and build passed. Upgrade from init on disposable PostgreSQL preserved a legacy pending job. No dev migration applied. See [outbox](../outbox.md) for rollout, mandatory resync Idempotency-Key, and remaining worker obligations.
+
+- **2026-12-16 — SEC-005/006 targeted GREEN**: 34/34. Serialized admin block, suspended assignment intents on login denial, transaction-bound audit, receipt-based resync. Qwen edited resync; verified generated client via tsc. Next: migration rehearsal and full suite.
+
+- **2026-12-16 — SEC-005 schema**: migration `20261216084000_outbox` adds SUPERSEDED, per-user resync receipts and a queue lookup index. Prisma validate/generate passed. Apply before deploying API; dev DB not migrated.
+
+- **2026-12-16 — SEC-005/006 RED**: 6 failures / 28 passes. Concurrent blocks and repeats after DONE produced 500; audit error left partial state; denied identity lacked suspend. Qwen drafted HTTP tests, parent isolated cases and added rollback, target-set and disabled-backend checks.
+
+- **2026-12-16 — SEC-003/004 verified**: 92/92, server typecheck and build passed; disposable DB removed. No migration or new env. Operator behavior in docs/environment.md. Next: SEC-005.
+
+- **2026-12-16 — SEC-004 targeted GREEN**: 15/15 HTTP tests. Unblock removes the local hold only; a new OIDC login is required. No resume from cached memberships. Access view scoped to user issuer.
+
+- **2026-12-16 — SEC-004 RED**: HTTP tests confirmed a foreign group could affect /api/me/access and unblock enqueued a resume from cached membership. Parent took over after Qwen reached turn limit.
+
+- **2026-12-16 — SEC-003 GREEN**: 25/25 identity + signed OIDC tests. Complete snapshots replace links by issuer/user in the identity transaction. Missing/mixed/overage groups deny and revoke without overwriting prior links. No Graph fetch yet. Next: require fresh eligibility on unblock.
+
+- **2026-12-16 — SEC-003 RED**: 8/25 tests failed. Stale group links persisted and incomplete snapshots could grant access. Added issuer-scoped tests plus signed tokens with missing, malformed and Entra overage claims.
+
+- **2026-12-16 — SEC-002 verified**: 83/83, including simultaneous issuance and block; typecheck/build passed, disposable DB removed. No migrations or new endpoints. Blocked web cookies now return 401 even after unblock. IdP changes require local resync; VPN termination remains unverified. Hybrid: delegate bounded edits, prioritize safety and independent verification over token savings.
+
+- **2026-12-16 — SEC-002 targeted GREEN**: 37/37 passed. Web eligibility checked on read and issuance; user lock serializes issuance with transactional revocation. Added concurrent block/issuance check for full run.
+
+- **2026-12-16 — SEC-002 RED**: Qwen added HTTP, identity and session tests. Strengthened checks before session reads and after unblock. 11 failed / 26 passed on disposable DB; blocked cookie returned 200, lost membership retained two sessions. Next: atomic revocation and serialized session issuance.
+
+- **2026-12-16 — SEC-001 verified**: missing TEST_DATABASE_URL refused before migration. Git Bash `bash scripts/test-wsl.sh` passed 73/73 on disposable PostgreSQL 16; container cleanup verified. Server typecheck and build passed. No schema/API changes. Next SEC-002: revoke web sessions on block or policy denial.
+
+- **2026-12-16 — SEC-001 / unit GREEN**: adapted Qwen validator, removed dev DB fallbacks from Vitest setup and all Prisma integration clients. `pnpm test:unit` passed 39/39 without PostgreSQL. Next: verify refusal and full suite against a temporary container.
+
+- **2026-12-16 — SEC-001 / RED**: Hybrid, one local Qwen request at a time; resume at verified checkpoints if interrupted. Qwen drafted tests; added same-DB cases. Isolated Vitest unit config, 3/4 tests failed against unguarded URL selection. Next: validate before migrations and every integration client.
+
+- **2026-12-16 — Accepted design**: ADRs 0003–0006 cover providers, web, themes and localization. [Updated specification](../specification.md) defines delivery order and acceptance checks. Documentation only; no new runtime settings, migrations or integrations. Next: isolate test DB before rerunning Vitest.
+
+- **2026-12-16 — Multi-panel scope**: README and ADR-0002 document swgPanel, 3X-UI and derivatives. CSQTT is scoped to swgPanel. No runtime or schema changes; next: verify API and revocation capabilities per target version.
+
+- **2026-12-16 — Independent context review (`62a3bea`, GPT-6.3-astra)**: not ready for deployment. `services/session.ts:40–58` does not enforce account eligibility. `services/identity.ts:127–150` only adds memberships; replace verified complete snapshots per provider. `routes/admin.ts:264–305` must not resume on denial. Make desired state, revocation and job writes atomic; deduplicate by transition, not permanent action keys. Check Dockerfile:36,43 Prisma paths against hoisted layout. Next: isolate test DB, add regression tests, then verify web and CSQTT revocation separately. Static findings only.
+
+- **2026-12-16 — Review of `62a3bea`**: typecheck passed. Did not rerun Vitest: global setup truncates tables without validating a dedicated test database. Claude CLI returned HTTP 403. Static review: address session revocation, policy-gated resume and atomic job scheduling before deployment. No application changes.
 
 - **2026-12-16** — Phases 1–2 scaffolded; tsc driven to exit 0; HTTPS-gate fixed via
   `execute:[allowInsecureRequests]`; discovered + documented bad-signature acceptance

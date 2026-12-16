@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { findOrCreateUser } from "../../src/services/identity.js";
+import { createSession, getSession } from "../../src/services/session.js";
 import type { ClaimsView } from "../../src/types.js";
 
-const DATABASE_URL =
-  process.env.DATABASE_URL ??
-  "postgresql://portal:***@127.0.0.1:5432/portal?schema=public";
+import { testDatabaseUrl } from "../database.js";
+
+const DATABASE_URL = testDatabaseUrl(process.env);
 
 const db = new PrismaClient({ datasourceUrl: DATABASE_URL });
 
@@ -18,6 +19,7 @@ function claims(overrides: Partial<ClaimsView> = {}): ClaimsView {
     displayName: "Ivan Petrov",
     email: "ivan@example.test",
     groups: ["vpn-users", "devs"],
+    groupsComplete: true,
     active: true,
     ...overrides,
   };
@@ -159,5 +161,151 @@ describe("findOrCreateUser — identity is issuer+subject (§6, §12)", () => {
 
     const user = await db.user.findUniqueOrThrow({ where: { id: outcome.userId } });
     expect(user.role).toBe("ADMIN");
+  });
+});
+
+describe("findOrCreateUser — revocation deletes sessions immediately (SEC-002)", () => {
+  async function seedAllowedUser(subject: string): Promise<number> {
+    const outcome = await findOrCreateUser(db, claims({ subject }), OPTS);
+    expect(outcome.decision.allowed).toBe(true);
+    return outcome.userId;
+  }
+
+  it("an existing allowed user losing its allowed group has all sessions deleted", async () => {
+    const userId = await seedAllowedUser("sub-revoke-groups");
+    const s1 = await createSession(db, userId, 3600);
+    const s2 = await createSession(db, userId, 3600);
+    expect(await getSession(db, s1.id)).not.toBeNull();
+
+    const outcome = await findOrCreateUser(
+      db,
+      claims({ subject: "sub-revoke-groups", groups: ["devs"] }),
+      OPTS,
+    );
+    expect(outcome.created).toBe(false);
+    expect(outcome.decision.allowed).toBe(false);
+
+    expect(await db.session.count({ where: { userId } })).toBe(0);
+    expect(await getSession(db, s1.id)).toBeNull();
+    expect(await getSession(db, s2.id)).toBeNull();
+  });
+
+  it("an existing allowed user becoming inactive has all sessions deleted", async () => {
+    const userId = await seedAllowedUser("sub-revoke-inactive");
+    const backend = await db.backend.create({ data: {
+      name: "inactive", kind: "test", baseUrl: "https://inactive.invalid", credentialsRef: "test", enabled: false,
+    } });
+    await db.backendUser.create({ data: { userId, backendId: backend.id, confirmedStatus: "enabled" } });
+    const s1 = await createSession(db, userId, 3600);
+    expect(await getSession(db, s1.id)).not.toBeNull();
+
+    const outcome = await findOrCreateUser(
+      db,
+      claims({ subject: "sub-revoke-inactive", active: false }),
+      OPTS,
+    );
+    expect(await db.syncJob.findFirst({ where: { userId } })).toMatchObject({
+      action: "suspend", status: "PENDING", backendId: backend.id,
+    });
+    expect(await db.backendUser.findFirst({ where: { userId } })).toMatchObject({
+      desiredStatus: "disabled", confirmedStatus: "enabled", version: 1,
+    });
+    expect(outcome.created).toBe(false);
+    expect(outcome.decision.allowed).toBe(false);
+
+    expect(await db.session.count({ where: { userId } })).toBe(0);
+    expect(await getSession(db, s1.id)).toBeNull();
+  });
+});
+
+describe("findOrCreateUser — group snapshot is authoritative (SEC-003)", () => {
+  async function seedAllowedUser(subject: string): Promise<number> {
+    const outcome = await findOrCreateUser(db, claims({ subject }), OPTS);
+    expect(outcome.decision.allowed).toBe(true);
+    return outcome.userId;
+  }
+
+  async function groupNames(userId: number): Promise<string[]> {
+    const memberships = await db.userGroup.findMany({
+      where: { userId },
+      include: { group: true },
+    });
+    return memberships.map((m) => m.group.name).sort();
+  }
+
+  it("full membership snapshot replaces stale memberships", async () => {
+    const userId = await seedAllowedUser("sub-snapshot-1");
+
+    const second = await findOrCreateUser(
+      db,
+      claims({ subject: "sub-snapshot-1", groups: ["vpn-users"] }),
+      OPTS,
+    );
+    expect(second.created).toBe(false);
+    expect(second.decision.allowed).toBe(true);
+
+    expect(await groupNames(userId)).toEqual(["vpn-users"]);
+  });
+
+  it("duplicate groups in one snapshot are harmless", async () => {
+    const userId = await seedAllowedUser("sub-snapshot-dupes");
+
+    await findOrCreateUser(
+      db,
+      claims({ subject: "sub-snapshot-dupes", groups: ["vpn-users", "vpn-users", "devs"] }),
+      OPTS,
+    );
+
+    expect(await groupNames(userId)).toEqual(["devs", "vpn-users"]);
+    const userGroupRows = await db.userGroup.count({ where: { userId } });
+    expect(userGroupRows).toBe(2);
+  });
+
+  it("empty snapshot clears issuer memberships but preserves other provider and other users", async () => {
+    const userId = await seedAllowedUser("sub-snapshot-empty");
+
+    // Membership from a different provider on the same user (not reachable via findOrCreateUser).
+    const otherProviderId = "https://other-idp.example.test";
+    const otherGroup = await db.group.create({
+      data: { providerId: otherProviderId, name: "ext-users", purpose: null },
+    });
+    await db.userGroup.create({ data: { userId, groupId: otherGroup.id } });
+
+    // A different user (same issuer, different subject) keeps its memberships.
+    const otherUserId = await seedAllowedUser("sub-snapshot-empty-other");
+
+    const outcome = await findOrCreateUser(
+      db,
+      claims({ subject: "sub-snapshot-empty", groups: [] }),
+      OPTS,
+    );
+    expect(outcome.created).toBe(false);
+    expect(outcome.decision.allowed).toBe(false);
+
+    // Only the other-provider membership survives on this user.
+    expect(await groupNames(userId)).toEqual(["ext-users"]);
+
+    // The other user is untouched.
+    expect(await groupNames(otherUserId)).toEqual(["devs", "vpn-users"]);
+  });
+
+  it("incomplete snapshot denies access and drops sessions without overwriting prior groups", async () => {
+    const userId = await seedAllowedUser("sub-incomplete-1");
+    const session = await createSession(db, userId, 3600);
+    expect(await getSession(db, session.id)).not.toBeNull();
+
+    const outcome = await findOrCreateUser(
+      db,
+      { ...claims({ subject: "sub-incomplete-1", groups: ["vpn-users"] }), groupsComplete: false },
+      OPTS,
+    );
+    expect(outcome.created).toBe(false);
+    expect(outcome.decision.allowed).toBe(false);
+
+    expect(await db.session.count({ where: { userId } })).toBe(0);
+    expect(await getSession(db, session.id)).toBeNull();
+
+    // Prior full memberships are preserved — the partial snapshot must not overwrite them.
+    expect(await groupNames(userId)).toEqual(["devs", "vpn-users"]);
   });
 });

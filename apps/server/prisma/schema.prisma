@@ -28,6 +28,7 @@ enum JobStatus {
   DONE
   FAILED
   UNSUPPORTED
+  SUPERSEDED
 }
 
 // ---------- identity ----------
@@ -144,6 +145,15 @@ model VpnDevice {
 
 // ---------- jobs / audit / sessions ----------
 
+// Retain the command receipt even if the set of backend assignments changes.
+model ResyncReceipt {
+  userId    Int
+  requestId String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  @@id([userId, requestId])
+}
+
 model SyncJob {
   id             Int       @id @default(autoincrement())
   userId         Int
@@ -163,6 +173,7 @@ model SyncJob {
   backend Backend @relation(fields: [backendId], references: [id], onDelete: Cascade)
 
   @@index([status, availableAt])
+  @@index([userId, backendId, status])
 }
 
 model AuditEvent {
