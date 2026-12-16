@@ -1,0 +1,163 @@
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { PrismaClient } from "@prisma/client";
+import { findOrCreateUser } from "../../src/services/identity.js";
+import type { ClaimsView } from "../../src/types.js";
+
+const DATABASE_URL =
+  process.env.DATABASE_URL ??
+  "postgresql://portal:***@127.0.0.1:5432/portal?schema=public";
+
+const db = new PrismaClient({ datasourceUrl: DATABASE_URL });
+
+const ISSUER = "https://idp.example.test";
+
+function claims(overrides: Partial<ClaimsView> = {}): ClaimsView {
+  return {
+    issuer: ISSUER,
+    subject: "sub-default",
+    displayName: "Ivan Petrov",
+    email: "ivan@example.test",
+    groups: ["vpn-users", "devs"],
+    active: true,
+    ...overrides,
+  };
+}
+
+const OPTS = { allowedGroups: ["vpn-users"], roleMap: {} };
+
+beforeAll(() => db.$connect());
+afterAll(() => db.$disconnect());
+
+describe("findOrCreateUser — identity is issuer+subject (§6, §12)", () => {
+  it("creates the user on first login and syncs groups", async () => {
+    const outcome = await findOrCreateUser(db, claims({ subject: "sub-create-1" }), OPTS);
+    expect(outcome.created).toBe(true);
+    expect(outcome.decision.allowed).toBe(true);
+    expect(outcome.decision.matchedGroup).toBe("vpn-users");
+    expect(outcome.role).toBe("USER");
+
+    const user = await db.user.findUniqueOrThrow({ where: { id: outcome.userId } });
+    expect(user.status).toBe("PROVISIONING");
+    expect(user.enabledByPolicy).toBe(true);
+    expect(user.email).toBe("ivan@example.test");
+
+    const memberships = await db.userGroup.findMany({
+      where: { userId: user.id },
+      include: { group: true },
+    });
+    expect(memberships.map((m) => m.group.name).sort()).toEqual(["devs", "vpn-users"]);
+
+    const audit = await db.auditEvent.findFirst({
+      where: { action: "user.created", targetId: String(user.id) },
+    });
+    expect(audit).not.toBeNull();
+    expect(audit?.success).toBe(true);
+  });
+
+  it("re-login updates display attributes but never duplicates", async () => {
+    const first = await findOrCreateUser(db, claims({ subject: "sub-relogin-1" }), OPTS);
+    const second = await findOrCreateUser(
+      db,
+      claims({ subject: "sub-relogin-1", email: "new@example.test", displayName: "Ivan P." }),
+      OPTS,
+    );
+    expect(second.created).toBe(false);
+    expect(second.userId).toBe(first.userId);
+
+    const user = await db.user.findUniqueOrThrow({ where: { id: first.userId } });
+    expect(user.email).toBe("new@example.test");
+
+    const count = await db.user.count({ where: { issuer: ISSUER, subject: "sub-relogin-1" } });
+    expect(count).toBe(1);
+  });
+
+  it("group memberships are not duplicated on re-login", async () => {
+    const first = await findOrCreateUser(
+      db,
+      claims({ subject: "sub-groups-1", groups: ["vpn-users"] }),
+      OPTS,
+    );
+    await findOrCreateUser(
+      db,
+      claims({ subject: "sub-groups-1", groups: ["vpn-users", "devs"] }),
+      OPTS,
+    );
+    const memberships = await db.userGroup.findMany({
+      where: { userId: first.userId },
+      include: { group: true },
+    });
+    expect(memberships).toHaveLength(2);
+  });
+
+  it("denies users without an allowed group and disables them", async () => {
+    const outcome = await findOrCreateUser(
+      db,
+      claims({ subject: "sub-deny-1", groups: ["devs"] }),
+      OPTS,
+    );
+    expect(outcome.created).toBe(true);
+    expect(outcome.decision.allowed).toBe(false);
+    expect(outcome.decision.reason).toBe("NO_VPN_GROUP");
+
+    const user = await db.user.findUniqueOrThrow({ where: { id: outcome.userId } });
+    expect(user.status).toBe("DISABLED");
+    expect(user.enabledByPolicy).toBe(false);
+    expect(user.disabledReason).toBe("NO_VPN_GROUP");
+  });
+
+  it("denies inactive identities", async () => {
+    const outcome = await findOrCreateUser(
+      db,
+      claims({ subject: "sub-inactive-1", active: false }),
+      OPTS,
+    );
+    expect(outcome.decision.allowed).toBe(false);
+    expect(outcome.decision.reason).toBe("IDENTITY_INACTIVE");
+
+    const user = await db.user.findUniqueOrThrow({ where: { id: outcome.userId } });
+    expect(user.status).toBe("DISABLED");
+  });
+
+  it("admin block is sticky: IdP re-login cannot un-block (§13)", async () => {
+    const first = await findOrCreateUser(db, claims({ subject: "sub-block-1" }), OPTS);
+    await db.user.update({ where: { id: first.userId }, data: { adminBlocked: true } });
+
+    const again = await findOrCreateUser(
+      db,
+      claims({ subject: "sub-block-1", groups: ["vpn-users", "devs"] }),
+      OPTS,
+    );
+    expect(again.created).toBe(false);
+    expect(again.decision.allowed).toBe(false);
+    expect(again.decision.reason).toBe("LOCALLY_BLOCKED");
+
+    const user = await db.user.findUniqueOrThrow({ where: { id: first.userId } });
+    expect(user.status).toBe("BLOCKED");
+    expect(user.disabledReason).toBe("admin.block");
+  });
+
+  it("same subject under a different issuer is a different user", async () => {
+    const a = await findOrCreateUser(db, claims({ subject: "sub-multi-issuer" }), OPTS);
+    const b = await findOrCreateUser(
+      db,
+      claims({ subject: "sub-multi-issuer", issuer: "https://other-idp.example.test" }),
+      OPTS,
+    );
+    expect(a.created).toBe(true);
+    expect(b.created).toBe(true);
+    expect(b.userId).not.toBe(a.userId);
+  });
+
+  it("GROUP_ROLE_MAP upgrades the portal role on login", async () => {
+    const outcome = await findOrCreateUser(
+      db,
+      claims({ subject: "sub-role-1", groups: ["vpn-users", "admins"] }),
+      { allowedGroups: ["vpn-users"], roleMap: { admins: "ADMIN" } },
+    );
+    expect(outcome.role).toBe("ADMIN");
+    expect(outcome.decision.allowed).toBe(true);
+
+    const user = await db.user.findUniqueOrThrow({ where: { id: outcome.userId } });
+    expect(user.role).toBe("ADMIN");
+  });
+});

@@ -1,0 +1,39 @@
+# Environment variables
+
+All configuration is read from environment variables at startup
+(`apps/server/src/config.ts`). Invalid or missing values fail fast with a
+readable error. Copy `.env.example` → `.env` and fill in.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `NODE_ENV` | `development` | `production` enables secure cookies by default |
+| `PORT` | `8080` | Listen port inside the container |
+| `HOST` | `0.0.0.0` | Bind address |
+| `LOG_LEVEL` | `info` | pino level; secrets are redacted regardless |
+| `DATABASE_URL` | — | **Required.** PostgreSQL 16 connection string |
+| `PUBLIC_URL` | `http://localhost:8080` | Base URL of this portal; used for the OIDC `redirect_uri` (`<PUBLIC_URL>/auth/callback`) |
+| `OIDC_ISSUER_URL` | — | **Required.** Authentik / Entra ID issuer URL |
+| `OIDC_CLIENT_ID` | — | **Required.** |
+| `OIDC_CLIENT_SECRET` | empty | Empty ⇒ public client with PKCE (no secret exchanged) |
+| `OIDC_SCOPES` | `openid profile email` | Space-separated |
+| `OIDC_GROUPS_CLAIM` | `groups` | ID-token claim carrying group membership |
+| `POST_LOGIN_REDIRECT` | `/me` | Where the browser goes after successful login |
+| `VPN_ALLOWED_GROUPS` | empty | Comma-separated IdP groups granting VPN access. **Empty ⇒ nobody is admitted (fail closed)** |
+| `GROUP_ROLE_MAP` | empty | `group:role,...` maps IdP groups to portal roles (`user`/`operator`/`admin`); highest wins |
+| `SESSION_TTL_SECONDS` | `86400` | Session lifetime |
+| `COOKIE_NAME` | `portal_session` | Auth cookie name |
+| `COOKIE_SECURE` | auto | `true` when `NODE_ENV=production`, override explicitly if needed |
+| `CORS_ORIGIN` | `http://localhost:5173` | Frontend origin(s), comma-separated. Strict: API only trusts this origin |
+| `RATE_LIMIT_GLOBAL_MAX` | `100` | Requests/minute per IP, global |
+| `RATE_LIMIT_STRICT_MAX` | `20` | Stricter limit applied to `/auth/*` |
+| `BODY_LIMIT_BYTES` | `262144` | 256 KiB request body cap |
+
+## Rules
+
+- Secrets (`OIDC_CLIENT_SECRET`, DB password, future backend service tokens)
+  live **only** in the environment / external secret store — never in Git.
+- Backend service tokens (Phase 2/3) are stored as `credentials_ref` in the
+  `backends` table pointing at an external secret store; plaintext never
+  touches the database or logs.
+- Subscription URLs are bearer secrets (§18): masked in logs and audit, shown
+  only to the owner and operators.
