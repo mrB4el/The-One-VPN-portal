@@ -114,6 +114,10 @@ async function startFakeIdp(): Promise<FakeIdp> {
             token = await sign({ ...claims, _claim_names: { groups: "src1" } }, pair.privateKey);
           } else if (code === "hasgroups") {
             token = await sign({ ...claims, hasgroups: true }, pair.privateKey);
+          } else if (code === "noname") {
+            // REVIEW-003 №5: no name claim; the subject collides with the
+            // owner's display name and must never satisfy the hint.
+            token = await sign({ ...claims, sub: "AS Default User", name: undefined }, pair.privateKey);
           } else if (code === "wrongnonce") {
             token = await sign({ ...claims, nonce: "not-the-flow-nonce" }, pair.privateKey);
           } else if (code === "expired") {
@@ -298,6 +302,61 @@ it("requires dual fresh proof and confirmation before secondary login; preserves
     expect((await step(await post("unlink"),a,"allow",true)).statusCode).toBe(204);
     expect((await login(b)).statusCode).toBe(403);
     expect(await db.auditEvent.count({where:{targetId:String(owner.id),action:"identity.unlink",success:true}})).toBe(1);
+  } finally { await app.close(); await db.$disconnect(); a.srv.close(); b.srv.close(); }
+});
+
+it("never suggests a match from the subject fallback when the target token lacks a name claim (REVIEW-003 №5)", async () => {
+  const a = await startFakeIdp();
+  const b = await startFakeIdp();
+  const db = new PrismaClient({ datasourceUrl: testDatabaseUrl(process.env) });
+  const config = loadConfig({
+    DATABASE_URL: testDatabaseUrl(process.env),
+    OIDC_ISSUER_URL: a.issuerUrl,
+    OIDC_CLIENT_ID: CLIENT_ID,
+    OIDC_ALLOW_INSECURE: "true",
+    VPN_ALLOWED_GROUPS: "vpn-users",
+    OIDC_EXTRA_PROVIDERS: JSON.stringify([{ id: "office", issuer: b.issuerUrl,
+      clientId: CLIENT_ID, linkOnly: true, allowedGroups: "devs", roleMap: "" }]),
+  });
+  const directories = { ttl: 900, retry: 30, poll: 300, clients: new Map([
+    [a.issuerUrl, { kind: "authentik" as const, lookup: async () => "ACTIVE" as const }],
+    [b.issuerUrl, { kind: "graph" as const, lookup: async () => "ACTIVE" as const }],
+  ]) };
+  const app = await buildApp({ db, config, directories, logger: pino({ level: "silent" }) });
+  let sid = "", csrf = "";
+  const cookieOf = (res: any, name = "portal_flow") => `${name}=${res.cookies.find((c: any) => c.name === name)!.value}`;
+  const step = (res: any, server: FakeIdp, code = "allow", fresh = false) => {
+    const start = server === a && res.statusCode !== 302;
+    if (start) {
+      expect(res.statusCode).toBe(200);
+      expect(res.headers.location).toBeUndefined();
+    }
+    const u = new URL(start ? res.json().authorizationUrl : res.headers.location);
+    expect(u.origin).toBe(server.issuerUrl);
+    if (fresh) expect(u.searchParams.get("max_age")).toBe("0");
+    server.setNonce(u.searchParams.get("nonce")!);
+    const path = new URL(u.searchParams.get("redirect_uri")!).pathname;
+    return app.inject({ url: `${path}?code=${code}&state=${u.searchParams.get("state")}`,
+      headers: { cookie: [sid, cookieOf(res)].filter(Boolean).join("; ") } });
+  };
+  const login = async (server: FakeIdp) => step(await app.inject(server === a ? "/auth/login" : "/auth/login?provider=office"), server);
+  try {
+    const res = await login(a);
+    expect(res.statusCode).toBe(302);
+    sid = cookieOf(res, config.cookieName);
+    const me = (await app.inject({ url: "/api/me", headers: { cookie: sid } })).json();
+    csrf = me.csrfToken;
+    const start = await app.inject({ method: "POST", url: "/api/me/identities/link",
+      headers: { cookie: sid, "x-csrf-token": csrf }, payload: { provider: "office" } });
+    const target = await step(start, a, "allow", true);
+    expect(target.statusCode).toBe(303);
+    const preview = await step(target, b, "noname", true);
+    expect(preview.statusCode).toBe(200);
+    // Same verified email, but the target has no name claim: the subject
+    // fallback ("AS Default User") must not be compared as a display name.
+    const body = preview.json();
+    expect(body).toMatchObject({ provider: "office", suggested: false });
+    expect(body.displayName).toBeUndefined();
   } finally { await app.close(); await db.$disconnect(); a.srv.close(); b.srv.close(); }
 });
 

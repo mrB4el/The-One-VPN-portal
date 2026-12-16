@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-16 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `1080ee9` includes hardening; stage 2 in working tree.
+- **Commit status:** `1080ee9` includes hardening; stage 2 + REVIEW-003 fixes in working tree (user owns commit).
 
 ---
 
@@ -45,10 +45,10 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
 | `oidc.test.ts` | ✅ **16/16 pass** — two signed issuers; bad-signature case now rejected (§4.1 resolved) |
-| Full vitest suite | ✅ **180/180 pass · 18/18 files** (2026-12-16) |
+| Full vitest suite | ✅ **190/190 pass · 18/18 files** (2026-12-16, REVIEW-003 GREEN) |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
-| `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh` passed on isolated PostgreSQL 16 |
-| Git | `develop` at `1080ee9` + stage 2 edits |
+| `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh` passed on isolated PostgreSQL 16 (pre-REVIEW-003; new migration `20261216130000_session_source` applied by test global-setup, compose smoke not re-run yet) |
+| Git | `develop` at `1080ee9` + stage 2 edits + REVIEW-003 fixes (uncommitted; user owns commit) |
 
 ---
 
@@ -212,6 +212,8 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-16 — REVIEW-003 GREEN**: Исправлены пункты №2 (provenance сессий: `Session.sourceIssuer/sourceRevision`, миграция `20261216130000_session_source`, provenance-aware `getSession`, `policyRevisions` по всем провайдерам, provenance-sweep при рестарте), №3 (Graph `checkMemberGroups` батчами ≤20; неполный ответ/`@odata.nextLink` → fail-closed `UNKNOWN`; `allowedGroups` передаётся graph-клиенту), №5 (отдельный claim `name` — подсказка больше не сравнивает subject с displayName; без `name` → `suggested:false`), №6 (`logoutSession`: блокировка владельца, затем сессии, ровно один аудит), №7 (общий путь аудита отказа в `createSession`, без раннего `return`). Регрессии: +3 (сериализация logout, аудит отказа, подсказка без name). Vitest **190/190 · 18/18**, `tsc` и `build` exit 0. №1 закрыт в `89e7cea`; №4 — известное ограничение (browser), не блокирует. Commit — за пользователем.
 
 - **2026-12-16 — 2е**: №1: воспроизведено сохранение сессии после TTL. Проверка предыдущего снимка под блокировкой владельца добавлена в транзакцию отзыва. Далее — источник входа.
 

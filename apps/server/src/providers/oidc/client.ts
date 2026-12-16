@@ -166,6 +166,12 @@ export function createOidcService(cfg: OidcConfig, logger: Logger): OidcService 
         typeof idToken.name === "string" && idToken.name.length > 0
           ? idToken.name
           : subject;
+      // Keep the raw name claim distinct from the subject fallback so the
+      // link hint can never compare a subject against a display name.
+      const nameClaim =
+        typeof idToken.name === "string" && idToken.name.length > 0
+          ? idToken.name
+          : undefined;
 
       const email =
         typeof idToken.email === "string" && idToken.email.length > 0
@@ -175,7 +181,7 @@ export function createOidcService(cfg: OidcConfig, logger: Logger): OidcService 
       const externalId = cfg.directoryKind ? objectId(cfg.directoryKind,
         cfg.directoryKind === "graph" ? idToken.oid : idToken.ak_pk) : undefined;
       return { issuer, subject, externalId, emailVerified:idToken.email_verified === true,
-        authTime:typeof idToken.auth_time === "number" ? idToken.auth_time : undefined, displayName, email, groups, groupsComplete: complete === true, active };
+        authTime:typeof idToken.auth_time === "number" ? idToken.auth_time : undefined, displayName, name: nameClaim, email, groups, groupsComplete: complete === true, active };
     },
   };
 }

@@ -226,6 +226,10 @@ model Session {
   id        String   @id @db.Uuid
   userId    Int
   csrfToken String
+  // Provenance of the login that issued this session: the source
+  // provider issuer and its policy revision at issuance time.
+  sourceIssuer   String?
+  sourceRevision String?
   createdAt DateTime @default(now())
   expiresAt DateTime
 

@@ -1,5 +1,5 @@
 type Config = {kind:"authentik"; origin:string; token:string; allowedGroups?:string[]} |
-  {kind:"graph"; tenantId:string; clientId:string; clientSecret:string};
+  {kind:"graph"; tenantId:string; clientId:string; clientSecret:string; allowedGroups?:string[]};
 export type Result = "ACTIVE" | "DISABLED" | "UNKNOWN";
 export interface Directory { kind: Config["kind"]; lookup(id:string):Promise<Result> }
 export const guid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
@@ -60,6 +60,25 @@ export function createDirectory(cfg:Config, transport = fetch):Directory {
           return "UNKNOWN";
         }
         return groups.some(g => cfg.allowedGroups!.includes(g.name)) ? "ACTIVE" : "DISABLED";
+      }
+      // Graph group membership is checked in batches of at most 20; an
+      // incomplete, paged or unrelated answer never renews access.
+      if (cfg.kind === "graph" && cfg.allowedGroups && cfg.allowedGroups.length > 0) {
+        const requested = new Set(cfg.allowedGroups);
+        let matched = false;
+        for (let i = 0; i < cfg.allowedGroups.length; i += 20) {
+          const batch = cfg.allowedGroups.slice(i, i + 20);
+          const body = await request(`https://graph.microsoft.com/v1.0/users/${id}/checkMemberGroups`, {
+            method: "POST", headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ groupIds: batch }),
+          });
+          const value = body.value;
+          if (!Array.isArray(value) || Object.hasOwn(body, "@odata.nextLink")) throw new Error("Incomplete membership response");
+          for (const g of value) {
+            if (typeof g !== "string" || !requested.has(g)) throw new Error("Unrelated membership response");
+            if (requested.has(g)) matched = true;
+          }
+        }
+        return matched ? "ACTIVE" : "DISABLED";
       }
       return "ACTIVE";
     } catch { return "UNKNOWN"; } // Never log a token, profile or transport exception.

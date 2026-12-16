@@ -27,7 +27,7 @@ export function loadDirectories(cfg:AppConfig, env = process.env, transport = fe
       if (item.kind === "graph") {
         const tenantId = url.pathname.split("/")[1];
         if (!tenantId || !guid.test(tenantId) || issuer !== `https://login.microsoftonline.com/${tenantId}/v2.0`) throw new Error();
-        clients.set(issuer,createDirectory({kind:"graph",tenantId,clientId:item.clientId,clientSecret:secret},transport));
+        clients.set(issuer,createDirectory({kind:"graph",tenantId,clientId:item.clientId,clientSecret:secret,allowedGroups},transport));
       } else {
         clients.set(issuer,createDirectory({kind:"authentik",origin:url.origin,token:secret,allowedGroups},transport));
       }

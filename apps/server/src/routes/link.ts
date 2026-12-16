@@ -83,17 +83,18 @@ export function linkRoutes(app:FastifyInstance, deps:AppDeps, service:(id:string
         if (!outcome.decision.allowed || outcome.role !== "USER" || outcome.userId !== ctx.owner) deny();
         if (ctx.stage === "unlink") return await commit(req,reply,ctx);
         return await begin(reply,p,{...ctx,stage:"target",proofStart:Date.now(),
-          email:c.emailVerified ? c.email : undefined,name:c.displayName});
+          email:c.emailVerified ? c.email : undefined,name:c.name});
       }
       if (ctx.stage !== "target" || c.issuer !== p.oidcIssuerUrl) deny();
       const norm = (v:string) => v.trim().normalize("NFC").toLowerCase();
       const suggested = !!(ctx.email && c.emailVerified && c.email && ctx.name && norm(ctx.name) &&
-        norm(ctx.email) && norm(ctx.email) === norm(c.email) && norm(ctx.name) === norm(c.displayName));
+        norm(ctx.email) && norm(ctx.email) === norm(c.email) && typeof c.name === "string" &&
+        norm(ctx.name) === norm(c.name));
       const link:LinkContext = {...ctx,stage:"confirm",subject:c.subject,objectId:c.externalId,email:undefined,name:undefined};
       const handle = await storeFlow(db,p,{...flow,link});
       reply.cookie("portal_confirm",handle,opts);
       return reply.send({provider:p.id,confirmation:sessionHash(handle),suggested,
-        displayName:c.displayName === c.subject ? undefined : c.displayName,email:c.emailVerified ? c.email : undefined});
+        displayName:c.name === undefined || c.name === c.subject ? undefined : c.name,email:c.emailVerified ? c.email : undefined});
     } catch (e) { await audit(req,ctx.stage === "unlink" ? "unlink" : "link",false); throw e; }
   };
 }
