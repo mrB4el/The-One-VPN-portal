@@ -1,4 +1,5 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { ApiError } from "../errors.js";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import type { ClaimsView, Role } from "../types.js";
 import type { PolicyDecision } from "./policy.js";
 import { evaluateAccess, resolveRole } from "./policy.js";
@@ -27,7 +28,7 @@ export interface IdentityOutcome {
 export async function findOrCreateUser(
   db: PrismaClient,
   claims: ClaimsView,
-  opts: { allowedGroups: string[]; roleMap: Record<string, Role> },
+  opts: { allowedGroups: string[]; roleMap: Record<string, Role>; revision?: string; login?: boolean },
 ): Promise<IdentityOutcome> {
   // Fail-closed on incomplete snapshots: role and policy only ever
   // see the normalized (deduped, sorted) group list, or [] when the
@@ -38,6 +39,11 @@ export async function findOrCreateUser(
   // One interactive transaction: lookup, create/update, session
   // revocation, group sync, and audit are all-or-nothing.
   return db.$transaction(async (tx) => {
+    // Serialize the absent-row case as well as updates. Admin writes use the
+    // same row lock; READ COMMITTED refreshes the snapshot after each wait.
+    const key = JSON.stringify([claims.issuer, claims.subject]);
+    await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${key}::text, 0))`;
+    await tx.$queryRaw`SELECT id FROM "User" WHERE issuer = ${claims.issuer} AND subject = ${claims.subject} FOR UPDATE`;
     const existing = await tx.user.findFirst({
       where: { issuer: claims.issuer, subject: claims.subject },
     });
@@ -48,6 +54,17 @@ export async function findOrCreateUser(
       allowedGroups: opts.allowedGroups,
     });
 
+    async function finish(userId: number, created: boolean) {
+      if (opts.login && !decision.allowed) {
+        await recordAudit(tx, {
+          actorType: "user", actorId: String(userId), action: "auth.login.denied",
+          targetType: "user", targetId: String(userId), success: false,
+          metadata: { created, reason: decision.reason, matchedGroup: decision.matchedGroup },
+        });
+      }
+      return { userId, created, decision, role };
+    }
+
     if (existing === null) {
       const user = await tx.user.create({
         data: {
@@ -57,6 +74,7 @@ export async function findOrCreateUser(
           displayName: claims.displayName,
           email: claims.email ?? null,
           role,
+          policyRevision: opts.revision ?? null,
           enabledByPolicy: decision.allowed,
           status: decision.allowed ? "PROVISIONING" : "DISABLED",
           disabledReason: decision.reason,
@@ -84,7 +102,7 @@ export async function findOrCreateUser(
         },
       });
 
-      return { userId: user.id, created: true, decision, role };
+      return finish(user.id, true);
     }
 
     // Existing user: refresh display attributes + re-evaluate policy.
@@ -114,6 +132,7 @@ export async function findOrCreateUser(
         email: claims.email ?? null,
         externalId: claims.externalId ?? existing.externalId,
         role,
+        policyRevision: opts.revision ?? null,
         enabledByPolicy: decision.allowed,
         status: nextStatus,
         disabledReason,
@@ -124,8 +143,10 @@ export async function findOrCreateUser(
     // Revoke web sessions whenever the user is no longer eligible
     // (covers policy denial, incl. incomplete claims).
     let jobsEnqueued = 0;
-    if (!isWebEligible(user)) {
+    if (!isWebEligible(user) || existing.policyRevision !== user.policyRevision || existing.role !== role) {
       await tx.session.deleteMany({ where: { userId: user.id } });
+    }
+    if (!isWebEligible(user)) {
       jobsEnqueued = (await enqueueSuspensions(tx, user.id)).jobsEnqueued;
     }
 
@@ -154,7 +175,15 @@ export async function findOrCreateUser(
       });
     }
 
-    return { userId: existing.id, created: false, decision, role };
+    return finish(existing.id, false);
+  }).catch((err: unknown) => {
+    if (err instanceof Prisma.PrismaClientKnownRequestError &&
+        (err.code === "P2025" || err.code === "P2034" ||
+          (err.code === "P2002" && Array.isArray(err.meta?.target) &&
+            err.meta.target.join(",") === "issuer,subject"))) {
+      throw new ApiError("CONFLICT", "Identity changed; restart login", 409, true);
+    }
+    throw err;
   });
 }
 

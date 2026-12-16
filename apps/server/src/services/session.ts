@@ -1,3 +1,4 @@
+import { recordAudit } from "./audit.js";
 import { randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { ApiError } from "../errors.js";
@@ -31,26 +32,34 @@ export async function createSession(
   db: PrismaClient,
   userId: number,
   ttlSeconds: number,
+  login?: { revision: string; created: boolean; matchedGroup: string | null },
 ): Promise<CreatedSession> {
   const id = randomUUID();
   const csrfToken = randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
 
-  await db.$transaction(async (tx) => {
+  const issued = await db.$transaction(async (tx) => {
     // Lock the user row so concurrent admin policy writes cannot race the check.
     const locked = await tx.$queryRaw<
-      EligibilityFields[]
-    >`SELECT "enabledByPolicy", "adminBlocked", "status" FROM "User" WHERE id = ${userId} FOR UPDATE`;
+      (EligibilityFields & {policyRevision: string | null})[]
+    >`SELECT "policyRevision", "enabledByPolicy", "adminBlocked", "status" FROM "User" WHERE id = ${userId} FOR UPDATE`;
 
     const user = locked[0];
-    if (!user || !isWebEligible(user)) {
-      throw new ApiError("FORBIDDEN", "Session not allowed", 403);
+    const allowed = !!user && isWebEligible(user) && (!login || user.policyRevision === login.revision);
+    if (allowed) {
+      await tx.session.create({ data: { id, userId, csrfToken, expiresAt } });
     }
-
-    await tx.session.create({
-      data: { id, userId, csrfToken, expiresAt },
-    });
+    if (login) {
+      await recordAudit(tx, {
+        actorType: "user", actorId: String(userId), targetType: "user", targetId: String(userId),
+        action: allowed ? "auth.login" : "auth.login.denied", success: allowed,
+        metadata: { created: login.created, matchedGroup: login.matchedGroup,
+          reason: allowed ? null : "SESSION_INELIGIBLE" },
+      });
+    }
+    return allowed;
   });
+  if (!issued) throw new ApiError("FORBIDDEN", "Session not allowed", 403);
 
   return { id, csrfToken, expiresAt };
 }
@@ -69,6 +78,7 @@ export interface LoadedSession {
 export async function getSession(
   db: PrismaClient,
   sessionId: string | undefined,
+  revision?: string,
 ): Promise<LoadedSession | null> {
   if (!sessionId) return null;
   const row = await db.session.findUnique({
@@ -76,7 +86,8 @@ export async function getSession(
     include: { user: true },
   });
   if (row === null) return null;
-  if (row.expiresAt.getTime() <= Date.now() || !isWebEligible(row.user)) {
+  if ((revision !== undefined && row.user.policyRevision !== revision) ||
+      row.expiresAt.getTime() <= Date.now() || !isWebEligible(row.user)) {
     await db.session.deleteMany({ where: { id: sessionId } });
     return null;
   }

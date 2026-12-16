@@ -3,7 +3,7 @@ import cookiePlugin from "@fastify/cookie";
 import type { PrismaClient } from "@prisma/client";
 import type { Logger } from "pino";
 import type { AppConfig } from "./config.js";
-import { ApiError, toErrorBody } from "./errors.js";
+import { ApiError, normalizeHttpError, toErrorBody } from "./errors.js";
 import { registerSecurity } from "./plugins/security.js";
 import { healthRoutes } from "./routes/health.js";
 import { authRoutes } from "./routes/auth.js";
@@ -21,16 +21,25 @@ export interface AppDeps {
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const app = fastify({
     loggerInstance: deps.logger as FastifyBaseLogger,
+    logController: new fastify.LogController({ disableRequestLogging: true }),
     bodyLimit: deps.config.bodyLimitBytes,
   });
 
+  // Log the route template, never a raw path, query, cookie or exception.
+  app.addHook("onResponse", async (req, reply) => {
+    req.log.info({ method: req.method, route: req.routeOptions.url ?? "unmatched",
+      status: reply.statusCode }, "request completed");
+  });
+  app.setNotFoundHandler((req, reply) => {
+    reply.code(404).send(toErrorBody(new ApiError("NOT_FOUND", "Route not found", 404), req.id));
+  });
   await app.register(cookiePlugin);
   await registerSecurity(app, deps.config);
 
   // Stable machine-readable errors; never leak internals (§17).
   app.setErrorHandler((err, req, reply) => {
-    const status = err instanceof ApiError ? err.httpStatus : 500;
-    reply.code(status).send(toErrorBody(err, req.id));
+    const safe = normalizeHttpError(err);
+    reply.code(safe.httpStatus).send(toErrorBody(safe, req.id));
   });
 
   await healthRoutes(app, deps);

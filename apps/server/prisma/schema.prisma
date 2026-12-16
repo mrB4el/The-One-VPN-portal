@@ -43,6 +43,7 @@ model User {
   role            Role       @default(USER)
   status          UserStatus @default(PROVISIONING)
   enabledByPolicy Boolean    @default(false)
+  policyRevision  String?
   adminBlocked    Boolean    @default(false)
   disabledReason  String?
   lastSeenAt      DateTime?
@@ -201,6 +202,19 @@ model Session {
   expiresAt DateTime
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}
+
+model AuthFlow {
+  id           String   @id
+  issuer       String
+  clientId     String
+  state        String
+  nonce        String
+  codeVerifier String
+  redirectUri  String
+  expiresAt    DateTime
 
   @@index([expiresAt])
 }

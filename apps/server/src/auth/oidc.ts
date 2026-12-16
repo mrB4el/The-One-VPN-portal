@@ -2,7 +2,7 @@ import * as client from "openid-client";
 import type { Logger } from "pino";
 import type { AppConfig } from "../config.js";
 import type { ClaimsView } from "../types.js";
-import type { OidcFlow, OidcService } from "./flow.js";
+import type { CallbackFlow, OidcFlow, OidcService } from "./flow.js";
 
 /**
  * OIDC Authorization Code + PKCE service (openid-client v6).
@@ -106,7 +106,7 @@ export function createOidcService(cfg: AppConfig, logger: Logger): OidcService {
     },
 
     async completeLogin(
-      flow: OidcFlow,
+      flow: CallbackFlow,
       params: Record<string, string>,
     ): Promise<ClaimsView> {
       const config = await getConfiguration();
@@ -120,7 +120,7 @@ export function createOidcService(cfg: AppConfig, logger: Logger): OidcService {
 
       const tokenResponse = await client.authorizationCodeGrant(config, currentUrl, {
         pkceCodeVerifier: flow.codeVerifier,
-        expectedState: params.state ?? "",
+        expectedState: flow.state,
         expectedNonce: flow.nonce,
       });
 

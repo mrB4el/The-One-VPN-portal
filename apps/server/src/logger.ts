@@ -1,5 +1,5 @@
 import pino from "pino";
-import type { Logger } from "pino";
+import type { Logger, DestinationStream } from "pino";
 
 /**
  * Anything that looks like a secret gets censored in logs.
@@ -23,12 +23,12 @@ const REDACT_PATHS = [
   "*.privateKey",
 ];
 
-export function createLogger(level: string = "info"): Logger {
+export function createLogger(level: string = "info", stream?: DestinationStream): Logger {
   return pino({
     level,
     redact: { paths: REDACT_PATHS, censor: "[redacted]" },
     formatters: {
       level: (label) => ({ level: label }),
     },
-  });
+  }, stream ?? process.stdout);
 }

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import type { AppConfig } from "../config.js";
 import type { Role } from "../types.js";
 
 export type PolicyReason =
@@ -58,4 +60,11 @@ export function resolveRole(
     else if (mapped === "OPERATOR" && role === "USER") role = "OPERATOR";
   }
   return role;
+}
+
+/** Change the domain tag when semantics change, even if env values do not. */
+export function policyRevision(cfg: AppConfig): string {
+  const hash = (values: string[]) => createHash("sha256").update(JSON.stringify(values)).digest("hex");
+  const source = hash(["claims-v1", cfg.oidcIssuerUrl, cfg.oidcClientId, cfg.oidcGroupsClaim, cfg.oidcScopes]);
+  return `${source}:${hash(["policy-v1", cfg.vpnAllowedGroups, cfg.groupRoleMap])}`;
 }

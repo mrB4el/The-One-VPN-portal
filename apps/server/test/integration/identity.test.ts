@@ -309,3 +309,34 @@ describe("findOrCreateUser — group snapshot is authoritative (SEC-003)", () =>
     expect(await groupNames(userId)).toEqual(["devs", "vpn-users"]);
   });
 });
+
+it("serializes concurrent first logins", async () => {
+  const rows = await Promise.all(Array.from({ length: 5 }, () => findOrCreateUser(db, claims({ subject: "sub-race" }), OPTS)));
+  expect(new Set(rows.map(r => r.userId)).size).toBe(1);
+  expect(rows.filter(r => r.created)).toHaveLength(1);
+});
+
+it("waits for a concurrent admin block before identity refresh and session issue", async () => {
+  const snapshot = claims({subject:"race-admin"});
+  const opts = {...OPTS, revision:"v1"};
+  const {userId} = await findOrCreateUser(db,snapshot,opts);
+  let refresh!: ReturnType<typeof findOrCreateUser>;
+  let issue!: Promise<unknown>;
+  await db.$transaction(async tx => {
+    await tx.user.update({where:{id:userId},data:{adminBlocked:true,status:"BLOCKED",enabledByPolicy:false}});
+    refresh = findOrCreateUser(db,snapshot,opts);
+    issue = createSession(db,userId,600,{revision:"v1",created:false,matchedGroup:"vpn-users"}).catch(err => err);
+    // Wait until both transactions are actually queued behind this writer.
+    await expect.poll(async () => {
+      const [row] = await tx.$queryRaw<{n:number}[]>`SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid)) OR
+        EXISTS (SELECT 1 FROM pg_stat_activity b WHERE b.pid = ANY(pg_blocking_pids(pg_stat_activity.pid))
+          AND pg_backend_pid() = ANY(pg_blocking_pids(b.pid)))`;
+      return row?.n;
+    }, {timeout:3000}).toBeGreaterThanOrEqual(2);
+  });
+  expect((await refresh).decision.reason).toBe("LOCALLY_BLOCKED");
+  expect(await issue).toMatchObject({httpStatus:403});
+  expect(await db.session.count({where:{userId}})).toBe(0);
+  expect(await db.auditEvent.count({where:{targetId:String(userId),action:"auth.login.denied"}})).toBe(1);
+});

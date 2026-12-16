@@ -1,11 +1,11 @@
+import { policyRevision } from "../services/policy.js";
 import type { FastifyInstance } from "fastify";
 import type { AppDeps } from "../app.js";
 import { ApiError, type ErrorCode } from "../errors.js";
-import { decodeFlow, encodeFlow, type OidcService } from "../auth/flow.js";
+import { consumeFlow, storeFlow, FLOW_TTL_SECONDS } from "../auth/flow.js";
 import {
   createSession,
   getSession,
-  destroySession,
   csrfMatches,
 } from "../services/session.js";
 import { findOrCreateUser } from "../services/identity.js";
@@ -13,12 +13,10 @@ import { recordAudit } from "../services/audit.js";
 import { cookieSecure, parseCsvList, parseRoleMap } from "../config.js";
 
 const FLOW_COOKIE = "portal_flow";
-const FLOW_TTL_SECONDS = 600;
 
 /**
  * OIDC login/logout (§11). Authorization Code + PKCE; the flow state
- * (state/nonce/verifier) lives in a short-lived HttpOnly cookie and is
- * never exposed to the frontend.
+ * lives in PostgreSQL. The cookie contains only an opaque HttpOnly handle.
  */
 export async function authRoutes(
   app: FastifyInstance,
@@ -32,7 +30,7 @@ export async function authRoutes(
     { config: { rateLimit: strictRateLimit } },
     async (_req, reply) => {
       const { authorizationUrl, flow } = await oidc.beginLogin();
-      reply.cookie(FLOW_COOKIE, encodeFlow(flow), {
+      reply.cookie(FLOW_COOKIE, await storeFlow(db, config, flow), {
         httpOnly: true,
         secure: cookieSecure(config),
         sameSite: "lax",
@@ -48,20 +46,15 @@ export async function authRoutes(
     { config: { rateLimit: strictRateLimit } },
     async (req, reply) => {
       const raw = req.cookies[FLOW_COOKIE];
-      const flow = raw ? decodeFlow(raw) : null;
-      if (
-        flow === null ||
-        Date.now() - flow.createdAt > FLOW_TTL_SECONDS * 1000
-      ) {
+      reply.clearCookie(FLOW_COOKIE, { path: "/", secure: cookieSecure(config) });
+      const flow = await consumeFlow(db, config, raw);
+      if (!flow) {
         throw new ApiError("AUTH_FAILED", "Login flow expired or missing", 403);
       }
-
-      const query = req.query as Record<string, unknown>;
-      const params: Record<string, string> = {};
-      for (const [key, value] of Object.entries(query)) {
-        params[key] = Array.isArray(value)
-          ? String(value[0])
-          : String(value ?? "");
+      const params: Record<string, string> = Object.create(null);
+      for (const [key, value] of Object.entries(req.query as Record<string, unknown>)) {
+        if (typeof value !== "string") throw new ApiError("AUTH_FAILED", "Invalid callback", 403);
+        params[key] = value;
       }
 
       // State must match what we issued — prevents injection/replay.
@@ -69,40 +62,29 @@ export async function authRoutes(
         throw new ApiError("AUTH_FAILED", "State mismatch", 403);
       }
 
+      if (!params.code || Object.hasOwn(params, "error")) {
+        throw new ApiError("AUTH_FAILED", "Invalid authorization response", 403);
+      }
       let claims;
       try {
         claims = await oidc.completeLogin(flow, params);
-      } catch (err) {
+      } catch {
         logger.error(
-          { err, requestId: req.id },
+          { requestId: req.id },
           "OIDC token validation failed",
         );
         throw new ApiError("AUTH_FAILED", "OIDC token validation failed", 403);
       }
 
-      reply.clearCookie(FLOW_COOKIE, { path: "/" });
-
+      const revision = policyRevision(config);
       const outcome = await findOrCreateUser(db, claims, {
+        revision,
+        login: true,
         allowedGroups: parseCsvList(config.vpnAllowedGroups),
         roleMap: parseRoleMap(config.groupRoleMap),
       });
 
-      const allowed = outcome.decision.allowed;
-      await recordAudit(db, {
-        actorType: "user",
-        actorId: String(outcome.userId),
-        action: allowed ? "auth.login" : "auth.login.denied",
-        targetType: "user",
-        targetId: String(outcome.userId),
-        success: allowed,
-        metadata: {
-          created: outcome.created,
-          matchedGroup: outcome.decision.matchedGroup,
-          reason: outcome.decision.reason,
-        },
-      });
-
-      if (!allowed) {
+      if (!outcome.decision.allowed) {
         const code =
           outcome.decision.reason === "IDENTITY_INACTIVE"
             ? ("IDENTITY_INACTIVE" as ErrorCode)
@@ -116,7 +98,9 @@ export async function authRoutes(
         );
       }
 
-      const session = await createSession(db, outcome.userId, config.sessionTtlSeconds);
+      const session = await createSession(db, outcome.userId, config.sessionTtlSeconds, {
+        revision, created: outcome.created, matchedGroup: outcome.decision.matchedGroup,
+      });
       reply.cookie(config.cookieName, session.id, {
         httpOnly: true,
         secure: cookieSecure(config),
@@ -135,7 +119,7 @@ export async function authRoutes(
       return reply.code(204).send();
     }
 
-    const session = await getSession(db, raw);
+    const session = await getSession(db, raw, policyRevision(config));
     if (session === null) {
       reply.clearCookie(config.cookieName, { path: "/" });
       return reply.code(204).send();
@@ -148,12 +132,11 @@ export async function authRoutes(
       throw new ApiError("CSRF_FAILED", "CSRF token missing or invalid", 403);
     }
 
-    await destroySession(db, session.sessionId);
-    await recordAudit(db, {
-      actorType: "user",
-      actorId: String(session.userId),
-      action: "auth.logout",
-      success: true,
+    await db.$transaction(async tx => {
+      const deleted = await tx.session.deleteMany({ where: { id: session.sessionId } });
+      if (deleted.count) await recordAudit(tx, {
+        actorType: "user", actorId: String(session.userId), action: "auth.logout", success: true,
+      });
     });
 
     reply.clearCookie(config.cookieName, { path: "/" });

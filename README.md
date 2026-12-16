@@ -21,9 +21,10 @@ Vitest · Docker Compose. Rationale and alternatives:
 
 ```bash
 pnpm install
-cp .env.example .env        # fill in OIDC + DATABASE_URL
-docker compose up -d postgres   # or use any PostgreSQL 16
-pnpm db:migrate                 # apply repo migrations
+pnpm --filter server db:generate
+# For standalone development, export DATABASE_URL for a dedicated local PostgreSQL 16
+# and set PUBLIC_URL, OIDC_ISSUER_URL and OIDC_CLIENT_ID in the shell.
+pnpm db:migrate
 pnpm --filter server dev        # http://localhost:8080/healthz
 pnpm --filter server test:unit  # no database needed
 # Full suite from Windows Git Bash (Docker Desktop + WSL/nvm):
@@ -33,7 +34,14 @@ bash scripts/test-wsl.sh
 ## Deployment
 
 ```bash
-docker compose up -d --build   # api + postgres, migrations applied on start
+# First run only: copy .env.example to .env if it does not exist.
+# Set distinct POSTGRES_PASSWORD, MIGRATOR_PASSWORD, RUNTIME_PASSWORD.
+# Configure PUBLIC_URL, OIDC and access policy. Read docs/security-hardening.md before upgrade.
+docker compose config --quiet
+docker compose up -d --build --wait
+curl -fsS http://127.0.0.1:8080/healthz
+# Independent smoke test with disposable DB and placeholder IdP:
+bash scripts/smoke-compose.sh
 ```
 
 Configuration reference: [docs/environment.md](docs/environment.md).
@@ -45,7 +53,7 @@ Queue migration and required `Idempotency-Key` for resync: [docs/outbox.md](docs
 
 Implementation order is defined in the updated specification. Original phase labels below are retained for reference.
 
-- [ ] Before further integrations — isolate tests and address review findings
+- [x] Isolate tests and address foundation review findings — [REVIEW-002](docs/development/reviews/REVIEW-002.md)
 - [ ] Identity — multiple OIDC providers, directory adapters and verified account linking
 
 - [x] Phase 0 — discovery, stack ADR

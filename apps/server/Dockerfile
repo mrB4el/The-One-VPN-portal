@@ -1,43 +1,35 @@
-# syntax=docker/dockerfile:1
-# Build from the repo root:  docker build -f apps/server/Dockerfile .
-# Run:                       docker compose up -d --build   (see docker-compose.yml)
-
-FROM node:22-alpine AS build
-ENV PNPM_HOME=/pnpm
-ENV PATH=$PNPM_HOME:$PATH
-RUN corepack enable
-WORKDIR /repo
-
-# Dependency layer (cached as long as the lockfile is unchanged)
-COPY pnpm-workspace.yaml package.json pnpm-lock.yaml .npmrc ./
-COPY apps/server/package.json apps/server/package.json
-RUN pnpm install --frozen-lockfile --filter server
-
-# Generate the Prisma client, then compile TypeScript
-COPY apps/server apps/server
-RUN pnpm --filter server exec prisma generate
-RUN pnpm --filter server build
-
-FROM node:22-alpine AS runtime
-ENV NODE_ENV=production
-ENV PNPM_HOME=/pnpm
-ENV PATH=$PNPM_HOME:$PATH
-RUN corepack enable
+# Build from repository root. No application secrets needed at build time.
+FROM node:22-alpine AS base
+RUN apk add --no-cache openssl
 WORKDIR /app
 
-# Production dependencies only (hoisted layout — no symlinks, portable)
-COPY pnpm-workspace.yaml package.json pnpm-lock.yaml .npmrc ./
-COPY apps/server/package.json apps/server/package.json
-RUN pnpm install --frozen-lockfile --prod --filter server
+FROM base AS deps
+RUN corepack enable
+ENV npm_config_node_linker=hoisted
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/server/package.json ./apps/server/
+RUN pnpm install --frozen-lockfile --filter server
 
-# Compiled server + Prisma schema (migrations + client regeneration)
-COPY --from=build /repo/apps/server/dist ./apps/server/dist
-COPY --from=build /repo/apps/server/prisma ./apps/server/prisma
-RUN cd apps/server && node ../node_modules/prisma/build/index.js generate
+FROM deps AS build
+COPY tsconfig.base.json ./
+COPY apps/server/tsconfig.json ./apps/server/
+COPY apps/server/prisma ./apps/server/prisma
+RUN pnpm --filter server exec prisma generate
+COPY apps/server/src ./apps/server/src
+RUN pnpm --filter server build
 
+# Reuse the download store and keep test tooling out of the final image.
+FROM deps AS prod
+RUN CI=true pnpm install --offline --prod --frozen-lockfile --filter server
+
+FROM base AS runtime
+ENV NODE_ENV=production
+COPY --from=prod /app/node_modules ./node_modules
+COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
 WORKDIR /app/apps/server
+COPY --from=build /app/apps/server/package.json ./
+COPY --from=build /app/apps/server/dist ./dist
+COPY --from=build /app/apps/server/prisma ./prisma
 USER node
 EXPOSE 8080
-
-# `migrate deploy` is idempotent; then start the API.
-CMD ["sh", "-c", "node ../node_modules/prisma/build/index.js migrate deploy && node dist/index.js"]
+CMD ["node", "dist/index.js"]
