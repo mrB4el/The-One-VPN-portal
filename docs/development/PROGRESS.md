@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-17 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `develop` at `0749f6b` — iteration A checkpoint, uncommitted; user owns commits.
+- **Commit status:** `develop` at `cb09ee6` — A checkpoint committed; admin UI in progress; user owns commits.
 
 ---
 
@@ -45,11 +45,11 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
 | `oidc.test.ts` | ✅ **16/16 pass** — two signed issuers; bad-signature case now rejected (§4.1 resolved) |
-| Full Vitest | Server **194/194** (18 files, disposable PostgreSQL), web **17/17** (4 files), 2026-12-17 |
+| Full Vitest | Server **194/194** (18 files, disposable PostgreSQL), web **22/22** (4 files), 2026-12-17 |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-16: **SMOKE OK**, migrations **7/7**, legacy data preserved, runtime link/unlink + veto, api uid 1000, restart stable |
-| Web SPA | A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
-| Git | `develop` at `0749f6b`; iteration A pending commit |
+| Web SPA | Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
+| Git | `develop` at `cb09ee6`; admin follow-up in working tree |
 
 ---
 
@@ -166,7 +166,7 @@ is green (suite 7/7; full suite 69/69). The assertion was **not** weakened.
 
 ## 5. Next steps (suggested order)
 
-Resume A: connect admin dashboard and server filters/sort/pagination to UI (legacy client filters first 200); finish admin RU/EN, layouts, errors and mobile tables. API ready: `GET /api/admin/summary`, `GET /api/admin/users?q=...&status=ACTIVE&sort=displayName&dir=asc&limit=20&offset=0`. Verify two real IdPs on staging; use linkOnly for overlapping populations. See [specification](../specification.md) for worker, CSQTT issuance and live tunnel revocation. No fresh Compose smoke for A.
+A/admin local integration passed. Connected: `GET /api/admin/summary`, `GET /api/admin/users?q=...&status=ACTIVE&sort=displayName&dir=asc&limit=20&offset=0`. Verify two real IdPs on staging; use linkOnly for overlapping populations. See [specification](../specification.md) for worker, CSQTT issuance and live tunnel revocation. No fresh Compose smoke for A.
 
 ---
 
@@ -213,6 +213,28 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-17 — A/integration**: Vite dev restart timed out. Repeated Edge integration using built dist + temporary same-origin reverse proxy to real local API, not intercepted responses: 212→200 removed last page, auto-return to 181–200, refreshed detail dropped confirmation, search/replay/401/audit passed. Test-only issuer and fixtures; no new migrations/env.
+
+- **2026-12-17 — A/integration**: Removed final page RED offset stayed at 20; clamp to last valid page on empty result. GREEN 22/22 web, both builds passed.
+
+- **2026-12-17 — A/integration**: Refresh left an old action confirmation open (RED); remount detail by user and revision (GREEN 9/9 session tests).
+
+- **2026-12-17 — A/integration**: Edge + Vite + running API, local ES256 demo IdP, disposable PostgreSQL (7 migrations): two independent logins, 212 users, page 11 and search, resync replay produced one job, block changed employee `/api/me` 200→401, unblock kept old cookie invalid, audit visible. Test processes/DB cleaned up. Not a live VPN test.
+
+- **2026-12-17 — A/integration**: Full server Vitest via `bash scripts/test-wsl.sh`: 194 passed in 18 files, exit 0.
+
+- **2026-12-17 — A/integration**: Docker available again. `pnpm -r build` passed on cb09ee6 + uncommitted admin changes. Use an isolated loopback DB and test issuer only.
+
+- **2026-12-17 — A/admin QA**: Edge on production web build with intercepted test responses, 360/1360: users, detail, cancel block, jobs, audit; no viewport overflow or page errors. No live mutation or server run. No migrations or env changes.
+
+- **2026-12-17 — A/admin**: English admin navigation RED, localized dashboard/detail/jobs/audit and sanitized API errors GREEN. Web 20/20; tsc + Vite passed. Browser check pending.
+
+- **2026-12-17 — A/admin**: Server search/sort/status, paging 20 rows, reset after search: RED limit 200, GREEN 7/7 session tests.
+
+- **2026-12-17 — A/admin**: Global counts RED (empty), GREEN 6/6 session tests. Next: server query and localized views.
+
+- **2026-12-17 — A/admin resume**: connect summary, paged users, localized actions and operational views. API unchanged. Local Docker Desktop unavailable; use isolated web tests.
 
 - **2026-12-17 — A / пауза**: контрольная точка поверх `0749f6b`, без коммита. Подтверждение действий в админке, серверные фильтры и сводка. Все тесты и сборка прошли (см. снимок). Локальный OIDC — один тестовый провайдер, не staging. При изменениях файлов с Windows перезапустить Vite в WSL с `--force`: старый процесс отдавал прошлую версию.
 

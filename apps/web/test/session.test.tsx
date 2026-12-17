@@ -52,14 +52,14 @@ it('clears private views on expiry after boot', async () => {
 });
 
 import { AdminPage } from '../src/pages/Admin';
-async function openAdmin() {
+async function openAdmin(total = 1) {
   const row = {id: 42, displayName:'Test Admin', email:null, status:'ACTIVE', groups:[], devices:[], recentJobs:[], backendUsers:[]};
   const fetcher = vi.fn(async (url: string, _init?: RequestInit) => {
-    if(url.endsWith('/summary'))return Response.json({total:1,blocked:0,pending:0,failed:0});
+    if(url.endsWith('/summary'))return Response.json({total:301,blocked:2,pending:7,failed:3});
     if (url.includes('/jobs')) return Response.json({jobs:[]});
     if (url.endsWith('/resync')) throw new Error('network');
     if (url.endsWith('/42')) return Response.json(row);
-    return Response.json({users:[row],total:1});
+    return Response.json({users:[row],total});
   });
   vi.stubGlobal('fetch', fetcher);
   await act(async () => root.render(<AdminPage onSignOut={async () => {}}/>));
@@ -82,4 +82,65 @@ it('reuses the resync key after an uncertain network result', async () => {
   expect(keys).toHaveLength(2);
   expect(keys[0]).toBeTruthy();
   expect(keys[1]).toBe(keys[0]);
+});
+it('shows global admin counts independently of the filtered total', async () => {
+  await openAdmin();
+  expect([...host.querySelectorAll('dl.metrics dd')].map(e=>e.textContent)).toEqual(['301','2','7','3']);
+});
+
+it('pages on the server and resets the offset on a new search', async () => {
+  const fetcher=await openAdmin(221);
+  const params=()=>Object.fromEntries(new URL(fetcher.mock.calls.filter(([url])=>url.includes('/users?')).at(-1)![0],location.origin).searchParams);
+  expect(params()).toMatchObject({limit:'20',offset:'0'});
+  await click('Далее');
+  expect(params().offset).toBe('20');
+  const form=host.querySelector('form')!;
+  for(const [name,value] of Object.entries({q:'  a+b & c ',status:'ACTIVE',sort:'displayName',dir:'asc'})){
+    const control=form.elements.namedItem(name) as HTMLInputElement;
+    control.value=value;
+  }
+  await act(async()=>form.requestSubmit());
+  expect(params()).toMatchObject({q:'a+b & c',status:'ACTIVE',sort:'displayName',dir:'asc',offset:'0'});
+});
+
+import { Shell } from '../src/ui';
+import { defaultBrand } from '../src/branding';
+it('localizes admin navigation and protects audit error details', async()=>{
+  vi.spyOn(navigator,'language','get').mockReturnValue('en');
+  vi.stubGlobal('fetch',async(url:string)=>url.includes('/audit')?
+    Response.json({error:{code:'NOT_FOUND',message:'private SQL',requestId:'ref-18'}},{status:404}):
+    Response.json({users:[],total:0,pending:0,failed:0,blocked:0}));
+  await act(async()=>root.render(<Shell area="admin" brand={defaultBrand} signOut={async()=>{}}><AdminPage onSignOut={async()=>{}}/></Shell>));
+  expect(host.textContent).toContain('Users');
+  await click('Audit');
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('ref-18');
+  expect(host.textContent).not.toContain('private SQL');
+});
+
+it('requires a new confirmation after refreshing the user detail', async () => {
+  const fetcher = await openAdmin();
+  await click('Детали');
+  await click('Заблокировать');
+  expect(host.querySelector('[role="alertdialog"]')).not.toBeNull();
+  await click('Обновить');
+  expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/42'))).toHaveLength(2);
+  expect(host.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(host.textContent).toContain('Заблокировать');
+  expect(fetcher.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+});
+
+it('backs up when a refreshed search no longer has a last page', async () => {
+  const fetcher = await openAdmin(21);
+  await click('Далее');
+  const original = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (url, init) => {
+    if (url.includes('/users?') && new URL(url, location.origin).searchParams.get('offset') === '20') {
+      return Response.json({users: [], total: 20});
+    }
+    return original(url, init);
+  });
+  await click('Обновить');
+  const requests = fetcher.mock.calls.filter(([url]) => url.includes('/users?'));
+  expect(new URL(requests.at(-1)![0], location.origin).searchParams.get('offset')).toBe('0');
+  expect(host.textContent).toContain('Test Admin');
 });

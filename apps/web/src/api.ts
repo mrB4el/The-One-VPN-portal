@@ -220,8 +220,9 @@ export interface AuditRow {
   createdAt: string;
 }
 
-export async function getAdminUsers(limit = 200, offset = 0): Promise<AdminUsersResponse> {
-  return (await request(`/api/admin/users?limit=${limit}&offset=${offset}`)) as AdminUsersResponse;
+export async function getAdminUsers(limit = 20, offset = 0, filters: Record<string,string> = {}): Promise<AdminUsersResponse> {
+  const query = new URLSearchParams({...filters,limit:String(limit),offset:String(offset)});
+  return (await request(`/api/admin/users?${query}`)) as AdminUsersResponse;
 }
 
 export async function getAdminUser(id: number): Promise<AdminUserDetail> {
@@ -264,4 +265,7 @@ export async function resyncUser(id: number): Promise<ActionResponse> {
   if (result?.userId !== id) throw new Error("Синхронизация не подтверждена");
   if (pendingResync.get(id) === key) pendingResync.delete(id);
   return result;
+}
+export async function getAdminSummary() {
+  return await request('/api/admin/summary') as Record<'total'|'blocked'|'pending'|'failed',number>;
 }

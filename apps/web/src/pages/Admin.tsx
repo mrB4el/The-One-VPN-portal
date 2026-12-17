@@ -1,390 +1,586 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
-  blockUser,
-  getAdminAudit,
-  getAdminJobs,
-  getAdminUser,
   getAdminUsers,
-  resyncUser,
+  getAdminJobs,
+  getAdminAudit,
+  getAdminUser,
+  blockUser,
   unblockUser,
-  type AdminUserDetail,
-  type AdminUserRow,
-  type AuditRow,
+  resyncUser,
   type ActionResponse,
-  type SyncJobRow,
 } from "../api";
-
-type Tab = "users" | "jobs" | "audit";
-
-function fmtDate(iso: string | null): string {
-  if (iso === null) return "—";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleString("ru-RU");
+import { getAdminSummary } from "../api";
+import { useResource } from "../features/useResource";
+import { useUI } from "../ui";
+import { UsersRound, UserLock, Clock3, CircleAlert } from "lucide-react";
+const metrics = {
+  total: UsersRound,
+  blocked: UserLock,
+  pending: Clock3,
+  failed: CircleAlert,
+};
+function Summary({ revision }: { revision: number }) {
+  const { t, error } = useUI();
+  const { data, failure } = useResource(getAdminSummary, revision);
+  if (failure) return <p role="alert">{error(failure)}</p>;
+  if (!data) return <p role="status">{t("loading")}</p>;
+  return (
+    <dl className="metrics">
+      {(Object.keys(metrics) as (keyof typeof metrics)[]).map((key) => {
+        const Icon = metrics[key];
+        return (
+          <div key={key} className="card">
+            <dt>
+              <Icon size={18} aria-hidden />
+              {t("adm_" + key)}
+            </dt>
+            <dd>{data[key]}</dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
 }
 
-const JOB_STATUS_LABEL: Record<string, string> = {
-  PENDING: "ожидает",
-  RUNNING: "выполняется",
-  DONE: "выполнено",
-  FAILED: "ошибка",
-  UNSUPPORTED: "не поддерживается",
-  SUPERSEDED: "заменена",
-};
-
-/**
- * Operator/Admin UI (§19). Read tables + honest mutations: block/unblock
- * and resync return the server's own notes — the UI never claims VPN
- * termination that the response does not confirm.
- */
-export function AdminPage(props: { onSignOut: () => Promise<void> }): React.JSX.Element {
-  const { onSignOut } = props;
-  const [tab, setTab] = useState<Tab>("users");
-
+const jobStates = [
+  "PENDING",
+  "RUNNING",
+  "DONE",
+  "FAILED",
+  "UNSUPPORTED",
+  "SUPERSEDED",
+];
+const tabs = ["users", "jobs", "audit"] as const;
+export function AdminPage(_props: { onSignOut: () => Promise<void> }) {
+  const { t } = useUI();
+  const [tab, go] = useState<(typeof tabs)[number]>("users");
+  const [revision, refresh] = React.useReducer((n) => n + 1, 0);
+  const [busy, lock] = useState(false);
   return (
     <main className="page">
       <header className="page-header">
-        <h1>Администрирование</h1>
-        <nav>
-          <button className={tab === "users" ? "btn active" : "btn"} onClick={() => setTab("users")}>
-            Пользователи
-          </button>
-          <button className={tab === "jobs" ? "btn active" : "btn"} onClick={() => setTab("jobs")}>
-            Задачи
-          </button>
-          <button className={tab === "audit" ? "btn active" : "btn"} onClick={() => setTab("audit")}>
-            Аудит
-          </button>
-
-        </nav>
+        <h1>{t("adminArea")}</h1>
+        <button className="btn" disabled={busy} onClick={refresh}>
+          {t("refresh")}
+        </button>
       </header>
-
-      {tab === "users" ? <UsersTab /> : null}
-      {tab === "jobs" ? <JobsTab /> : null}
-      {tab === "audit" ? <AuditTab /> : null}
+      <Summary revision={revision} />
+      <nav className="toolbar" aria-label={t("adminArea")}>
+        {tabs.map((key) => (
+          <button
+            key={key}
+            className={tab === key ? "btn active" : "btn"}
+            aria-pressed={tab === key}
+            disabled={busy}
+            onClick={() => go(key)}
+          >
+            {t("adm_" + key)}
+          </button>
+        ))}
+      </nav>
+      {tab === "users" ? (
+        <UsersTab {...{ revision, refresh, busy, lock }} />
+      ) : tab === "jobs" ? (
+        <Jobs revision={revision} />
+      ) : (
+        <Audit revision={revision} />
+      )}
     </main>
   );
 }
-
-// ---------- users ----------
-
-function UsersTab(): React.JSX.Element {
-  const [rows, setRows] = useState<AdminUserRow[]>([]);
-  const [total, setTotal] = useState(0);
-  const [filter, setFilter] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<AdminUserDetail | null>(null);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  const [actionResult, setActionResult] = useState<{ userId: number; text: string } | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await getAdminUsers();
-      setRows(res.users);
-      setTotal(res.total);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Unknown error");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const visible = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    if (q === "") return rows;
-    return rows.filter((r) =>
-      r.displayName.toLowerCase().includes(q) ||
-      (r.email ?? "").toLowerCase().includes(q) ||
-      r.groups.some((g) => g.toLowerCase().includes(q)) ||
-      r.status.toLowerCase().includes(q),
-    );
-  }, [rows, filter]);
-
-  const [pending, ask] = useState<{label:string; run:()=>Promise<ActionResponse>} | null>(null);
-  const openDetail = useCallback(async (id: number) => {
-    ask(null);
-    setDetailError(null);
-    try {
-      setSelected(await getAdminUser(id));
-    } catch (e) {
-      setDetailError(e instanceof Error ? e.message : "Unknown error");
-      setSelected(null);
-    }
-  }, []);
-
-  const [busy, setBusy] = useState(false);
-  const runAction = useCallback(async (
-    label: string,
-    fn: () => Promise<ActionResponse>,
-  ) => {
-    try {
-      setBusy(true);
-      const res = await fn();
-      const parts: string[] = [`статус: ${res.status ?? "—"}`];
-      if (res.jobsEnqueued !== undefined) parts.push(`задач в очереди: ${res.jobsEnqueued}`);
-      if (res.replayed === true) parts.push("повтор того же ключа — задачи не дублируются");
-      if (res.note !== undefined) parts.push(res.note);
-      setActionResult({ userId: res.userId, text: `${label}: ${parts.join("; ")}` });
-      ask(null);
-      setSelected(null);
-      await load();
-    } catch (e) {
-      setActionResult({ userId: -1, text: `${label}: ошибка — ${e instanceof Error ? e.message : "unknown"}` });
-    } finally {
-      setBusy(false);
-    }
-  }, [load]);
-
+function Table({
+  columns,
+  rows,
+}: {
+  columns: string[];
+  rows: React.ReactNode[][];
+}) {
+  const { t } = useUI();
+  if (!rows.length) return <p className="muted">{t("adm_empty")}</p>;
+  const labels = columns.map((c) => (c === "#" ? c : t("adm_" + c)));
   return (
-    <section className="card">
-      <div className="toolbar">
-        <input
-          className="input"
-          placeholder="Фильтр: имя, email, группа, статус…"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        />
-        <button className="btn" onClick={() => void load()}>Обновить</button>
-        <span className="muted small">{visible.length} из {total}</span>
-      </div>
-
-      {error !== null ? <p className="error-text">{error}</p> : null}
-      {loading ? <p className="muted">Загрузка…</p> : null}
-
-      <table className="table">
+    <div className="grid-wrap">
+      <table>
         <thead>
           <tr>
-            <th>#</th><th>Имя</th><th>Email</th><th>Роль</th><th>Статус</th>
-            <th>Политика</th><th>Блок</th><th>Группы</th><th>Последний вход</th><th></th>
+            {labels.map((c) => (
+              <th key={c} scope="col">
+                {c}
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody>
-          {visible.map((r) => (
-            <tr key={r.id}>
-              <td>{r.id}</td>
-              <td>{r.displayName}</td>
-              <td>{r.email}</td>
-              <td>{r.role}</td>
-              <td>{r.status}</td>
-              <td>{r.enabledByPolicy ? "вкл" : "выкл"}</td>
-              <td>{r.adminBlocked ? "да" : "нет"}{r.disabledReason !== null ? ` (${r.disabledReason})` : ""}</td>
-              <td>{r.groups.join(", ") || "—"}</td>
-              <td>{fmtDate(r.lastSeenAt)}</td>
-              <td><button className="btn small" disabled={busy || !!pending} onClick={() => void openDetail(r.id)}>Детали</button></td>
+          {rows.map((row, i) => (
+            <tr key={i}>
+              {row.map((v, j) => (
+                <td key={j} data-label={labels[j]}>
+                  {v ?? "—"}
+                </td>
+              ))}
             </tr>
           ))}
         </tbody>
       </table>
-
-      {detailError !== null ? <p className="error-text">{detailError}</p> : null}
-
-      {selected !== null ? (
-        <div className="card sub">
-          <h3>{selected.displayName} <span className="muted small">(id {selected.id})</span></h3>
-          <dl className="facts">
-            <div><dt>IdP</dt><dd className="mono">{selected.issuer}</dd></div>
-            <div><dt>Subject</dt><dd className="mono">{selected.subject}</dd></div>
-            <div><dt>Статус</dt><dd>{selected.status}</dd></div>
-            <div><dt>Группы</dt><dd>{selected.groups.join(", ") || "—"}</dd></div>
-          </dl>
-
-          <h4>Назначения backend</h4>
-          {selected.backendUsers.length === 0 ? (
-            <p className="muted small">Назначений нет.</p>
-          ) : (
-            <table className="table">
-              <thead><tr><th>Backend</th><th>Ресурс</th><th>Желаемый</th><th>Подтверждённый</th><th>Синхр.</th><th>Ошибка</th></tr></thead>
-              <tbody>
-                {selected.backendUsers.map((b) => (
-                  <tr key={b.backendId}>
-                    <td>{b.backendId}</td>
-                    <td className="mono">{b.externalResourceId}</td>
-                    <td>{b.desiredStatus}</td>
-                    <td>{b.confirmedStatus ?? "—"}</td>
-                    <td>{fmtDate(b.lastSyncedAt)}</td>
-                    <td>{b.lastError ?? "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-
-          <h4>Устройства</h4>
-          {selected.devices.length === 0 ? (
-            <p className="muted small">Устройств нет (worker ещё не выдаёт доступ — Phase 2).</p>
-          ) : (
-            <table className="table">
-              <thead><tr><th>Backend</th><th>Протокол</th><th>Политика</th><th>Заголовок</th><th>Желаемый</th><th>Подтверждённый</th></tr></thead>
-              <tbody>
-                {selected.devices.map((d, i) => (
-                  <tr key={i}>
-                    <td>{d.backendId}</td><td>{d.protocol}</td><td>{d.policy}</td>
-                    <td>{d.title}</td><td>{d.desiredStatus}</td><td>{d.confirmedStatus ?? "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-
-          <h4>Последние задачи</h4>
-          {selected.recentJobs.length === 0 ? (
-            <p className="muted small">Задач нет.</p>
-          ) : (
-            <table className="table">
-              <thead><tr><th>#</th><th>Действие</th><th>Статус</th><th>Попытки</th><th>Создана</th><th>Ошибка</th></tr></thead>
-              <tbody>
-                {selected.recentJobs.map((j) => (
-                  <tr key={j.id}>
-                    <td>{j.id}</td><td>{j.action}</td><td>{JOB_STATUS_LABEL[j.status] ?? j.status}</td>
-                    <td>{j.attempts}</td><td>{fmtDate(j.createdAt)}</td><td>{j.lastError ?? "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-
-          {pending ? <div className="notice" role="alertdialog" aria-label={pending.label}>
-            <p><strong>{pending.label}</strong> · {selected.displayName} (#{selected.id})</p>
-            <p>Изменение статуса в портале не подтверждает изменение доступа на VPN-сервере.</p>
-            <div className="toolbar">
-              <button className="btn" disabled={busy} onClick={() => ask(null)}>Отмена</button>
-              <button className="btn primary" disabled={busy} onClick={() => void runAction(pending.label, pending.run)}>Подтвердить</button>
-            </div>
-          </div> : <div className="toolbar">
-            <button className="btn" onClick={() => ask(selected.adminBlocked
-              ? {label:"Снять блок",run:()=>unblockUser(selected.id)}
-              : {label:"Заблокировать",run:()=>blockUser(selected.id)})}>
-              {selected.adminBlocked ? "Снять блок" : "Заблокировать"}
-            </button>
-            <button className="btn" onClick={() => ask({label:"Синхронизировать",run:()=>resyncUser(selected.id)})}>Синхронизировать</button>
-            <button className="btn small" onClick={() => setSelected(null)}>Закрыть</button>
-          </div>}
-        </div>
-      ) : null}
-
-      {actionResult !== null ? (
-        <p className="muted small result-line">{actionResult.text}</p>
-      ) : null}
-    </section>
+    </div>
   );
 }
+function State({ failure }: { failure: unknown }) {
+  const { t, error } = useUI();
+  return failure ? (
+    <p role="alert">{error(failure)}</p>
+  ) : (
+    <p role="status">{t("loading")}</p>
+  );
+}
+const actions = { block: blockUser, unblock: unblockUser, sync: resyncUser };
+type Action = keyof typeof actions;
+const size = 20;
+const statuses = [
+  "PROVISIONING",
+  "ACTIVE",
+  "DISABLED",
+  "BLOCKED",
+  "FAILED",
+  "REVOKE_PENDING",
+];
+function UsersTab({
+  revision,
+  refresh,
+  busy,
+  lock,
+}: {
+  busy: boolean;
+  lock: (v: boolean) => void;
+  revision: number;
+  refresh: () => void;
+}): React.JSX.Element {
+  const { t, date } = useUI();
+  const [filters, setFilters] = useState<Record<string, string>>({
+    sort: "createdAt",
+    dir: "desc",
+  });
+  const [offset, page] = useState(0);
+  const loadPage = useCallback(
+    () => getAdminUsers(size, offset, filters),
+    [offset, filters],
+  );
+  const { data, failure } = useResource(loadPage, revision);
+  const visible = data?.users ?? [];
+  const total = data?.total ?? 0;
 
-// ---------- jobs ----------
-
-const JOB_STATUSES = Object.keys(JOB_STATUS_LABEL);
-
-function JobsTab(): React.JSX.Element {
-  const [status, setStatus] = useState<string>("");
-  const [jobs, setJobs] = useState<SyncJobRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await getAdminJobs(status === "" ? undefined : status);
-      setJobs(res.jobs);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Unknown error");
-    } finally {
-      setLoading(false);
+  // A mutation or another operator can remove the last matching row.
+  React.useEffect(() => {
+    if (data && offset > 0 && offset >= data.total && !data.users.length) {
+      page(Math.max(0, Math.ceil(data.total / size) - 1) * size);
     }
-  }, [status]);
+  }, [data, offset]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
+  const [id, select] = useState<number>();
+  const [result, report] = useState<{
+    action: Action;
+    response: ActionResponse;
+  }>();
+  function changePage(next: number) {
+    page(next);
+    select(undefined);
+    report(undefined);
+  }
   return (
-    <section className="card">
-      <div className="toolbar">
-        <select className="input" value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="">все</option>
-          {JOB_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
-        </select>
-        <button className="btn" onClick={() => void load()}>Обновить</button>
-        <span className="muted small">
-          Worker не реализован — задачи честно остаются в очереди (Phase 2).
-        </span>
-      </div>
+    <section className="card admin-panel">
+      {result && (
+        <p className="notice" role="status">
+          <strong>
+            #{result.response.userId} · {t("adm_" + result.action)}
+          </strong>{" "}
+          {result.response.status && t("status_" + result.response.status)} ·{" "}
+          {t("adm_added")}: {result.response.jobsEnqueued ?? "—"}.{" "}
+          {result.response.replayed && t("adm_repeat")}{" "}
+          {result.response.note &&
+            result.response.jobsEnqueued === 0 &&
+            t(result.action === "sync" ? "adm_noEnabled" : "adm_none")}{" "}
+          {result.action === "unblock" && t("adm_reauth")} {t("adm_warning")}
+        </p>
+      )}
+      {id !== undefined && (
+        <Detail
+          key={`${id}:${revision}`}
+          {...{ id, revision, busy, lock }}
+          close={() => select(undefined)}
+          done={(action, response) => {
+            select(undefined);
+            report({ action, response });
+            refresh();
+          }}
+        />
+      )}
+      <fieldset disabled={busy}>
+        <form
+          className="query"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const next: Record<string, string> = {};
+            new FormData(e.currentTarget).forEach((value, key) => {
+              if (String(value).trim()) next[key] = String(value).trim();
+            });
+            setFilters(next);
+            changePage(0);
+          }}
+        >
+          <input
+            type="search"
+            name="q"
+            maxLength={120}
+            aria-label={t("adm_search")}
+            placeholder={t("adm_search")}
+          />
+          <select name="status" aria-label={t("adm_status")}>
+            <option value="">{t("adm_all")}</option>
+            {statuses.map((s) => (
+              <option key={s} value={s}>
+                {t("status_" + s)}
+              </option>
+            ))}
+          </select>
+          <select name="sort" aria-label={t("adm_sort")}>
+            {["createdAt", "displayName", "lastSeenAt", "status"].map((s) => (
+              <option key={s} value={s}>
+                {t("adm_" + s)}
+              </option>
+            ))}
+          </select>
+          <select name="dir" aria-label={t("adm_dir")}>
+            {["desc", "asc"].map((s) => (
+              <option key={s} value={s}>
+                {t("adm_" + s)}
+              </option>
+            ))}
+          </select>
+          <button className="btn primary" disabled={busy}>
+            {t("adm_apply")}
+          </button>
+        </form>
 
-      {error !== null ? <p className="error-text">{error}</p> : null}
-      {loading ? <p className="muted">Загрузка…</p> : null}
-
-      <table className="table">
-        <thead>
-          <tr><th>#</th><th>User</th><th>Backend</th><th>Действие</th><th>Статус</th><th>Попытки</th><th>Создана</th><th>Завершена</th><th>Ошибка</th></tr>
-        </thead>
-        <tbody>
-          {jobs.map((j) => (
-            <tr key={j.id}>
-              <td>{j.id}</td><td>{j.userId}</td><td>{j.backendId}</td><td>{j.action}</td>
-              <td>{JOB_STATUS_LABEL[j.status] ?? j.status}</td><td>{j.attempts}</td>
-              <td>{fmtDate(j.createdAt)}</td><td>{fmtDate(j.completedAt)}</td>
-              <td>{j.lastError ?? "—"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+        {!data ? (
+          <State failure={failure} />
+        ) : (
+          <Table
+            columns={[
+              "#",
+              "displayName",
+              "role",
+              "status",
+              "policy",
+              "blocked",
+              "groups",
+              "lastSeenAt",
+              "details",
+            ]}
+            rows={visible.map((r) => [
+              r.id,
+              <>
+                <strong>{r.displayName}</strong>
+                <small>{r.email}</small>
+              </>,
+              r.role,
+              t("status_" + r.status),
+              t(r.enabledByPolicy ? "adm_yes" : "adm_no"),
+              t(r.adminBlocked ? "adm_yes" : "adm_no"),
+              r.groups.join(", ") || "—",
+              date(r.lastSeenAt),
+              <button
+                className="btn"
+                aria-expanded={id === r.id}
+                onClick={() => {
+                  report(undefined);
+                  select(r.id);
+                }}
+              >
+                {t("adm_details")}
+              </button>,
+            ])}
+          />
+        )}
+        <div className="toolbar pager">
+          <button
+            className="btn"
+            disabled={!offset || busy}
+            onClick={() => {
+              changePage(offset - size);
+            }}
+          >
+            {t("adm_prev")}
+          </button>
+          {data && (
+            <span aria-live="polite">
+              {visible.length
+                ? `${offset + 1}–${offset + visible.length}`
+                : "0"}{" "}
+              {t("adm_of")} {total}
+            </span>
+          )}
+          <button
+            className="btn"
+            disabled={
+              !data || offset + size >= total || offset >= 1000000 || busy
+            }
+            onClick={() => {
+              changePage(offset + size);
+            }}
+          >
+            {t("adm_next")}
+          </button>
+        </div>
+      </fieldset>
     </section>
   );
 }
-
-// ---------- audit ----------
-
-function AuditTab(): React.JSX.Element {
-  const [events, setEvents] = useState<AuditRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    void (async () => {
-      setLoading(true);
-      try {
-        const res = await getAdminAudit();
-        setEvents(res.events);
-        setError(null);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Unknown error");
-      } finally {
-        setLoading(false);
-      }
-    })();
+function Detail({
+  id,
+  revision,
+  busy,
+  lock,
+  close,
+  done,
+}: {
+  id: number;
+  revision: number;
+  busy: boolean;
+  lock: (v: boolean) => void;
+  close: () => void;
+  done: (action: Action, response: ActionResponse) => void;
+}) {
+  const { t, date, error } = useUI();
+  const load = useCallback(() => getAdminUser(id), [id]);
+  const { data: u, failure } = useResource(load, revision);
+  const [pending, ask] = useState<Action>();
+  const [problem, setProblem] = useState<unknown>();
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    ref.current?.focus();
   }, []);
-
+  async function confirm(action: Action) {
+    if (busy) return;
+    lock(true);
+    setProblem(undefined);
+    try {
+      const response = await actions[action](id);
+      if (response.userId !== id) throw new Error();
+      done(action, response);
+    } catch (e) {
+      setProblem(e);
+    } finally {
+      lock(false);
+    }
+  }
   return (
-    <section className="card">
+    <div className="notice detail" tabIndex={-1} ref={ref}>
       <div className="toolbar">
-        <span className="muted small">Последние 50 событий</span>
+        <strong>
+          #{id} · {u?.displayName}
+        </strong>
+        <button className="btn" disabled={busy} onClick={close}>
+          {t("adm_close")}
+        </button>
       </div>
-
-      {error !== null ? <p className="error-text">{error}</p> : null}
-      {loading ? <p className="muted">Загрузка…</p> : null}
-
-      <table className="table">
-        <thead>
-          <tr><th>Когда</th><th>Кем</th><th>Действие</th><th>Объект</th><th>Backend</th><th>Успех</th></tr>
-        </thead>
-        <tbody>
-          {events.map((e) => (
-            <tr key={e.id}>
-              <td>{fmtDate(e.createdAt)}</td>
-              <td>{e.actorType}:{e.actorId}</td>
-              <td className="mono">{e.action}</td>
-              <td>{e.targetType}:{e.targetId}</td>
-              <td>{e.backendId ?? "—"}</td>
-              <td>{e.success ? "да" : "нет"}</td>
-            </tr>
+      {!u ? (
+        <State failure={failure} />
+      ) : u.id !== id ? (
+        <p role="alert">{t("INTERNAL")}</p>
+      ) : (
+        <>
+          <p>
+            {u.email} · {t("status_" + u.status)} · {u.groups.join(", ")}{" "}
+            {u.disabledReason}
+          </p>
+          <p className="muted">
+            IdP: {u.issuer} · Subject: {u.subject}
+          </p>
+          {pending ? (
+            <div role="alertdialog" aria-label={t("adm_" + pending)}>
+              <strong>
+                {t("adm_" + pending)} · {u.displayName} (#{id})
+              </strong>
+              <p>
+                {t("adm_warning")} {pending === "unblock" && t("adm_reauth")}
+              </p>
+              {problem != null && <p role="alert">{error(problem)}</p>}
+              <div className="toolbar">
+                <button
+                  className="btn"
+                  disabled={busy}
+                  onClick={() => {
+                    ask(undefined);
+                    setProblem(undefined);
+                  }}
+                >
+                  {t("cancel")}
+                </button>
+                <button
+                  className="btn primary"
+                  disabled={busy}
+                  onClick={() => void confirm(pending)}
+                >
+                  {t("adm_confirm")}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="toolbar">
+              <button
+                className="btn"
+                onClick={() => ask(u.adminBlocked ? "unblock" : "block")}
+              >
+                {t(u.adminBlocked ? "adm_unblock" : "adm_block")}
+              </button>
+              <button className="btn" onClick={() => ask("sync")}>
+                {t("adm_sync")}
+              </button>
+            </div>
+          )}
+          <h3>{t("adm_assign")}</h3>
+          <Table
+            columns={[
+              "server",
+              "resource",
+              "desired",
+              "confirmed",
+              "synced",
+              "error",
+            ]}
+            rows={u.backendUsers.map((b) => [
+              b.backendId,
+              b.externalResourceId,
+              b.desiredStatus,
+              b.confirmedStatus,
+              date(b.lastSyncedAt),
+              b.lastError ? t("adm_yes") : "—",
+            ])}
+          />
+          <h3>{t("adm_devices")}</h3>
+          <Table
+            columns={[
+              "server",
+              "protocol",
+              "policy",
+              "title",
+              "desired",
+              "confirmed",
+            ]}
+            rows={u.devices.map((d) => [
+              d.backendId,
+              d.protocol,
+              d.policy,
+              d.title,
+              d.desiredStatus,
+              d.confirmedStatus,
+            ])}
+          />
+          <h3>{t("adm_recent")}</h3>
+          <Table
+            columns={[
+              "#",
+              "action",
+              "status",
+              "attempts",
+              "createdAt",
+              "error",
+            ]}
+            rows={u.recentJobs.map((j) => [
+              j.id,
+              j.action,
+              t("adm_" + j.status),
+              j.attempts,
+              date(j.createdAt),
+              j.lastError ? t("adm_yes") : "—",
+            ])}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+function Jobs({ revision }: { revision: number }) {
+  const { t, date } = useUI();
+  const [status, set] = useState("");
+  const load = useCallback(() => getAdminJobs(status || undefined), [status]);
+  const { data, failure } = useResource(load, revision);
+  return (
+    <section className="card admin-panel">
+      <div className="toolbar">
+        <select
+          aria-label={t("adm_status")}
+          value={status}
+          onChange={(e) => set(e.target.value)}
+        >
+          <option value="">{t("adm_all")}</option>
+          {jobStates.map((s) => (
+            <option key={s} value={s}>
+              {t("adm_" + s)}
+            </option>
           ))}
-        </tbody>
-      </table>
+        </select>
+        <span className="muted">{t("adm_queue")}</span>
+      </div>
+      {!data ? (
+        <State failure={failure} />
+      ) : (
+        <Table
+          columns={[
+            "#",
+            "user",
+            "server",
+            "action",
+            "status",
+            "attempts",
+            "createdAt",
+            "finished",
+            "error",
+          ]}
+          rows={data.jobs.map((j) => [
+            j.id,
+            j.userId,
+            j.backendId,
+            j.action,
+            t("adm_" + j.status),
+            j.attempts,
+            date(j.createdAt),
+            date(j.completedAt),
+            j.lastError ? t("adm_yes") : "—",
+          ])}
+        />
+      )}
+    </section>
+  );
+}
+function Audit({ revision }: { revision: number }) {
+  const { t, date } = useUI();
+  const { data, failure } = useResource(getAdminAudit, revision);
+  return (
+    <section className="card admin-panel">
+      <p className="muted">{t("adm_latest")}</p>
+      {!data ? (
+        <State failure={failure} />
+      ) : (
+        <Table
+          columns={[
+            "createdAt",
+            "actor",
+            "action",
+            "target",
+            "server",
+            "success",
+          ]}
+          rows={data.events.map((e) => [
+            date(e.createdAt),
+            `${e.actorType}:${e.actorId}`,
+            e.action,
+            `${e.targetType}:${e.targetId}`,
+            e.backendId,
+            t(e.success ? "adm_yes" : "adm_no"),
+          ])}
+        />
+      )}
     </section>
   );
 }
