@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-17 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `develop` at `cb09ee6` — A checkpoint committed; admin UI in progress; user owns commits.
+- **Commit status:** `develop` at `80a8e1f` — admin committed; B1/B2 in working tree; user owns commits.
 
 ---
 
@@ -45,11 +45,11 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
 | `oidc.test.ts` | ✅ **16/16 pass** — two signed issuers; bad-signature case now rejected (§4.1 resolved) |
-| Full Vitest | Server **194/194** (18 files, disposable PostgreSQL), web **22/22** (4 files), 2026-12-17 |
+| Full Vitest | Server **212/212** (20 files, disposable PostgreSQL), web **22/22** (4 files), 2026-12-17 |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-16: **SMOKE OK**, migrations **7/7**, legacy data preserved, runtime link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
-| Git | `develop` at `cb09ee6`; admin follow-up in working tree |
+| Git | `develop` at `80a8e1f`; B1/B2 in working tree |
 
 ---
 
@@ -159,14 +159,13 @@ is green (suite 7/7; full suite 69/69). The assertion was **not** weakened.
 ### 4.4 Deliverables not produced
 - ~~§26 report~~ ✅ written: [REPORT-001.md](REPORT-001.md) (8-point format, stages 1–2).
 - ~~Git commit~~ ✅ `89e7cea` (stage 2 drafts) + `bcdd767` (REVIEW-003 fixes), user-committed.
-- **Shared worker and panel adapters** — admin endpoints create `SyncJob` rows (PENDING), but
-  the job-processing worker is not implemented yet.
+- **Worker B1** — single-job `suspend` processor tested with injected adapters ([outbox](../outbox.md)). Not running in API. No real panel client, scheduler, provisioning, resume or resync yet.
 
 ---
 
 ## 5. Next steps (suggested order)
 
-A/admin local integration passed. Connected: `GET /api/admin/summary`, `GET /api/admin/users?q=...&status=ACTIVE&sort=displayName&dir=asc&limit=20&offset=0`. Verify two real IdPs on staging; use linkOnly for overlapping populations. See [specification](../specification.md) for worker, CSQTT issuance and live tunnel revocation. No fresh Compose smoke for A.
+B2: see [source review](../swg-panel.md); agree on a scoped panel extension and isolated test deployment. No real endpoint assumed. A/admin local integration passed. Connected: `GET /api/admin/summary`, `GET /api/admin/users?q=...&status=ACTIVE&sort=displayName&dir=asc&limit=20&offset=0`. Verify two real IdPs on staging; use linkOnly for overlapping populations. See [specification](../specification.md) for worker, CSQTT issuance and live tunnel revocation. No fresh Compose smoke for A.
 
 ---
 
@@ -213,6 +212,24 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-17 — B1**: Next decision: upstream extension or maintained fork. No admin credential automation.
+
+- **2026-12-17 — B1**: B2: [swg-panel contract](../swg-panel.md), HTTPS read-only CLI. RED 4 → GREEN 4, local TLS fixture using upstream API example, server build and full server tests 212/212. No deployment access, migrations or env changes.
+
+- **2026-12-17 — B1**: B2 discovery: SanityProtocol/swg-panel main f0e1d6a, 1.8.13-beta. External API read-only, phone API separate; do not bind UI block to service worker. No live access used.
+
+- **2026-12-17 — B1**: Full regression on 80a8e1f + B1: server 208/208 in 19 files, web 22/22 in 4, `pnpm -r build` exit 0. No swgPanel or tunnel contacted.
+
+- **2026-12-17 — B1**: GREEN 14/14 focused PostgreSQL tests, server build OK. Documented binding, lease, retry and adapter obligations in docs/outbox.md. No new env, migrations, public APIs or production startup.
+
+- **2026-12-17 — B1**: RED 2/14: duplicate remote owner and stale registry must fail before any adapter call. Admin changes now committed in 80a8e1f.
+
+- **2026-12-17 — B1**: 10 RED against idle implementation → 10/10 GREEN on disposable PostgreSQL; server build passed. Next: reject ambiguous remote ownership and registry mismatch.
+
+- **2026-12-17 — B1**: RED: focused PostgreSQL suite cannot import the suspension worker. Contract: one selected backend, bounded retries, lease fencing and independent verification.
+
+- **2026-12-17 — B1**: Start isolated suspension processor; no production dispatch without a verified panel contract. A review: keep reconfirmation on refresh; layout shift remains cosmetic.
 
 - **2026-12-17 — A/integration**: Vite dev restart timed out. Repeated Edge integration using built dist + temporary same-origin reverse proxy to real local API, not intercepted responses: 212→200 removed last page, auto-return to 181–200, refreshed detail dropped confirmation, search/replay/401/audit passed. Test-only issuer and fixtures; no new migrations/env.
 
