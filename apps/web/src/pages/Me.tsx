@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { getAccess, type AccessResponse, type MeUser } from "../api";
-import { navigate } from "../App";
 
-function fmtDate(iso: string): string {
+
+function fmtDate(iso: string | null): string {
+  if (!iso) return "—";
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString("ru-RU");
 }
@@ -25,16 +26,23 @@ export function MePage(props: { user: MeUser; onSignOut: () => Promise<void> }):
   const [access, setAccess] = useState<AccessResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [revision, reload] = useState(0);
   useEffect(() => {
+    let current = true;
+    setAccess(null);
     void (async () => {
       try {
-        setAccess(await getAccess());
+        const result = await getAccess();
+        if (!current) return;
+        setAccess(result);
         setError(null);
       } catch (e) {
+        if (!current) return;
         setError(e instanceof Error ? e.message : "Unknown error");
       }
     })();
-  }, []);
+    return () => { current = false; };
+  }, [revision]);
 
   return (
     <main className="page">
@@ -68,10 +76,10 @@ export function MePage(props: { user: MeUser; onSignOut: () => Promise<void> }):
           <>
             <p className={access.allowed ? "ok-text" : "warn-text"}>
               {access.allowed ? "Доступ разрешён" : "Доступ запрещён"}
-              {access.reason !== "" ? ` (${access.reason})` : ""}
+              {access.reason ? ` (${access.reason})` : ""}
             </p>
             <dl className="facts">
-              <div><dt>Группа-донор</dt><dd>{access.matchedGroup ?? "—"}</dd></div>
+              <div><dt>Группа доступа</dt><dd>{access.matchedGroup ?? "—"}</dd></div>
               <div><dt>Политика</dt><dd>{access.enabledByPolicy ? "включена" : "выключена"}</dd></div>
               <div><dt>Последняя проверка</dt><dd>{fmtDate(access.lastSeenAt)}</dd></div>
             </dl>
@@ -83,11 +91,9 @@ export function MePage(props: { user: MeUser; onSignOut: () => Promise<void> }):
       <section className="card">
         <h2>Подключение</h2>
         <p className="muted">
-          CSQTT-ссылка и QR появятся после выдачи устройства backend-панелью
-          (worker подключается в Phase 2 — сейчас задачи честно показываются
-          как <code>PENDING</code> в админ-интерфейсе).
+          Ссылка и QR-код для подключения пока недоступны.
         </p>
-        <button className="btn" onClick={() => navigate("me")}>Обновить</button>
+        <button className="btn" onClick={() => reload(n => n + 1)}>Обновить</button>
       </section>
     </main>
   );

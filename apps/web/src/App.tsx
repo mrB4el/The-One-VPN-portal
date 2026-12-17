@@ -3,7 +3,6 @@ import {
   API_BASE,
   ApiClientError,
   clearCsrfToken,
-  getAccess,
   getMe,
   loginUrl,
   logout,
@@ -77,15 +76,24 @@ export function useSession(): {
   }, []);
 
   useEffect(() => {
+    const expire = () => {
+      clearCsrfToken();
+      setSession(null);
+      setError(null);
+    };
+    window.addEventListener("portal:expired", expire);
     void refresh();
+    return () => window.removeEventListener("portal:expired", expire);
   }, [refresh]);
 
   const signOut = useCallback(async () => {
     try {
       await logout();
-    } catch {
-      // Logging out locally is best-effort; the cookie clears server-side
-      // on the next request that fails the session guard.
+    } catch (e) {
+      if (!(e instanceof ApiClientError && e.httpStatus === 401)) {
+        setError(`Выход не подтверждён: ${e instanceof Error ? e.message : "ошибка сети"}`);
+      }
+      return;
     }
     setSession(null);
     clearCsrfToken();
@@ -108,7 +116,7 @@ export default function App(): React.JSX.Element {
       <main className="page">
         <h1>Ошибка</h1>
         <p className="error-text">{error}</p>
-        <button className="btn" onClick={() => void refresh()}>Повторить</button>
+        <button className="btn" onClick={() => void (session ? signOut() : refresh())}>Повторить</button>
       </main>
     );
   }
