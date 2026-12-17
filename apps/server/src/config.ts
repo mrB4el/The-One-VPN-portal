@@ -42,6 +42,7 @@ const schema = z.object({
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
   RATE_LIMIT_GLOBAL_MAX: z.coerce.number().int().positive().default(100),
   RATE_LIMIT_STRICT_MAX: z.coerce.number().int().positive().default(20),
+  SUBSCRIPTION_KEY_HEX: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
   BODY_LIMIT_BYTES: z.coerce.number().int().positive().default(262144),
 });
 
@@ -73,6 +74,7 @@ export interface AppConfig {
   corsOrigin: string;
   rateLimitGlobalMax: number;
   rateLimitStrictMax: number;
+  subscriptionKeyHex?: string;
   bodyLimitBytes: number;
 }
 

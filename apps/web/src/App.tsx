@@ -1,142 +1,139 @@
-import React, { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  API_BASE,
   ApiClientError,
   clearCsrfToken,
   getMe,
-  loginUrl,
   logout,
   setCsrfToken,
   type MeUser,
 } from "./api";
+import { Shell, useUI } from "./ui";
+import { defaultBrand, loadBrand } from "./branding";
 import { LoginPage } from "./pages/Login";
 import { MePage } from "./pages/Me";
 import { AdminPage } from "./pages/Admin";
+import { ConfirmPage } from "./features/Identities";
 
-type Route = "login" | "me" | "admin";
-
-function routeFromHash(): Route {
-  const hash = window.location.hash.replace(/^#\/?/, "");
-  if (hash === "me" || hash === "admin" || hash === "login") return hash as Route;
-  return "login";
+const route = () => location.hash.slice(2);
+function Notice({
+  failure,
+  leaving,
+  retry,
+}: {
+  failure?: unknown;
+  leaving: boolean;
+  retry: () => void;
+}) {
+  const { t, error } = useUI();
+  return (
+    <main className="narrow">
+      {failure ? (
+        <>
+          <p role="alert" className="error-text">
+            {leaving ? t("logoutFailed") + ": " : ""}
+            {error(failure)}
+          </p>
+          <button className="btn" onClick={retry}>
+            {t("retry")}
+          </button>
+        </>
+      ) : (
+        <p role="status">{t("loading")}</p>
+      )}
+    </main>
+  );
 }
-
-export interface Session {
-  user: MeUser;
-}
-
-export function useRoute(): Route {
-  const [route, setRoute] = useState<Route>(routeFromHash());
+export default function App() {
+  const [brand, setBrand] = useState(defaultBrand);
+  const [page, setPage] = useState(route);
+  const [user, setUser] = useState<MeUser | null>();
+  const [failure, fail] = useState<unknown>();
+  const [revision, retry] = useState(0);
+  const [changed, markChanged] = useState(false);
   useEffect(() => {
-    const onHash = () => setRoute(routeFromHash());
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    void loadBrand().then(setBrand, () => setBrand(defaultBrand));
   }, []);
-  return route;
-}
-
-export function navigate(route: Route): void {
-  window.location.hash = `#/${route}`;
-}
-
-/**
- * Loads the session once and exposes it app-wide. 401 SESSION_REQUIRED /
- * SESSION_EXPIRED means "not authenticated" and routes to the login view.
- */
-export function useSession(): {
-  session: Session | null;
-  loading: boolean;
-  error: string | null;
-  refresh: () => Promise<void>;
-  signOut: () => Promise<void>;
-} {
-  const [session, setSession] = useState<Session | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(async () => {
-    try {
-      const me = await getMe();
-      setCsrfToken(me.csrfToken);
-      setSession({ user: me.user });
-      setError(null);
-    } catch (e) {
-      if (e instanceof ApiClientError && (e.httpStatus === 401)) {
-        clearCsrfToken();
-        setSession(null);
-        setError(null);
-      } else {
-        clearCsrfToken();
-        setSession(null);
-        setError(e instanceof Error ? e.message : "Unknown error");
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    const expire = () => {
+    let live = true;
+    function expire() {
+      live = false;
       clearCsrfToken();
-      setSession(null);
-      setError(null);
-    };
+      setUser(null);
+      fail(undefined);
+    }
+    function navigate() {
+      setPage(route());
+    }
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) location.reload();
+    }
+    window.addEventListener("pageshow", restore);
+    window.addEventListener("hashchange", navigate);
     window.addEventListener("portal:expired", expire);
-    void refresh();
-    return () => window.removeEventListener("portal:expired", expire);
-  }, [refresh]);
-
-  const signOut = useCallback(async () => {
+    fail(undefined);
+    getMe()
+      .then((me) => {
+        if (!live) return;
+        if (!me?.user || !me.csrfToken) throw new Error();
+        setCsrfToken(me.csrfToken);
+        setUser(me.user);
+      })
+      .catch((e) => {
+        if (live) fail(e);
+      });
+    return () => {
+      live = false;
+      window.removeEventListener("pageshow", restore);
+      window.removeEventListener("hashchange", navigate);
+      window.removeEventListener("portal:expired", expire);
+    };
+  }, [revision]);
+  function clear() {
+    clearCsrfToken();
+    setUser(null);
+    fail(undefined);
+    location.hash = "/login";
+  }
+  async function signOut() {
     try {
       await logout();
+      clear();
     } catch (e) {
-      if (!(e instanceof ApiClientError && e.httpStatus === 401)) {
-        setError(`Выход не подтверждён: ${e instanceof Error ? e.message : "ошибка сети"}`);
-      }
-      return;
+      if (!(e instanceof ApiClientError && e.httpStatus === 401)) fail(e);
     }
-    setSession(null);
-    clearCsrfToken();
-    navigate("login");
-  }, []);
-
-  return { session, loading, error, refresh, signOut };
-}
-
-export default function App(): React.JSX.Element {
-  const route = useRoute();
-  const { session, loading, error, refresh, signOut } = useSession();
-
-  if (loading) {
-    return <main className="page"><p className="muted">Загрузка…</p></main>;
   }
-
-  if (error !== null) {
-    return (
-      <main className="page">
-        <h1>Ошибка</h1>
-        <p className="error-text">{error}</p>
-        <button className="btn" onClick={() => void (session ? signOut() : refresh())}>Повторить</button>
-      </main>
-    );
-  }
-
-  if (session === null) {
-    return <LoginPage apiBase={API_BASE} loginUrl={loginUrl} />;
-  }
-
-  if (route === "admin") {
-    if (session.user.role !== "ADMIN" && session.user.role !== "OPERATOR") {
-      return (
-        <main className="page">
-          <h1>Администрирование</h1>
-          <p className="error-text">Требуется роль OPERATOR или ADMIN.</p>
-          <button className="btn" onClick={() => navigate("me")}>Назад</button>
-        </main>
-      );
-    }
-    return <AdminPage onSignOut={signOut} />;
-  }
-
-  return <MePage user={session.user} onSignOut={signOut} />;
+  const isAdmin =
+    page === "admin" && user && ["OPERATOR", "ADMIN"].includes(user.role);
+  const area = !user ? "login" : isAdmin ? "admin" : "user";
+  return (
+    <Shell
+      brand={brand}
+      area={area}
+      key={user?.id ?? "public"}
+      user={user ?? undefined}
+      signOut={signOut}
+    >
+      {failure || user === undefined ? (
+        <Notice
+          failure={failure}
+          leaving={!!user}
+          retry={() => (user ? void signOut() : retry((v) => v + 1))}
+        />
+      ) : !user ? (
+        <LoginPage changed={changed} />
+      ) : isAdmin ? (
+        <AdminPage onSignOut={signOut} />
+      ) : page === "confirm" && user.role === "USER" ? (
+        <ConfirmPage
+          user={user}
+          done={() => {
+            markChanged(true);
+            clear();
+          }}
+        />
+      ) : (
+        <MePage user={user} />
+      )}
+    </Shell>
+  );
 }

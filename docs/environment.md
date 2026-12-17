@@ -63,3 +63,10 @@ readable error. Copy `.env.example` → `.env` and fill in.
   touches the database or logs.
 - Subscription URLs are bearer secrets (§18): masked in logs and audit, shown
   only to the owner and operators.
+
+## Web SPA · iteration A
+
+- `pnpm --filter web dev` runs Vite. Dev defaults: `VITE_API_BASE=http://localhost:8080` (web build input, `apps/web/.env.local`), `PUBLIC_URL=http://localhost:8080`, `POST_LOGIN_REDIRECT=http://localhost:5173/#/me`, `CORS_ORIGIN=http://localhost:5173` (API process). Use the same hostname for cookies. Never expose a secret through Vite. Production defaults to same-origin requests. Serve the SPA for `/me`, proxy `/api/*` and `/auth/*` unchanged, disallow proxy caching and callback query logging. Do not send sensitive URLs to analytics.
+- `SUBSCRIPTION_KEY_HEX`: **optional server secret**, exactly 64 hex characters, separate 32 random bytes, delivered through a secret manager to the API process. No default. Unset means metadata only. Never reuse a panel, database or OIDC credential. Preserve key backups separately; before rotation re-encrypt or reissue the affected subscriptions. No automatic legacy conversion. No new migrations.
+- `GET /api/me/subscriptions` returns only own device IDs, labels, protocols, availability and last confirmed sync. No secret in GET. `POST /api/me/subscriptions/:id/reveal` requires a session and CSRF, no body. Returns `{url}` to the owner only for an active, authorised account and a confirmed enabled CSQTT device and assignment, not for unconfirmed or suspended access. `404` unavailable, `503` unreadable. UI draws QR locally; hides after 60s or when the tab becomes hidden. Explicitly copied data remains in the OS clipboard.
+- Reader contract for a future writer: `VpnDevice.subscriptionCiphertext = v1.<iv>.<ciphertext>.<tag>` (unpadded base64url, AES-256-GCM, unique random 12-byte IV per encryption, 16-byte tag); UTF-8 AAD `vpn:v1:<userId>:<backendId>:<deviceId>` using decimal IDs. Payload: private HTTPS subscription URL ≤2048 bytes. Never pass an opaque legacy reference as plaintext. No writer or panel integration in iteration A; revocation at the panel remains mandatory.

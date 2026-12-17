@@ -1,0 +1,21 @@
+{
+  "INTERNAL": "The request failed.",
+  "INVALID_REQUEST": "Check the request parameters.",
+  "FORBIDDEN": "Permission denied.",
+  "AUTH_FAILED": "Sign-in could not be verified.",
+  "NO_VPN_GROUP": "No eligible access group.",
+  "PROFILE_DISABLED": "Profile disabled.",
+  "IDENTITY_INACTIVE": "Account inactive.",
+  "LOCALLY_BLOCKED": "Access restricted by an administrator.",
+  "SESSION_REQUIRED": "Sign in to continue.",
+  "SESSION_EXPIRED": "Session expired. Sign in again.",
+  "CSRF_FAILED": "Refresh the page and try again.",
+  "CONFLICT": "Data has changed. Refresh the page.",
+  "NOT_FOUND": "Data unavailable.",
+  "PAYLOAD_TOO_LARGE": "Request too large.",
+  "RATE_LIMITED": "Too many requests. Try later.",
+  "BACKEND_UNAVAILABLE": "Service temporarily unavailable.",
+  "BACKEND_UNSUPPORTED": "Operation not supported.",
+  "USER_NOT_FOUND": "User not found.",
+  "NOT_IMPLEMENTED": "Feature not available yet."
+}

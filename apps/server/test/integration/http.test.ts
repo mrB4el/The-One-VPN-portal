@@ -825,3 +825,68 @@ it("refreshes changed rules before serving and queues a denied assignment once",
   expect(await read()).toMatchObject({enabledByPolicy:false,status:"DISABLED"});
   expect(await db.syncJob.count({where:{userId,action:"suspend"}})).toBe(1);
 });
+it("filters and sorts admin results before pagination; summary is role guarded", async () => {
+  const admin = await seedUser("operator-query", "OPERATOR");
+  const cookies = {[cfg.cookieName]:admin.sessionId};
+  const first = await seedUser("A-SearchCheck", "USER");
+  await seedUser("B-SearchCheck", "USER");
+  const url = '/api/admin/users?q=searchcheck&sort=displayName&dir=desc&limit=1&offset=1&status=ACTIVE';
+  const res = await app.inject({url,cookies});
+  expect(res.json()).toMatchObject({total:2,users:[{id:first.userId}]});
+  expect((await app.inject({url:'/api/admin/users?sort=secret',cookies})).statusCode).toBe(400);
+  const summary='/api/admin/summary';
+  expect((await app.inject({url:summary,cookies:{[cfg.cookieName]:first.sessionId}})).statusCode).toBe(403);
+  expect((await app.inject({url:summary,cookies})).json()).toMatchObject({total:await db.user.count(),pending:await db.syncJob.count({where:{status:'PENDING'}})});
+});
+
+it("keeps personal APIs out of caches and limits subscription metadata to the owner", async () => {
+  const {userId, sessionId} = await seedUser("ui-owner", "USER");
+  const other = await seedUser("ui-other", "USER");
+  const cookies = {[cfg.cookieName]: sessionId};
+  const backend = await db.backend.create({data:{kind:"swg",name:"ui",baseUrl:"https://panel.invalid",credentialsRef:"private"}});
+  for (const id of [userId,other.userId]) await db.vpnDevice.create({data:{userId:id,backendId:backend.id,protocol:"CSQTT",title:id===userId?"Laptop":"Private",subscriptionCiphertext:"opaque"}});
+  const url = "/api/me/subscriptions";
+  const res = await app.inject({url,cookies});
+  expect(res.statusCode).toBe(200);
+  expect(res.json().devices).toEqual([{id:expect.any(Number),title:"Laptop",protocol:"CSQTT",available:false}]);
+  for (const path of [url,"/api/me","/api/me/access"]) {
+    expect((await app.inject({url:path,cookies})).headers["cache-control"]).toContain("no-store");
+  }
+  expect((await app.inject({url:url+"?userId=1",cookies})).statusCode).toBe(400);
+  expect((await app.inject({url})).statusCode).toBe(401);
+});
+it("reveals only confirmed, owner-bound CSQTT with CSRF and rejects transplanted ciphertext", async () => {
+  const {createCipheriv,randomBytes} = await import("node:crypto");
+  const key = randomBytes(32);
+  const local = await buildApp({config: {...cfg,...{subscriptionKeyHex:key.toString("hex")}},db,logger:pino({level:"silent"}),oidc:fakeOidc()});
+  try {
+    const {userId,sessionId}=await seedUser("ui-reveal","USER");
+    const cookies = {[cfg.cookieName]:sessionId};
+    const headers = {"x-csrf-token":(await local.inject({url:"/api/me",cookies})).json().csrfToken};
+    await db.userGroup.create({data:{user:{connect:{id:userId}},group:{connectOrCreate:{where:{providerId_name:{providerId:ISSUER,name:"vpn-users"}},create:{providerId:ISSUER,name:"vpn-users"}}}}});
+    const backend = await db.backend.create({data:{kind:"swg",name:"ui-reveal",baseUrl:"https://panel.invalid",credentialsRef:"private"}});
+    const backendId=backend.id;
+    await db.backendUser.create({data:{userId,backendId,confirmedStatus:"enabled",lastSyncedAt:new Date()}});
+    const device = await db.vpnDevice.create({data:{userId,backendId,title:"phone",protocol:"CSQTT",confirmedStatus:"enabled"}});
+    const url=`/api/me/subscriptions/${device.id}/reveal`;
+    const reveal=()=>local.inject({url,method:"POST",cookies,headers});
+    expect((await local.inject({url,method:"POST",cookies})).statusCode).toBe(403);
+    expect((await reveal()).statusCode).toBe(404);
+    const link="https://example.invalid/test-only";
+    async function store(owner:number) {
+      const iv=randomBytes(12);
+      const cipher=createCipheriv("aes-256-gcm",key,iv);
+      cipher.setAAD(Buffer.from(`vpn:v1:${owner}:${backendId}:${device.id}`));
+      const data=Buffer.concat([cipher.update(link),cipher.final()]);
+      const subscriptionCiphertext="v1."+[iv,data,cipher.getAuthTag()].map(b=>b.toString("base64url")).join(".");
+      await db.vpnDevice.update({where:{id:device.id},data:{subscriptionCiphertext}});
+    }
+    await store(userId+1);expect((await reveal()).statusCode).toBe(503);
+    await store(userId);const success=await reveal();expect(success.json()).toEqual({url:link});
+    expect(success.headers["cache-control"]).toContain("no-store");
+    const list=await local.inject({url:"/api/me/subscriptions",cookies});
+    expect(list.json().devices[0].available).toBe(true);expect(list.body).not.toContain(link);
+    await db.backendUser.updateMany({where:{userId},data:{desiredStatus:"disabled"}});
+    expect((await reveal()).statusCode).toBe(404);
+  } finally {await local.close()}
+});

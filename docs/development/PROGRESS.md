@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-17 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `develop` at `fe7e329` — web template committed. SPA fixes, tests, lockfile and log pending (user owns commits).
+- **Commit status:** `develop` at `0749f6b` — iteration A checkpoint, uncommitted; user owns commits.
 
 ---
 
@@ -45,11 +45,11 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
 | `oidc.test.ts` | ✅ **16/16 pass** — two signed issuers; bad-signature case now rejected (§4.1 resolved) |
-| Full vitest suite | ✅ **190/190 pass · 18/18 files** (2026-12-16, REVIEW-003 GREEN) |
+| Full Vitest | Server **194/194** (18 files, disposable PostgreSQL), web **17/17** (4 files), 2026-12-17 |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-16: **SMOKE OK**, migrations **7/7**, legacy data preserved, runtime link/unlink + veto, api uid 1000, restart stable |
-| Web SPA | ✅ `apps/web` (Vite 6 + React 19 + TS): `pnpm -r build` exit 0; pages Login/Me/Admin (§19); dev port 5173 = CORS default |
-| Git | `develop` at `fe7e329`; local SPA fixes and tests pending commit |
+| Web SPA | A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
+| Git | `develop` at `0749f6b`; iteration A pending commit |
 
 ---
 
@@ -166,7 +166,7 @@ is green (suite 7/7; full suite 69/69). The assertion was **not** weakened.
 
 ## 5. Next steps (suggested order)
 
-Follow the [updated specification](../specification.md) for ordering. SEC-001 through SEC-014 verified within scope. Next: verify both IdPs on staging, then UI for proof and confirmation. Use linkOnly for overlapping populations. Test live VPN revocation once the adapter and worker exist.
+Resume A: connect admin dashboard and server filters/sort/pagination to UI (legacy client filters first 200); finish admin RU/EN, layouts, errors and mobile tables. API ready: `GET /api/admin/summary`, `GET /api/admin/users?q=...&status=ACTIVE&sort=displayName&dir=asc&limit=20&offset=0`. Verify two real IdPs on staging; use linkOnly for overlapping populations. See [specification](../specification.md) for worker, CSQTT issuance and live tunnel revocation. No fresh Compose smoke for A.
 
 ---
 
@@ -213,6 +213,16 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-17 — A / пауза**: контрольная точка поверх `0749f6b`, без коммита. Подтверждение действий в админке, серверные фильтры и сводка. Все тесты и сборка прошли (см. снимок). Локальный OIDC — один тестовый провайдер, не staging. При изменениях файлов с Windows перезапустить Vite в WSL с `--force`: старый процесс отдавал прошлую версию.
+
+- **2026-12-17 — A / branding**: [runtime JSON + PNG](../web-branding.md), режим ОС, акцент и ограничения по разделам. 12/12 focused web (branding, messages, portal), включая безопасный откат, языки, QR и явное подтверждение.
+
+- **2026-12-17 — A / OIDC**: `GET /api/providers`, `/api/me/identities` и `/api/me/identities/preview`. `browser:true` на link/unlink включает редиректы в SPA без данных аккаунта. Проверка двух подписанных локальных IdP: RED 404 → 2/2 (browser true/false), отклонена чужая сессия, повторный preview разрешён, подтверждение одноразовое. Server typecheck OK.
+
+- **2026-12-17 — A / subscriptions**: metadata + CSRF POST reveal, `SUBSCRIPTION_KEY_HEX` optional, без миграций. RED 404 → 2/2 focused HTTP, server typecheck OK. Цепочка выдачи от панели ещё не проверена. UI: ключи ru/en, страница входа, профиль, QR по запросу, подтверждение привязки. Ожидается общая проверка.
+
+- **2026-12-17 — A**: UI по ADR-0004–6. Разделяем метаданные устройств и явное раскрытие подписки. Реальная выдача остаётся задачей worker.
 
 - **2026-12-17 — SPA review**: RED → GREEN: обновление `/me`, ошибка выхода, сброс приватного экрана при 401. Воспроизведены потеря ключа resync после сетевой ошибки и неполный фильтр статусов; исправлены (ключ хранится в памяти до подтверждения или сброса сессии). `pnpm --filter web test`: 5/5, `pnpm -r build`: OK. Серверный Vitest не повторялся. Локальный стенд: изолированный Postgres (`vpn-ui-sandbox`), 7 миграций, временный тестовый OIDC на loopback вне репозитория. HTTP: USER/ADMIN → `/api/admin/users` 403/200, logout 204 → `/api/me` 401. Не staging.
 
