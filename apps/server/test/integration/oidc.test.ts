@@ -221,7 +221,7 @@ it("isolates two signed issuers, callback paths, sessions and roles", async () =
   }
 });
 
-it("requires dual fresh proof and confirmation before secondary login; preserves owner role and blocks unsafe unlink", async () => {
+it.each([false,true])("requires dual fresh proof and confirmation before secondary login; preserves owner role and blocks unsafe unlink (browser=%s)", async (browser) => {
   const a = await startFakeIdp(), b = await startFakeIdp();
   const db = new PrismaClient({datasourceUrl:testDatabaseUrl(process.env)});
   const config = loadConfig({DATABASE_URL:testDatabaseUrl(process.env),OIDC_ALLOW_INSECURE:"true",
@@ -236,7 +236,7 @@ it("requires dual fresh proof and confirmation before secondary login; preserves
   const app = await buildApp({db,config,directories,logger:pino({level:"silent"})});
   let sid = "", csrf = "", confirmation = "";
   const post = (action:string, proof="", token=csrf) => app.inject({method:"POST",url:"/api/me/identities/"+action,
-    headers:{cookie:[sid,proof].filter(Boolean).join("; "),"x-csrf-token":token},payload:{provider:"office",confirmation}});
+    headers:{cookie:[sid,proof].filter(Boolean).join("; "),"x-csrf-token":token},payload:{provider:"office",confirmation,browser}});
   const cookieOf = (res:any,name="portal_flow") => `${name}=${res.cookies.find((c:any)=>c.name===name)!.value}`;
   const step = (res:any, server:FakeIdp, code="allow", fresh=false) => {
     const start = server === a && res.statusCode !== 302;
@@ -266,6 +266,10 @@ it("requires dual fresh proof and confirmation before secondary login; preserves
     expect((await login(b)).statusCode).toBe(403);
     expect(await db.user.count({where:{issuer:b.issuerUrl}})).toBe(0);
     const owner = await authorize(a);
+    if(browser){
+      expect((await app.inject('/api/providers')).json()).toEqual({providers:[{id:'default',name:'default'},{id:'office',name:'office'}]});
+      expect((await app.inject({url:'/api/me/identities',headers:{cookie:sid}})).json()).toEqual({identities:[{id:'office',name:'office',linked:false}]});
+    }
     expect((await post("link","","bad")).statusCode).toBe(403);
     expect((await step(await post("link"),a,"stale",true)).statusCode).toBe(403);
     const swapped = await post("link");
@@ -277,10 +281,22 @@ it("requires dual fresh proof and confirmation before secondary login; preserves
     const start = await post("link");
     const target = await step(start,a,"allow",true);
     expect((await step(start,a)).statusCode).toBe(403);
-    const preview = await step(target,b,"allow",true);
+    const callback = await step(target,b,"allow",true);
+    const proof = cookieOf(callback,"portal_confirm");
+    const peek = () => app.inject({url:'/api/me/identities/preview',headers:{cookie:`${sid}; ${proof}`}});
+    if(browser){
+      expect(callback.statusCode).toBe(303);
+      expect(callback.headers.location).toBe('/me#/confirm');
+      const current=sid;
+      await authorize(a);
+      expect((await peek()).statusCode).toBe(403);
+      sid=current;
+      csrf=(await app.inject({url:'/api/me',headers:{cookie:sid}})).json().csrfToken;
+      expect((await peek()).statusCode).toBe(200);
+    }
+    const preview=browser ? await peek() : callback;
     expect(preview.json()).toMatchObject({provider:"office",suggested:true});
     expect(await db.externalIdentity.count({where:{userId:owner.id}})).toBe(1);
-    const proof = cookieOf(preview,"portal_confirm");
     confirmation = preview.json().confirmation;
     expect(confirmation).toMatch(/^[a-f0-9]{64}$/);
     const results = await Promise.all([post("confirm",proof),post("confirm",proof)]);
@@ -299,7 +315,9 @@ it("requires dual fresh proof and confirmation before secondary login; preserves
     enabled = true;
     await login(b); // a positive observation alone cannot restore access
     await authorize(a);
-    expect((await step(await post("unlink"),a,"allow",true)).statusCode).toBe(204);
+    const removed = await step(await post("unlink"),a,"allow",true);
+    expect(removed.statusCode).toBe(browser ? 303 : 204);
+    if(browser)expect(removed.headers.location).toBe('/me#/login');
     expect((await login(b)).statusCode).toBe(403);
     expect(await db.auditEvent.count({where:{targetId:String(owner.id),action:"identity.unlink",success:true}})).toBe(1);
   } finally { await app.close(); await db.$disconnect(); a.srv.close(); b.srv.close(); }

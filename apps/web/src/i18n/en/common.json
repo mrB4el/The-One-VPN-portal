@@ -1,0 +1,22 @@
+{
+  "account": "My account",
+  "adminArea": "Administration",
+  "appearance": "Appearance",
+  "light": "Light",
+  "dark": "Dark",
+  "system": "System",
+  "theme": "Palette",
+  "baseTheme": "Default",
+  "logout": "Sign out",
+  "retry": "Try again",
+  "loading": "Loading…",
+  "refresh": "Refresh",
+  "support": "Support",
+  "cancel": "Cancel",
+  "back": "Back to account",
+  "logoutFailed": "Sign-out not confirmed",
+  "language": "Change language",
+  "profile": "Profile",
+  "security": "Sign-in methods",
+  "noEmail": "No email provided"
+}

@@ -1,3 +1,4 @@
+import { subscriptionRoutes } from "./subscriptions.js";
 import { policyRevisions } from "../services/policy.js";
 import type { FastifyInstance } from "fastify";
 import type { AppDeps } from "../app.js";
@@ -15,6 +16,8 @@ export async function meRoutes(
   deps: AppDeps,
 ): Promise<void> {
   const guard = makeSessionGuard(deps.db, deps.config.cookieName, policyRevisions(deps.config));
+
+  subscriptionRoutes(app, deps, guard, rejectUserId);
 
   function rejectUserId(req: { query: unknown }): void {
     const query = req.query as Record<string, unknown>;

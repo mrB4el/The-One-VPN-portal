@@ -1,0 +1,9 @@
+{
+  "productName": "The One VPN",
+  "locale": "ru",
+  "appearance": {
+    "login": {"layout": "split"},
+    "user": {"layout": "minimal"},
+    "admin": {"layout": "dashboard"}
+  }
+}

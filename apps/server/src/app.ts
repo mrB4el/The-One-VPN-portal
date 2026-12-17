@@ -37,6 +37,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
   await app.register(cookiePlugin);
   await registerSecurity(app, deps.config);
+  app.addHook("onRequest", async (_req, reply) => {
+    reply.header("cache-control", "private, no-store");
+    reply.header("referrer-policy", "no-referrer");
+  });
 
   // Stable machine-readable errors; never leak internals (§17).
   app.setErrorHandler((err, req, reply) => {

@@ -26,6 +26,8 @@ export interface OidcService {
 }
 
 export interface LinkContext {
+  browser?: boolean;
+  suggested?: boolean;
   stage:"owner" | "unlink" | "target" | "confirm";
   sessionHash:string;
   owner:number;

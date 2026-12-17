@@ -10,7 +10,7 @@
  * - Error bodies are { error: { code, message, retryable, requestId } }.
  */
 
-export const API_BASE: string = import.meta.env.VITE_API_BASE ?? "http://localhost:8080";
+export const API_BASE: string = import.meta.env.VITE_API_BASE ?? (import.meta.env.DEV ? "http://localhost:8080" : "");
 
 export class ApiClientError extends Error {
   constructor(
@@ -51,7 +51,7 @@ async function parse(res: Response): Promise<unknown> {
   }
 }
 
-async function request(
+export async function request(
   path: string,
   init: RequestInit = {},
   withCsrf = false,
@@ -64,8 +64,10 @@ async function request(
   if (withCsrf && csrfToken !== undefined) headers["x-csrf-token"] = csrfToken;
 
   const res = await fetch(`${API_BASE}${path}`, {
-    credentials: "include",
     ...init,
+    credentials: "include",
+    cache: "no-store",
+    redirect: "error",
     headers,
   });
 
@@ -78,6 +80,7 @@ async function request(
     }
     throw new ApiClientError("INTERNAL", `HTTP ${res.status}`, res.status, false, "");
   }
+  if (body === null && res.status !== 204) throw new ApiClientError("INTERNAL", "Bad response", res.status, false, "");
   return body;
 }
 

@@ -1,100 +1,146 @@
-import React, { useEffect, useState } from "react";
-import { getAccess, type AccessResponse, type MeUser } from "../api";
+import { useState } from "react";
+import {
+  CircleCheck,
+  Clock3,
+  ShieldAlert,
+  RefreshCw,
+  ChevronDown,
+} from "lucide-react";
+import { getAccess, type MeUser } from "../api";
+import { useUI } from "../ui";
+import { Identities } from "../features/Identities";
+import { Devices } from "../features/Devices";
+import { subscriptions } from "../features/portal";
+import { useResource } from "../features/useResource";
 
-
-function fmtDate(iso: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString("ru-RU");
-}
-
-const STATUS_LABEL: Record<string, string> = {
-  ACTIVE: "Активен",
-  PROVISIONING: "Подготовка доступа",
-  BLOCKED: "Заблокирован",
-  DISABLED: "Отключён (нужен повторный вход)",
-  FAILED: "Ошибка",
-};
-
-/**
- * User page (§19 /me): identity state, granting group, VPN state,
- * last confirmed sync. Never shows backend internals, tokens or other
- * users — the API contract itself guarantees that.
- */
-export function MePage(props: { user: MeUser; onSignOut: () => Promise<void> }): React.JSX.Element {
-  const { user, onSignOut } = props;
-  const [access, setAccess] = useState<AccessResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
+export function MePage({ user }: { user: MeUser }) {
+  const { t, brand, date, error } = useUI();
   const [revision, reload] = useState(0);
-  useEffect(() => {
-    let current = true;
-    setAccess(null);
-    void (async () => {
-      try {
-        const result = await getAccess();
-        if (!current) return;
-        setAccess(result);
-        setError(null);
-      } catch (e) {
-        if (!current) return;
-        setError(e instanceof Error ? e.message : "Unknown error");
-      }
-    })();
-    return () => { current = false; };
-  }, [revision]);
-
+  const { data: access, failure } = useResource(getAccess, revision);
+  const { data: list, failure: missing } = useResource(subscriptions, revision);
+  const active = access?.allowed === true && access.status === "ACTIVE";
+  const pending = access?.allowed && access.status === "PROVISIONING";
+  const StatusIcon = active ? CircleCheck : pending ? Clock3 : ShieldAlert;
+  const headline =
+    access &&
+    [
+      "ACTIVE",
+      "BLOCKED",
+      "DISABLED",
+      "REVOKE_PENDING",
+      "FAILED",
+      "PROVISIONING",
+    ].includes(access.status)
+      ? !access.allowed && ["ACTIVE", "PROVISIONING"].includes(access.status)
+        ? "status_DISABLED"
+        : "status_" + access.status
+      : "unknown";
   return (
-    <main className="page">
-      <header className="page-header">
-        <h1>Личный кабинет</h1>
-        <nav>
-          {user.role === "ADMIN" || user.role === "OPERATOR" ? (
-            <a className="btn" href="#/admin">Администрирование</a>
-          ) : null}
-          <button className="btn" onClick={() => void onSignOut()}>Выйти</button>
-        </nav>
-      </header>
-
-      <section className="card">
-        <h2>Пользователь</h2>
-        <dl className="facts">
-          <div><dt>Имя</dt><dd>{user.displayName}</dd></div>
-          <div><dt>Email</dt><dd>{user.email}</dd></div>
-          <div><dt>Роль</dt><dd>{user.role}</dd></div>
-          <div><dt>Статус</dt><dd>{STATUS_LABEL[user.status] ?? user.status}</dd></div>
-        </dl>
-      </section>
-
-      <section className="card">
-        <h2>Доступ к VPN</h2>
-        {error !== null ? (
-          <p className="error-text">{error}</p>
-        ) : access === null ? (
-          <p className="muted">Загрузка…</p>
-        ) : (
-          <>
-            <p className={access.allowed ? "ok-text" : "warn-text"}>
-              {access.allowed ? "Доступ разрешён" : "Доступ запрещён"}
-              {access.reason ? ` (${access.reason})` : ""}
-            </p>
+    <main className="page personal">
+      <div className="page-header">
+        <h1>{t("account")}</h1>
+        <button className="btn" onClick={() => reload((v) => v + 1)}>
+          <RefreshCw size={16} />
+          {t("refresh")}
+        </button>
+      </div>
+      <div className="columns">
+        <div className="stack">
+          <section className="card access" aria-live="polite">
+            <div className="access-top">
+              <div>
+                <p className="eyebrow">{t("vpn")}</p>
+                <h2>
+                  {failure ? t("unknown") : access ? t(headline) : t("loading")}
+                </h2>
+                {failure ? (
+                  <p role="alert" className="error-text">
+                    {error(failure)}
+                  </p>
+                ) : (
+                  access && (
+                    <p>
+                      {!access.allowed
+                        ? t(access.reason || "FORBIDDEN")
+                        : pending
+                          ? t("pendingText")
+                          : active && list?.devices?.some((d) => d.available)
+                            ? t("activeText")
+                            : t("allowed")}
+                    </p>
+                  )
+                )}
+              </div>
+              <div
+                className={"signal " + (active ? "ok" : pending ? "wait" : "")}
+              >
+                <StatusIcon size={34} strokeWidth={1.7} />
+              </div>
+            </div>
             <dl className="facts">
-              <div><dt>Группа доступа</dt><dd>{access.matchedGroup ?? "—"}</dd></div>
-              <div><dt>Политика</dt><dd>{access.enabledByPolicy ? "включена" : "выключена"}</dd></div>
-              <div><dt>Последняя проверка</dt><dd>{fmtDate(access.lastSeenAt)}</dd></div>
+              <div>
+                <dt>{t("grant")}</dt>
+                <dd>{access?.matchedGroup || "—"}</dd>
+              </div>
+              <div>
+                <dt>{t("synced")}</dt>
+                <dd>{date(list?.lastSyncedAt ?? null)}</dd>
+              </div>
             </dl>
-            <p className="muted small">{access.note}</p>
-          </>
-        )}
-      </section>
-
-      <section className="card">
-        <h2>Подключение</h2>
-        <p className="muted">
-          Ссылка и QR-код для подключения пока недоступны.
-        </p>
-        <button className="btn" onClick={() => reload(n => n + 1)}>Обновить</button>
-      </section>
+          </section>
+          <section className="card">
+            <h2>{t("devices")}</h2>
+            {missing ? (
+              <p className="error-text" role="alert">
+                {error(missing)}
+              </p>
+            ) : list?.devices ? (
+              <Devices devices={list.devices} allowed={active} />
+            ) : (
+              <p>{t("loading")}</p>
+            )}
+            <details>
+              <summary>
+                {t("how")}
+                <ChevronDown size={17} />
+              </summary>
+              <ol>
+                {["step1", "step2", "step3"].map((k) => (
+                  <li key={k}>{t(k)}</li>
+                ))}
+              </ol>
+              {brand.instructionsUrl && (
+                <a
+                  rel="noreferrer"
+                  target="_blank"
+                  href={brand.instructionsUrl}
+                >
+                  {t("guide")}
+                </a>
+              )}
+            </details>
+          </section>
+        </div>
+        <aside className="stack">
+          <section className="card">
+            <h2>{t("profile")}</h2>
+            <div className="person">
+              <b aria-hidden="true">
+                {user.displayName.slice(0, 1).toUpperCase()}
+              </b>
+              <div>
+                <strong>{user.displayName}</strong>
+                <small>{user.email || t("noEmail")}</small>
+              </div>
+            </div>
+            <dl>
+              <dt>{t("checked")}</dt>
+              <dd>{date(access?.lastSeenAt ?? null)}</dd>
+            </dl>
+          </section>
+          {user.role === "USER" && <Identities key={revision} />}
+        </aside>
+      </div>
     </main>
   );
 }
