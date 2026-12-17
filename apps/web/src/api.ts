@@ -25,6 +25,7 @@ export class ApiClientError extends Error {
   }
 }
 
+const pendingResync = new Map<number, string>();
 let csrfToken: string | undefined;
 
 export function setCsrfToken(token: string): void {
@@ -32,6 +33,7 @@ export function setCsrfToken(token: string): void {
 }
 
 export function clearCsrfToken(): void {
+  pendingResync.clear();
   csrfToken = undefined;
 }
 
@@ -67,6 +69,7 @@ async function request(
     headers,
   });
 
+  if (res.status === 401) window.dispatchEvent(new Event("portal:expired"));
   const body = await parse(res);
   if (!res.ok) {
     const err = (body as ErrorBody | null)?.error;
@@ -83,7 +86,7 @@ async function request(
 export interface MeUser {
   id: number;
   displayName: string;
-  email: string;
+  email: string | null;
   role: string;
   status: string;
 }
@@ -95,11 +98,11 @@ export interface MeResponse {
 
 export interface AccessResponse {
   allowed: boolean;
-  reason: string;
-  matchedGroup?: string;
+  reason: string | null;
+  matchedGroup?: string | null;
   status: string;
   enabledByPolicy: boolean;
-  lastSeenAt: string;
+  lastSeenAt: string | null;
   note: string;
 }
 
@@ -119,7 +122,7 @@ export function loginUrl(provider?: string): string {
 }
 
 export async function logout(): Promise<void> {
-  await request("/auth/logout", { method: "POST" }, true);
+  await request("/auth/logout", { method: "POST", redirect: "error" }, true);
   clearCsrfToken();
 }
 
@@ -128,13 +131,13 @@ export async function logout(): Promise<void> {
 export interface AdminUserRow {
   id: number;
   displayName: string;
-  email: string;
+  email: string | null;
   role: string;
   status: string;
   adminBlocked: boolean;
   enabledByPolicy: boolean;
   disabledReason: string | null;
-  lastSeenAt: string;
+  lastSeenAt: string | null;
   groups: string[];
 }
 
@@ -175,13 +178,13 @@ export interface AdminUserDetail {
   issuer: string;
   subject: string;
   displayName: string;
-  email: string;
+  email: string | null;
   role: string;
   status: string;
   adminBlocked: boolean;
   enabledByPolicy: boolean;
   disabledReason: string | null;
-  lastSeenAt: string;
+  lastSeenAt: string | null;
   groups: string[];
   backendUsers: BackendUserView[];
   devices: DeviceView[];
@@ -249,11 +252,13 @@ export async function unblockUser(id: number): Promise<ActionResponse> {
 
 export async function resyncUser(id: number): Promise<ActionResponse> {
   // Canonical lower-case UUID, as required by the backend contract.
-  const key = crypto.randomUUID();
-  return (
-    await request(`/api/admin/users/${id}/resync`, {
+  const key = pendingResync.get(id) ?? crypto.randomUUID();
+  pendingResync.set(id, key);
+  const result = await request(`/api/admin/users/${id}/resync`, {
       method: "POST",
       headers: { "Idempotency-Key": key },
-    }, true)
-  ) as ActionResponse;
+    }, true) as ActionResponse;
+  if (result?.userId !== id) throw new Error("Синхронизация не подтверждена");
+  if (pendingResync.get(id) === key) pendingResync.delete(id);
+  return result;
 }

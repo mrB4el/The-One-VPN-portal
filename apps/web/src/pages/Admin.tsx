@@ -27,6 +27,8 @@ const JOB_STATUS_LABEL: Record<string, string> = {
   RUNNING: "выполняется",
   DONE: "выполнено",
   FAILED: "ошибка",
+  UNSUPPORTED: "не поддерживается",
+  SUPERSEDED: "заменена",
 };
 
 /**
@@ -98,7 +100,7 @@ function UsersTab(): React.JSX.Element {
     if (q === "") return rows;
     return rows.filter((r) =>
       r.displayName.toLowerCase().includes(q) ||
-      r.email.toLowerCase().includes(q) ||
+      (r.email ?? "").toLowerCase().includes(q) ||
       r.groups.some((g) => g.toLowerCase().includes(q)) ||
       r.status.toLowerCase().includes(q),
     );
@@ -114,11 +116,13 @@ function UsersTab(): React.JSX.Element {
     }
   }, []);
 
+  const [busy, setBusy] = useState(false);
   const runAction = useCallback(async (
     label: string,
     fn: () => Promise<ActionResponse>,
   ) => {
     try {
+      setBusy(true);
       const res = await fn();
       const parts: string[] = [`статус: ${res.status ?? "—"}`];
       if (res.jobsEnqueued !== undefined) parts.push(`задач в очереди: ${res.jobsEnqueued}`);
@@ -126,10 +130,13 @@ function UsersTab(): React.JSX.Element {
       if (res.note !== undefined) parts.push(res.note);
       setActionResult({ userId: res.userId, text: `${label}: ${parts.join("; ")}` });
       setSelected(null);
+      await load();
     } catch (e) {
       setActionResult({ userId: -1, text: `${label}: ошибка — ${e instanceof Error ? e.message : "unknown"}` });
+    } finally {
+      setBusy(false);
     }
-  }, []);
+  }, [load]);
 
   return (
     <section className="card">
@@ -166,7 +173,7 @@ function UsersTab(): React.JSX.Element {
               <td>{r.adminBlocked ? "да" : "нет"}{r.disabledReason !== null ? ` (${r.disabledReason})` : ""}</td>
               <td>{r.groups.join(", ") || "—"}</td>
               <td>{fmtDate(r.lastSeenAt)}</td>
-              <td><button className="btn small" onClick={() => void openDetail(r.id)}>Детали</button></td>
+              <td><button className="btn small" disabled={busy} onClick={() => void openDetail(r.id)}>Детали</button></td>
             </tr>
           ))}
         </tbody>
@@ -240,13 +247,13 @@ function UsersTab(): React.JSX.Element {
           )}
 
           <div className="toolbar">
-            <button className="btn" onClick={() => void runAction("Блокировка", () => blockUser(selected.id))}>
+            <button className="btn" disabled={busy} onClick={() => void runAction("Блокировка", () => blockUser(selected.id))}>
               Заблокировать
             </button>
-            <button className="btn" onClick={() => void runAction("Разблокировка", () => unblockUser(selected.id))}>
+            <button className="btn" disabled={busy} onClick={() => void runAction("Разблокировка", () => unblockUser(selected.id))}>
               Снять блок
             </button>
-            <button className="btn" onClick={() => void runAction("Resync", () => resyncUser(selected.id))}>
+            <button className="btn" disabled={busy} onClick={() => void runAction("Resync", () => resyncUser(selected.id))}>
               Resync
             </button>
             <button className="btn small" onClick={() => setSelected(null)}>Закрыть</button>
@@ -263,7 +270,7 @@ function UsersTab(): React.JSX.Element {
 
 // ---------- jobs ----------
 
-const JOB_STATUSES = ["PENDING", "RUNNING", "DONE", "FAILED"] as const;
+const JOB_STATUSES = Object.keys(JOB_STATUS_LABEL);
 
 function JobsTab(): React.JSX.Element {
   const [status, setStatus] = useState<string>("");

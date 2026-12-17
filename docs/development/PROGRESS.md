@@ -4,9 +4,9 @@
 > can pick up the work cold, without re-deriving context. Keep the "Current state"
 > snapshot at the top accurate; move finished items from *Open issues* into *Done*.
 
-- **Last updated:** 2026-12-16 (UTC+7)
+- **Last updated:** 2026-12-17 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `develop` at `bcdd767` — stage 2 + REVIEW-003 fixes committed (user owns commits); working tree clean.
+- **Commit status:** `develop` at `fe7e329` — web template committed. SPA fixes, tests, lockfile and log pending (user owns commits).
 
 ---
 
@@ -49,7 +49,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-16: **SMOKE OK**, migrations **7/7**, legacy data preserved, runtime link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | ✅ `apps/web` (Vite 6 + React 19 + TS): `pnpm -r build` exit 0; pages Login/Me/Admin (§19); dev port 5173 = CORS default |
-| Git | `develop` at `bcdd767` (stage 2 + REVIEW-003 fixes); uncommitted: REPORT-001 + PROGRESS + apps/web |
+| Git | `develop` at `fe7e329`; local SPA fixes and tests pending commit |
 
 ---
 
@@ -213,6 +213,8 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-17 — SPA review**: RED → GREEN: обновление `/me`, ошибка выхода, сброс приватного экрана при 401. Воспроизведены потеря ключа resync после сетевой ошибки и неполный фильтр статусов; исправлены (ключ хранится в памяти до подтверждения или сброса сессии). `pnpm --filter web test`: 5/5, `pnpm -r build`: OK. Серверный Vitest не повторялся. Локальный стенд: изолированный Postgres (`vpn-ui-sandbox`), 7 миграций, временный тестовый OIDC на loopback вне репозитория. HTTP: USER/ADMIN → `/api/admin/users` 403/200, logout 204 → `/api/me` 401. Не staging.
 
 - **2026-12-16 — web UI v1**: Скаффолд `apps/web` (Vite 6 + React 19 + TypeScript) в pnpm-workspace: страницы Login / Me / Admin по ТЗ §19, API-клиент с CSRF (токен из `/api/me`, только в памяти), `Idempotency-Key` для resync, честный показ `PENDING`-задач (worker — Phase 2). `tsc --noEmit` и `vite build` exit 0; корневой `pnpm -r build` exit 0. Dev-порт 5173 совпадает с дефолтным `CORS_ORIGIN`. Для операторов: `POST_LOGIN_REDIRECT` должен указывать на SPA (напр. `http://localhost:5173/#/me`). Отдельный `VITE_API_BASE` переопределяет адрес API. Commit — за пользователем.
 
