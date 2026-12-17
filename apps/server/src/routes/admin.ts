@@ -1,7 +1,7 @@
 import { policyRevisions } from "../services/policy.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { JobStatus } from "@prisma/client";
+import { JobStatus, UserStatus, type Prisma } from "@prisma/client";
 import type { AppDeps } from "../app.js";
 import { ApiError } from "../errors.js";
 import {
@@ -68,17 +68,36 @@ export async function adminRoutes(
 
   // ---------- read ----------
 
+  app.get("/api/admin/summary", readOpts, async () => {
+    const [total,blocked,pending,failed] = await db.$transaction([
+      db.user.count(), db.user.count({where:{adminBlocked:true}}),
+      db.syncJob.count({where:{status:"PENDING"}}), db.syncJob.count({where:{status:"FAILED"}}),
+    ], {isolationLevel:"RepeatableRead"});
+    return {total,blocked,pending,failed};
+  });
+
   app.get("/api/admin/users", readOpts, async (req) => {
-    const query = req.query as Record<string, string | undefined>;
+    const args = z.object({
+      q:z.string().trim().max(120).optional(), status:z.nativeEnum(UserStatus).optional(),
+      sort:z.enum(["createdAt","displayName","status","lastSeenAt"]).default("createdAt"),
+      dir:z.enum(["asc","desc"]).default("desc"), limit:z.string().optional(), offset:z.string().optional(),
+    }).safeParse(req.query);
+    if(!args.success) throw new ApiError("INVALID_REQUEST","Invalid user filter",400);
+    const query = args.data;
     const limit = clampInt(query.limit, 50, 1, 200);
     const offset = clampInt(query.offset, 0, 0, 1_000_000);
-    const total = await db.user.count();
-    const users = await db.user.findMany({
-      orderBy: { createdAt: "desc" },
+    const where: Prisma.UserWhereInput = {};
+    if(query.status) where.status=query.status;
+    if(query.q){
+      const match = {contains:query.q.replace(/[\\%_]/g,"\\$&"),mode:"insensitive" as const};
+      where.OR=[{displayName:match},{email:match},{groups:{some:{group:{name:match}}}}];
+    }
+    const [total,users] = await db.$transaction([db.user.count({where}),db.user.findMany({
+      where,orderBy: [{ [query.sort]:query.dir },{id:query.dir}],
       take: limit,
       skip: offset,
       include: { groups: { include: { group: true } } },
-    });
+    })], {isolationLevel:"RepeatableRead"});
     return {
       total,
       users: users.map((u) => ({

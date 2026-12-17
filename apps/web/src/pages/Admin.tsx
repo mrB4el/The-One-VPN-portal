@@ -54,7 +54,7 @@ export function AdminPage(props: { onSignOut: () => Promise<void> }): React.JSX.
           <button className={tab === "audit" ? "btn active" : "btn"} onClick={() => setTab("audit")}>
             Аудит
           </button>
-          <button className="btn" onClick={() => void onSignOut()}>Выйти</button>
+
         </nav>
       </header>
 
@@ -106,7 +106,9 @@ function UsersTab(): React.JSX.Element {
     );
   }, [rows, filter]);
 
+  const [pending, ask] = useState<{label:string; run:()=>Promise<ActionResponse>} | null>(null);
   const openDetail = useCallback(async (id: number) => {
+    ask(null);
     setDetailError(null);
     try {
       setSelected(await getAdminUser(id));
@@ -129,6 +131,7 @@ function UsersTab(): React.JSX.Element {
       if (res.replayed === true) parts.push("повтор того же ключа — задачи не дублируются");
       if (res.note !== undefined) parts.push(res.note);
       setActionResult({ userId: res.userId, text: `${label}: ${parts.join("; ")}` });
+      ask(null);
       setSelected(null);
       await load();
     } catch (e) {
@@ -173,7 +176,7 @@ function UsersTab(): React.JSX.Element {
               <td>{r.adminBlocked ? "да" : "нет"}{r.disabledReason !== null ? ` (${r.disabledReason})` : ""}</td>
               <td>{r.groups.join(", ") || "—"}</td>
               <td>{fmtDate(r.lastSeenAt)}</td>
-              <td><button className="btn small" disabled={busy} onClick={() => void openDetail(r.id)}>Детали</button></td>
+              <td><button className="btn small" disabled={busy || !!pending} onClick={() => void openDetail(r.id)}>Детали</button></td>
             </tr>
           ))}
         </tbody>
@@ -246,18 +249,22 @@ function UsersTab(): React.JSX.Element {
             </table>
           )}
 
-          <div className="toolbar">
-            <button className="btn" disabled={busy} onClick={() => void runAction("Блокировка", () => blockUser(selected.id))}>
-              Заблокировать
+          {pending ? <div className="notice" role="alertdialog" aria-label={pending.label}>
+            <p><strong>{pending.label}</strong> · {selected.displayName} (#{selected.id})</p>
+            <p>Изменение статуса в портале не подтверждает изменение доступа на VPN-сервере.</p>
+            <div className="toolbar">
+              <button className="btn" disabled={busy} onClick={() => ask(null)}>Отмена</button>
+              <button className="btn primary" disabled={busy} onClick={() => void runAction(pending.label, pending.run)}>Подтвердить</button>
+            </div>
+          </div> : <div className="toolbar">
+            <button className="btn" onClick={() => ask(selected.adminBlocked
+              ? {label:"Снять блок",run:()=>unblockUser(selected.id)}
+              : {label:"Заблокировать",run:()=>blockUser(selected.id)})}>
+              {selected.adminBlocked ? "Снять блок" : "Заблокировать"}
             </button>
-            <button className="btn" disabled={busy} onClick={() => void runAction("Разблокировка", () => unblockUser(selected.id))}>
-              Снять блок
-            </button>
-            <button className="btn" disabled={busy} onClick={() => void runAction("Resync", () => resyncUser(selected.id))}>
-              Resync
-            </button>
+            <button className="btn" onClick={() => ask({label:"Синхронизировать",run:()=>resyncUser(selected.id)})}>Синхронизировать</button>
             <button className="btn small" onClick={() => setSelected(null)}>Закрыть</button>
-          </div>
+          </div>}
         </div>
       ) : null}
 
