@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { encryptVlessUrl, storeVlessSubscription } from "../../src/services/subscription.js";
 import { PrismaClient } from "@prisma/client";
 import pino from "pino";
 import type { FastifyInstance } from "fastify";
@@ -889,4 +890,105 @@ it("reveals only confirmed, owner-bound CSQTT with CSRF and rejects transplanted
     await db.backendUser.updateMany({where:{userId},data:{desiredStatus:"disabled"}});
     expect((await reveal()).statusCode).toBe(404);
   } finally {await local.close()}
+});
+
+it("xui gate exposes only operator inventory", async () => {
+  const get = (sessionId: string) => app.inject({url:"/api/admin/panels",cookies:{[cfg.cookieName]:sessionId}});
+  expect((await get((await seedUser("inventory-user","USER")).sessionId)).statusCode).toBe(403);
+  const b = await db.backend.create({data:{name:"lab",kind:"3xui",baseUrl:"https://private.invalid",credentialsRef:"hidden"}});
+  const res = await get((await seedUser("inventory-admin","ADMIN")).sessionId);
+  expect(res.json().panels.find((p:{id:number})=>p.id===b.id)).toEqual({id:b.id,name:"lab",kind:"3xui",enabled:true,assignments:0,queued:0,issues:0});
+});
+
+it("xui gate refreshes an existing subscription once and rejects a concurrent block", async () => {
+    const { runXuiRefresh, runLocalXui } = await import("../../src/workers/xui.js");
+    const { userId, sessionId } = await seedUser("ui-refresh", "USER");
+    await db.userGroup.create({ data: { user: { connect: { id: userId } }, group: { connectOrCreate: {
+      where: { providerId_name: { providerId: ISSUER, name: "vpn-users" } },
+      create: { providerId: ISSUER, name: "vpn-users" },
+    } } } });
+    const { id: backendId } = await db.backend.create({ data: { kind: "3xui", name: "local-refresh",
+      baseUrl: "https://panel.invalid", credentialsRef: "test" } });
+    const externalResourceId = "portal-" + "af".repeat(16);
+    const a = await db.backendUser.create({ data: { userId, backendId, externalResourceId,
+      confirmedStatus: "enabled", lastSyncedAt: new Date() } });
+    const { id: deviceId } = await db.vpnDevice.create({ data: { userId, backendId, protocol: "VLESS",
+      title: "work", backendResourceId: externalResourceId, confirmedStatus: "enabled" } });
+    const binding = { userId, backendId, deviceId, assignmentId: a.id, version: a.version, externalResourceId };
+    const key = "ac".repeat(32);
+    const backend = await db.backend.findUniqueOrThrow({where:{id:backendId}});
+    const enqueue = () => db.syncJob.create({data:{userId,backendId,action:"resync",
+      idempotencyKey:`resync:${userId}:${backendId}:${crypto.randomUUID()}`,payloadJson:{assignmentId:a.id,version:a.version}}});
+    const run = (seal:()=>Promise<string>) => runXuiRefresh(db,backend,{...cfg,subscriptionKeyHex:key},seal);
+    const encrypted = encryptVlessUrl(key,"https://sub.invalid/links/test",binding);
+    const stored = async () => (await db.vpnDevice.findUniqueOrThrow({where:{id:deviceId}})).subscriptionCiphertext;
+    await enqueue();
+    const env = { XUI_BACKEND_ID:String(backendId), XUI_INBOUND_ID:"1", XUI_PANEL_GUID:crypto.randomUUID(),
+      XUI_TOKEN:"test", XUI_DERIVATION_KEY_HEX:"ef".repeat(32), XUI_SUB_BASE:"https://sub.invalid/links/" };
+    await expect(runLocalXui(db,{...cfg,subscriptionKeyHex:key},env)).rejects.toThrow("XUI_CONFIG");
+    const refresh = () => run(async()=>encrypted);
+    expect((await Promise.all([refresh(),refresh()])).sort()).toEqual(["DONE","IDLE"]);
+    expect(await stored()).toBe(encrypted);
+    const failed = await enqueue();
+    expect(await run(async()=>{throw new Error("private");})).toBe("PENDING");
+    expect(await db.syncJob.findUnique({where:{id:failed.id}})).toMatchObject({attempts:1,lastError:"XUI_SUB_UNVERIFIED"});
+    await enqueue();
+    expect(await run(async()=>{
+      await db.user.update({where:{id:userId},data:{adminBlocked:true}});
+      return encryptVlessUrl(key,"https://sub.invalid/links/new",binding);
+    })).toBe("SUPERSEDED");
+    expect(await stored()).toBe(encrypted);
+    await db.backend.update({where:{id:backendId},data:{baseUrl:"http://127.0.0.1:2053",credentialsRef:"env:XUI_TOKEN"}});
+    await enqueue();
+    expect(await runLocalXui(db,{...cfg,subscriptionKeyHex:key},env)).toBe("SUPERSEDED");
+});
+
+it("stores and reveals VLESS only for the confirmed owner and exact assignment revision", async () => {
+  const key = "ac".repeat(32);
+  const local = await buildApp({config: { ...cfg, subscriptionKeyHex: key }, db,
+    logger: pino({level: "silent"}), oidc: fakeOidc()});
+  try {
+    const { userId, sessionId } = await seedUser("ui-vless", "USER");
+    const other = await seedUser("ui-other-vless", "USER");
+    await db.userGroup.create({ data: { user: { connect: { id: userId } }, group: { connectOrCreate: {
+      where: { providerId_name: { providerId: ISSUER, name: "vpn-users" } },
+      create: { providerId: ISSUER, name: "vpn-users" },
+    } } } });
+    const { id: backendId } = await db.backend.create({ data: { kind: "3xui", name: "local-vless",
+      baseUrl: "https://panel.invalid", credentialsRef: "test" } });
+    const externalResourceId = "portal-" + "af".repeat(16);
+    const a = await db.backendUser.create({ data: { userId, backendId, externalResourceId,
+      confirmedStatus: "enabled", lastSyncedAt: new Date() } });
+    const { id: deviceId } = await db.vpnDevice.create({ data: { userId, backendId, protocol: "VLESS",
+      title: "work", backendResourceId: externalResourceId, confirmedStatus: "enabled" } });
+    const binding = { userId, backendId, deviceId, assignmentId: a.id, version: a.version, externalResourceId };
+    const link = "https://sub.invalid/links/" + "bc".repeat(16);
+    const encrypted = encryptVlessUrl(key, link, binding);
+    const store = (value: string) => db.$transaction(tx => storeVlessSubscription(tx, binding, value, key));
+    const cookies = { [cfg.cookieName]: sessionId };
+    const auth = async (id: string) => {
+      const cookie = { [cfg.cookieName]: id };
+      return { cookies: cookie, headers: { "x-csrf-token": (await local.inject({url:"/api/me",cookies:cookie})).json().csrfToken } };
+    };
+    const url = `/api/me/subscriptions/${deviceId}/reveal`;
+    const headers = await auth(sessionId);
+    const reveal = () => local.inject({url, method: "POST", ...headers});
+    await store(encrypted);
+    const stored = await db.vpnDevice.findUniqueOrThrow({where: {id:deviceId}});
+    expect(stored.subscriptionCiphertext).toBe(encrypted);
+    const list = await local.inject({url:"/api/me/subscriptions", cookies});
+    expect(list.json().devices[0].available).toBe(true);
+    expect(list.body).not.toContain(link);
+    expect((await local.inject({url, method:"POST", cookies})).statusCode).toBe(403);
+    expect((await local.inject({url, method:"POST", ...await auth(other.sessionId)})).statusCode).toBe(404);
+    const response = await reveal();
+    expect(response.json()).toEqual({url:link});
+    expect(response.headers["cache-control"]).toContain("no-store");
+    await expect(store(encryptVlessUrl(key, link, {...binding, deviceId: deviceId+1}))).rejects.toThrow();
+    await db.backendUser.update({where:{id:a.id},data:{version:{increment:1}}});
+    await expect(store(encrypted)).rejects.toThrow("STALE_SUBSCRIPTION");
+    expect((await reveal()).statusCode).toBe(503);
+    await db.backendUser.update({where:{id:a.id},data:{desiredStatus:"disabled"}});
+    expect((await reveal()).statusCode).toBe(404);
+  } finally { await local.close(); }
 });

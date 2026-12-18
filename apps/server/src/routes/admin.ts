@@ -68,6 +68,20 @@ export async function adminRoutes(
 
   // ---------- read ----------
 
+  app.get("/api/admin/panels", readOpts, async () => {
+    const [panels, counts] = await db.$transaction([
+      db.backend.findMany({ orderBy: { id: "asc" }, select: {
+        id: true, name: true, kind: true, enabled: true,
+        _count: { select: { backendUsers: true, jobs: { where: { status: { in: ["PENDING", "RUNNING"] } } } } },
+      } }),
+      db.syncJob.groupBy({ by: ["backendId"], orderBy: { backendId: "asc" }, where: { status: { in: ["FAILED", "UNSUPPORTED"] } }, _count: true }),
+    ]);
+    const issues = new Map(counts.map(row => [row.backendId, row._count]));
+    return { panels: panels.map(({ _count, ...panel }) => ({
+      ...panel, assignments: _count.backendUsers, queued: _count.jobs, issues: issues.get(panel.id) ?? 0,
+    })) };
+  });
+
   app.get("/api/admin/summary", readOpts, async () => {
     const [total,blocked,pending,failed] = await db.$transaction([
       db.user.count(), db.user.count({where:{adminBlocked:true}}),

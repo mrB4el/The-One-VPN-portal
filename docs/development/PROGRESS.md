@@ -4,9 +4,9 @@
 > can pick up the work cold, without re-deriving context. Keep the "Current state"
 > snapshot at the top accurate; move finished items from *Open issues* into *Done*.
 
-- **Last updated:** 2026-12-17 (UTC+7)
+- **Last updated:** 2026-12-18 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `develop` at `80a8e1f` — admin committed; B1/B2 in working tree; user owns commits.
+- **Commit status:** `develop` at `33137e6` — B2.1–7 and local stand in working tree; user owns commits.
 
 ---
 
@@ -19,7 +19,7 @@ Authoritative spec: the ТЗ (pasted in session) + `docs/adr/0001-stack.md`.
 profile on first login → check membership against allowed VPN groups → issue only the
 user's own VPN config + subscription link → revoke access when the IdP deactivates /
 removes the account or the user leaves the allowed group. Multi-panel design: see [ADR-0002](../adr/0002-panel-adapters.md).
-First adapter: `swgPanel` (CSQTT only). Also planned: 3X-UI and derivatives. Dataplane, VPN servers and statistics stay with the
+swgPanel (CSQTT only) awaits upstream API support. Active research: 3X-UI. Dataplane, VPN servers and statistics stay with the
 backend systems.
 
 **Hard constraints (ТЗ §25) — do not violate:**
@@ -44,12 +44,13 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | Toolchain | node **v22.24.0**, pnpm **9.15.9** (nvm, WSL). `node-linker=hoisted` → `node_modules` at repo root |
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
+| 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8 [selective revocation](#8-3x-ui-adapter-research) **FAILED** on 3.12.0. No production dispatch. |
 | `oidc.test.ts` | ✅ **16/16 pass** — two signed issuers; bad-signature case now rejected (§4.1 resolved) |
-| Full Vitest | Server **212/212** (20 files, disposable PostgreSQL), web **22/22** (4 files), 2026-12-17 |
+| Full Vitest | Server **253/253** (23 files, disposable PostgreSQL, 2026-12-18); web **22/22** (4 files, 2026-12-18) |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-16: **SMOKE OK**, migrations **7/7**, legacy data preserved, runtime link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
-| Git | `develop` at `80a8e1f`; B1/B2 in working tree |
+| Git | `develop` at `33137e6`; B2.1–7 in working tree |
 
 ---
 
@@ -165,7 +166,7 @@ is green (suite 7/7; full suite 69/69). The assertion was **not** weakened.
 
 ## 5. Next steps (suggested order)
 
-B2: see [source review](../swg-panel.md); agree on a scoped panel extension and isolated test deployment. No real endpoint assumed. A/admin local integration passed. Connected: `GET /api/admin/summary`, `GET /api/admin/users?q=...&status=ACTIVE&sort=displayName&dir=asc&limit=20&offset=0`. Verify two real IdPs on staging; use linkOnly for overlapping populations. See [specification](../specification.md) for worker, CSQTT issuance and live tunnel revocation. No fresh Compose smoke for A.
+B2.8 blocked: require a per-client session termination mechanism and rerun §8 with a surviving control stream before enabling production dispatch. No automatic provisioning or resume. SWG: see [source review](../swg-panel.md); agree on a scoped panel extension and isolated test deployment. No real endpoint assumed. A/admin local integration passed. Connected: `GET /api/admin/summary`, `GET /api/admin/users?q=...&status=ACTIVE&sort=displayName&dir=asc&limit=20&offset=0`. Verify two real IdPs on staging; use linkOnly for overlapping populations. See [specification](../specification.md) for worker, CSQTT issuance and live tunnel revocation. No fresh Compose smoke for A.
 
 ---
 
@@ -212,6 +213,88 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-18 — B2.6–8**: Regression 253/253 server (23 files), web 22/22, server typecheck and workspace build passed. No schema change. Operator instructions in environment.md and outbox.md. Live selective revoke remains a separate failing acceptance test.
+
+- **2026-12-18 — B2.6–8**: Compiled worker live on disposable PostgreSQL + loopback 3.12.0 + temporary HTTPS relay: missing identity correctly SUPERSEDED without fetching. With a standalone OIDC identity and allowed group, fixture client + resync → CLI DONE, expected sub path HTTP 200, v2 decrypted with exact binding. Fixture removed, zero inbounds; disposable database stopped. No real IdP or production credentials.
+
+- **2026-12-18 — B2.6–8**: Web 22/22 GREEN. Local runner guard RED (foreign backend accepted) → pinned loopback and credential ref; typecheck/workspace build OK, CLI without --local-once exits 1. Isolation rerun FAILED: 32 reconnect denials, then both existing streams lost together at 28.03 s (Xray PID 39 → 98), old subscription retains UUID. No automatic suspension.
+
+- **2026-12-18 — B2.6–8**: Focused disposable PostgreSQL GREEN 3/3 including concurrent claim/block. Added explicit groupBy order for Prisma typecheck. Inventory UI with RU/EN limitation notice added; full checks pending.
+
+- **2026-12-18 — B2.6–8**: RED: 3 backend failures (false DONE with injected proof, no refresh, missing inventory); SPA missing VPN panels tab.
+
+- **2026-12-18 — B2.5**: 250/250 server tests in 23 files, typecheck/build passed, compiled adapter repeated suspend/resume and cleaned up. Independent Xray acceptance test exited 1: a pending clients_removed restart interrupted both existing connections. Keep this release out of automatic dispatch.
+
+- **2026-12-18 — B2.5**: 30 s run failed control-stream continuity. Upstream restart check every 30 s. Add a full baseline period before suspension, record lifecycle and compare both streams; do not infer selective termination.
+
+- **2026-12-18 — B2.5**: First network-none smoke: control stayed connected, fresh subject denied, existing subject still echoed and old link included UUID after 3 s. Repeat with a 30 s observation window.
+
+- **2026-12-18 — B2.5**: Isolated echo RED: first client used host:port as rewriteAddress, then Xray default final rule blocked loopback. Debug logs confirmed both. Dedicated network-none template permits only the local echo destination; ordinary stand unchanged.
+
+- **2026-12-18 — B2.5**: 37/37 focused GREEN, typecheck/build passed. Cancellation before and during inventory, lost ACK, rejected/partial mutation and mismatched identity covered. Next: isolated network-none Xray echo test.
+
+- **2026-12-18 — B2.5**: Negative tests RED 2/36: transport loss not reconciled and cancelled resume still wrote. Require abort propagation to all reads/writes; no guarantee of rolling back a dispatched mutation.
+
+- **2026-12-18 — B2.5**: Stand: suspend/resume both observed on client and clientStats. Old subscription returned HTTP 200 and same UUID even while disabled. Xray listener lagged panel state. Cleaned up. Test data plane in a separate network-none fixture.
+
+- **2026-12-18 — B2.5**: RED missing state method → 30/30 GREEN. Credentials checked before and after updates; return panelEnabled only. Next: live subscription behavior, negative cases and lost ACK.
+
+- **2026-12-18 — B2.5**: 3.12.0 update accepts partial JSON; mutations may partially apply. Require unique credentials, pinned panel and inbound, explicit resume and independent readback. Panel state is not tunnel proof.
+
+- **2026-12-18 — B2.4**: Full server 242/242 (22 files, disposable PostgreSQL), web 22/22 (4 files), typecheck and workspace build passed. No live IdP or tunnel test.
+
+- **2026-12-18 — B2.4**: Live compiled adapter: temporary loopback HTTPS relay → real 3X-UI sub-server. Matched exact path and UUID, no Authorization/cookies, sealed and decrypted v2. Test client, inbound, relay and ephemeral TLS key cleaned up.
+
+- **2026-12-18 — B2.4**: Focused PostgreSQL GREEN: v2 stored and revealed; wrong owner, missing CSRF, transplanted ciphertext and stale write rejected. Stale revision cannot decrypt. No migration.
+
+- **2026-12-18 — B2.4**: Disposable PostgreSQL integration RED: storeVlessSubscription NOT_IMPLEMENTED. Require authenticated ciphertext, confirmed assignment revision and CSRF-protected reveal; preserve CSQTT v1.
+
+- **2026-12-18 — B2.4**: 2/29 RED → 29/29 GREEN: refuse reuse of derivation key, re-check assignment after subscription fetch. Next: guarded write and reveal under versioned binding.
+
+- **2026-12-18 — B2.4**: Unit RED NOT_IMPLEMENTED → 26/26 GREEN: read-only ownership check, dedicated fetch and v2 encrypted URL. Next: reject key reuse and changed bindings, verify owner reveal against Postgres.
+
+- **2026-12-18 — B2.4**: Live stand: /sub/ returned 404; operator-configured randomized subPath on unpublished 2096 returned base64 text/plain with one matching VLESS UUID. Client and inbound removed. Require a dedicated HTTPS subscription base, no panel token forwarding.
+
+- **2026-12-18 — B2.3**: Final focused 25/25, full server 237/237 in 22 files (disposable PostgreSQL, exit 0), server typecheck/build passed. Repeated live lost-response test and cleanup on final build.
+
+- **2026-12-18 — B2.3**: Mutable assignment RED 1/25: input edited during I/O changed target. Snapshot before validation. Separate test checks deterministic retries and distinct assignment credentials.
+
+- **2026-12-18 — B2.3**: Compiled client on 3.12.0: accepted add response discarded; readback and replay returned same reference, wrong key conflicted. One POST, one client independently verified, client removed before inbound. No active-session proof.
+
+- **2026-12-18 — B2.3**: 23/23 focused GREEN; server typecheck and build passed. Next: drop a real successful response before the adapter consumes it, verify via independent GET.
+
+- **2026-12-18 — B2.3**: Negative RED 4/23: lost response, conflicting ownership, duplicate binding and remote target. Do not retry POST inside the call.
+
+- **2026-12-18 — B2.3**: RED NOT_IMPLEMENTED → 17/17 GREEN for pinned VLESS creation and verified replay across client instances. Next: ownership conflicts and ambiguous writes.
+
+- **2026-12-18 — B2.3**: Live node-sync: identical VLESS add twice kept one client, mismatched subId refused, original fields unchanged. Probe client removed. Scope: internal single-inbound adapter only; require pinned panel and stable assignment.
+
+- **2026-12-18 — B2.2**: After Docker restart, compiled CLI matched exactly five fields for a disabled VLESS inbound, then [] after cleanup. Status 3.12.0. Full server rerun exit 0: 228/228 in 21 files, including 16 XUI tests. No worker or schema changes.
+
+- **2026-12-18 — B2.2**: 16/16 focused GREEN, tsc and build passed. Docker Desktop update interrupted the PostgreSQL launcher and live retest before fixture creation. Rerun both.
+
+- **2026-12-18 — B2.2**: Live stand omitted local nodeId (Go omitempty); fixture cleaned up. RED 1/16 XUI_RESPONSE. Earlier full run is not the final revision.
+
+- **2026-12-18 — B2.2**: GREEN 15/15: empty vs missing, version gate, whole-list rejection, duplicate IDs and independent 1 MiB inventory cap. Next verify compiled CLI on disposable inbound.
+
+- **2026-12-18 — B2.2**: RED 2/15: duplicate ID accepted, legitimate inventory above 64 KiB rejected. CLI ignored --inbounds.
+
+- **2026-12-18 — B2.2**: Projection RED NOT_IMPLEMENTED → GREEN 11/11. Shared authenticated transport and version gate; test remote and disabled rows.
+
+- **2026-12-18 — B2.2**: Operator inventory only. OpenAPI inbounds/list embeds client secrets; project five fields and preserve disabled state, never infer eligibility.
+
+- **2026-12-18 — B2.1**: Full server regression on `33137e6` + working tree: `bash scripts/test-wsl.sh` exit 0, 222/222 in 21 files. Server typecheck/build OK. Built CLI: 3.12.0 on stand; invalid token → XUI_AUTH, exit 1.
+
+- **2026-12-18 — B2.1**: 10/10 unit tests GREEN, server build passed. CLI absent; next verify built command on local panel.
+
+- **2026-12-18 — B2.1**: Negative contract RED: 9 failed, 1 passed. Transport errors exposed raw messages and HTTP failures could be accepted as success.
+
+- **2026-12-18 — B2.1**: Status probe RED NOT_IMPLEMENTED → GREEN: prefixed GET, Bearer, sanitized output. Next: reject unsafe transport and incompatible responses.
+
+- **2026-12-18 — B2.1**: Fixed stand ignores, rotated credentials, removed leftover smoke client and admin tokens. Login/logout verified; only node-sync remains. GET server/status returns panelVersion; getXrayVersion denied.
+
+- **2026-12-17 — B2 prep / 3X-UI stand**: isolated local 3X-UI v3.12.0 stand up (`infra/xui-local/`), API CRUD smoke passed, `node-sync` scope contract verified; findings in §8.
 
 - **2026-12-17 — B1**: Next decision: upstream extension or maintained fork. No admin credential automation.
 
@@ -432,3 +515,107 @@ docker compose up -d --build
   defense-in-depth added via `enableNonRepudiationChecks` (badsig test now green). Fixed the
   `audit.test.ts` syntax error. **Full suite green: 69/69 · 10/10 files; `pnpm build` exit
   0.** Deleted the temp probes. Entra ID / authentik signing-key requirements recorded (§4.1).
+
+---
+
+## 8. 3X-UI adapter research
+
+Local only: `infra/xui-local/docker-compose.yml`, v3.12.0 (`0ed4e03`), SQLite, HTTP on
+`127.0.0.1:2053`. No Xray or subscription ports published. Upstream README:
+> This project is intended for personal use only. Please do not use it for illegal purposes or in a production environment.
+
+From repo root in WSL (Node 22, provisioned stand):
+
+```sh
+pnpm --filter server build
+node --env-file=infra/xui-local/.credentials.local apps/server/dist/cli/xui-health.js http://127.0.0.1:2053
+```
+
+Operator-only read probe. Elsewhere require HTTPS including any panel prefix and inject
+`XUI_TOKEN` through the operator environment. Do not copy the admin password into the portal.
+GET `panel/api/server/status` follows upstream `docs/public/openapi.json` operation
+`get_panel_api_server_status`. Require HTTP 200, JSON, `success:true` and `obj.panelVersion`
+exactly `3.12.0`. Return the version only. No redirects, 5 s timeout, 64 KiB body limit.
+Append `--inbounds` to check the version then GET `panel/api/inbounds/list` (1 MiB
+per inventory, same timeout per request). Returns only `id`, `nodeId` (absent → null),
+`enable`, `protocol`, `port`. Disabled rows remain visible. Missing list, duplicate ids,
+unknown protocols or invalid rows reject the entire inventory. Never log the raw response:
+it contains client stats and credentials. Node identifiers are panel-local; this does not
+discover unassigned nodes or imply protocol support for provisioning.
+The probe does not assert Xray readiness, token scope, issuance or revocation.
+
+- Verified with node-sync: server/status and inbounds/list 200; clients/list,
+  server/getXrayVersion and setting/apiTokens 403; revoked token 401. CLI reports XUI_AUTH
+  for invalid token. Admin login/logout checked separately with CSRF; only node-sync remains.
+- Prior smoke: VLESS inbound add/list/delete; clients add/update/delete and onlines;
+  bulkDisable denied. HTTP inbound rejected under node-sync; socks failed validation.
+  Other protocols not established. HTTP 200 may contain success:false.
+- Deleting the inbound left an orphan client. Explicitly removed the smoke client;
+  verified zero clients before revoking temporary admin access and zero inbounds afterwards.
+  Do not use online/IP lists as proof of ownership or revocation.
+- CLI rotation: use `-getApiToken=true -tokenName=portal-dev -tokenScope=node-sync`;
+  positional `true` ignores subsequent flags. Verify scope and Git ignores on provisioning.
+  Local reset destroys SQLite data and invalidates the credentials file; re-provision both.
+- Initial probe only. Later worker and tunnel evidence below and in §7; no production registration.
+
+### B2.3 — internal provisioning only
+
+`XuiClient.ensureVless({ panelGuid, assignmentId, inboundId }, key)` is not exposed by
+CLI, HTTP or worker. Use an immutable `BackendUser.id`, trusted pinned panel GUID and
+one enabled local VLESS inbound on a dedicated panel. The separate random 32-byte key
+(lowercase hex) must be durable before first use; never reuse API tokens or encryption keys.
+No runtime secret wiring yet. Keep the key stable; rotation needs explicit reconciliation.
+The public reference is a deterministic alias, not proof of ownership. HMAC-derived UUID
+and subId are secrets. Return only `externalResourceId` after verifying a unique enabled
+binding and both credentials. Wrong panel, duplicate or conflicting rows, disabled clients,
+extra bindings and malformed inventories fail closed. No auto-enable or automatic deletion.
+
+One POST at most per invocation. On transport loss inspect again, never trust an ACK alone.
+The stand test dropped an accepted POST response and replayed from a fresh adapter:
+one POST, one client, mismatched key rejected. This is not a distributed lock. Before
+production, serialize assignment writes, fence stale jobs, prevent assignment reuse and
+verify policy again. Inventory only sees attached clients; orphan handling, concurrent
+writers and mixed-protocol panels remain unverified. See B2.5 below for revocation limits.
+
+### B2.4 — subscription boundary
+
+`sealSubscription` verifies the same active binding before and after a separate HTTPS GET
+(no Bearer, cookies or redirects). Only canonical base64 text/plain up to 16 KiB with one
+VLESS URI matching the assigned UUID is accepted. No client creation during lookup.
+The stand uses a randomized path; use operator configuration, never query settings via admin.
+A loopback TLS relay verified the compiled adapter against the unpublished sub-server.
+
+`storeVlessSubscription` accepts authenticated v2 ciphertext in the caller's transaction,
+locking owner then assignment and checking version, confirmed states, backend and resource.
+No panel I/O under locks. The local refresh worker rechecks policy, lease and backend configuration.
+See [encryption contract](../environment.md). PostgreSQL tests covered storage and reveal
+separately from live retrieval. Metadata is not a decryption check: a stale revision can
+appear available but returns 503 on reveal until re-sealed. No production dispatch yet.
+
+### B2.5 — client state, not revocation proof
+
+`setVlessState(target, key, externalId, action, signal?)` accepts explicit `suspend` or
+`resume`. Verify pinned panel, assignment reference, UUID, subscription ID and unique local
+inbound. Send only `enable` to `clients/update/:email?inboundIds=:id` when necessary.
+Re-read after ACK or transport loss. A cancellation cannot roll back a dispatched write.
+`panelEnabled` is NOT a worker observation. Do not auto-resume from cached group membership.
+
+The built adapter used node-sync on the loopback stand. Repeated suspend/resume preserved
+credentials. While disabled the old subscription still returned HTTP 200 with the same UUID.
+An explicit resume reactivates the saved configuration. This is not credential rotation.
+
+**Separate destructive acceptance test** in a fresh container only, from Git Bash at repo root:
+
+```sh
+docker run --rm -i --network none --tmpfs /etc/x-ui -e XUI_INIT_WEB_BASE_PATH=/ --entrypoint python3 ghcr.io/mhsanaei/3x-ui:v3.12.0 - < infra/xui-local/smoke-state.py
+```
+
+This test drives the same panel API directly. Two Xray VLESS/TCP clients use an isolated
+loopback echo server; no real backend or internet. On 3.12.0 after a 32 s warmup, new
+subject connections failed while control connected (32 denial probes over 33.12 s).
+Existing streams initially continued. At 28.11 s both stopped echoing, coincident with
+`pending_restart`, `clients_removed`, Xray PID 38 → 96. Control could reconnect. After
+resume both connected with the original credentials. Timings are observations, not an SLA.
+**Exit 1 is the failed isolation gate**, not a passing test. Do not mask it or use a global
+restart as targeted revocation. No reliable active-session proof; keep automatic suspension
+disabled until a scoped, verified alternative exists. Other transports and versions untested.

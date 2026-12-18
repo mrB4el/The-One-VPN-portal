@@ -107,11 +107,14 @@ import { Shell } from '../src/ui';
 import { defaultBrand } from '../src/branding';
 it('localizes admin navigation and protects audit error details', async()=>{
   vi.spyOn(navigator,'language','get').mockReturnValue('en');
-  vi.stubGlobal('fetch',async(url:string)=>url.includes('/audit')?
+  vi.stubGlobal('fetch',async(url:string)=>url.includes('/panels')?
+    Response.json({panels:[{id:1,name:'Lab',kind:'3xui',enabled:true,assignments:2,queued:1,issues:0}]}):url.includes('/audit')?
     Response.json({error:{code:'NOT_FOUND',message:'private SQL',requestId:'ref-18'}},{status:404}):
     Response.json({users:[],total:0,pending:0,failed:0,blocked:0}));
   await act(async()=>root.render(<Shell area="admin" brand={defaultBrand} signOut={async()=>{}}><AdminPage onSignOut={async()=>{}}/></Shell>));
   expect(host.textContent).toContain('Users');
+  await click('VPN panels');
+  expect(host.textContent).toContain('does not terminate');
   await click('Audit');
   expect(host.querySelector('[role=alert]')?.textContent).toContain('ref-18');
   expect(host.textContent).not.toContain('private SQL');
