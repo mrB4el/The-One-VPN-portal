@@ -1,4 +1,4 @@
-import { createDecipheriv } from "node:crypto";
+import { decryptSubscription, vlessAad } from "../services/subscription.js";
 import type { FastifyInstance } from "fastify";
 import type { Prisma } from "@prisma/client";
 import type { AppDeps } from "../app.js";
@@ -7,44 +7,8 @@ import {
   makeCsrfGuard,
   type makeSessionGuard,
 } from "../plugins/session-guard.js";
-import {
-  directoryFields,
-  directoryVeto,
-} from "../services/directory-status.js";
 import { recordAudit } from "../services/audit.js";
-import { parseCsvList, providers } from "../config.js";
-import { policyRevision } from "../services/policy.js";
-
-// v1 only. Never reinterpret legacy ciphertext as a URL or contact a panel here.
-function decrypt(key: string, value: string, aad: string): string {
-  try {
-    if (
-      value.length > 4096 ||
-      !/^v1\.[\w-]{16}\.[\w-]+\.[\w-]{22}$/.test(value)
-    )
-      throw new Error();
-    const [, iv, data, tag] = value.split(".");
-    const cipher = createDecipheriv(
-      "aes-256-gcm",
-      Buffer.from(key, "hex"),
-      Buffer.from(iv!, "base64url"),
-      { authTagLength: 16 },
-    );
-    cipher.setAAD(Buffer.from(aad));
-    cipher.setAuthTag(Buffer.from(tag!, "base64url"));
-    const raw = Buffer.concat([
-      cipher.update(Buffer.from(data!, "base64url")),
-      cipher.final(),
-    ]);
-    const url = raw.toString("utf8");
-    if (raw.length > 2048 || !/^https:\/\/[^\s]+$/.test(url)) throw new Error();
-    const parsed = new URL(url);
-    if (parsed.username || parsed.password) throw new Error();
-    return url;
-  } catch {
-    throw new ApiError("BACKEND_UNAVAILABLE", "Subscription unavailable", 503);
-  }
-}
+import { subscriptionAccess } from "../services/subscription-access.js";
 
 export function subscriptionRoutes(
   app: FastifyInstance,
@@ -54,69 +18,22 @@ export function subscriptionRoutes(
 ) {
   const key = config.subscriptionKeyHex;
   async function snapshot(tx: Prisma.TransactionClient, userId: number) {
-    const user = await tx.user.findUniqueOrThrow({
-      where: { id: userId },
-      select: {
-        issuer: true,
-        status: true,
-        enabledByPolicy: true,
-        adminBlocked: true,
-        policyRevision: true,
-        identities: { select: directoryFields },
-        groups: {
-          select: { group: { select: { providerId: true, name: true } } },
-        },
-        backendUsers: {
-          where: {
-            backend: { enabled: true },
-            desiredStatus: "enabled",
-            confirmedStatus: "enabled",
-            lastError: null,
-          },
-          select: { backendId: true, lastSyncedAt: true },
-        },
-        devices: {
-          select: {
-            id: true,
-            title: true,
-            protocol: true,
-            backendId: true,
-            desiredStatus: true,
-            confirmedStatus: true,
-            subscriptionCiphertext: true,
-          },
-        },
-      },
+    const { user, granted } = await subscriptionAccess(config, tx, userId);
+    const devices = user.devices.map((d) => {
+      const assignment = user.backendUsers.find(b => b.backendId === d.backendId && b.lastSyncedAt);
+      let aad: string | undefined;
+      if (key && granted && assignment && d.desiredStatus === "enabled" && d.confirmedStatus === "enabled") {
+        if (d.protocol.toUpperCase() === "CSQTT" && d.subscriptionCiphertext?.startsWith("v1.")) {
+          aad = `vpn:v1:${userId}:${d.backendId}:${d.id}`;
+        } else if (d.protocol === "VLESS" && assignment.backend.kind === "3xui" &&
+            d.subscriptionCiphertext?.startsWith("v2.") && d.backendResourceId &&
+            assignment.externalResourceId === d.backendResourceId) {
+          aad = vlessAad({ userId, backendId: d.backendId, deviceId: d.id,
+            assignmentId: assignment.id, version: assignment.version, externalResourceId: d.backendResourceId });
+        }
+      }
+      return { ...d, aad, available: aad !== undefined };
     });
-    const primary = providers(config).find(
-      (p) => !p.linkOnly && p.oidcIssuerUrl === user.issuer,
-    );
-    const granted =
-      primary &&
-      user.policyRevision === policyRevision(primary) &&
-      user.status === "ACTIVE" &&
-      user.enabledByPolicy &&
-      !user.adminBlocked &&
-      !directoryVeto(user.identities) &&
-      user.groups.some(
-        ({ group: g }) =>
-          g.providerId === user.issuer &&
-          parseCsvList(primary.vpnAllowedGroups).includes(g.name),
-      );
-    const devices = user.devices.map((d) => ({
-      ...d,
-      available: !!(
-        key &&
-        granted &&
-        d.protocol.toUpperCase() === "CSQTT" &&
-        d.desiredStatus === "enabled" &&
-        d.confirmedStatus === "enabled" &&
-        d.subscriptionCiphertext?.startsWith("v1.") &&
-        user.backendUsers.some(
-          (b) => b.backendId === d.backendId && b.lastSyncedAt,
-        )
-      ),
-    }));
     const lastSyncedAt = user.backendUsers.reduce<Date | null>(
       (last, b) =>
         b.lastSyncedAt && (!last || b.lastSyncedAt > last)
@@ -167,13 +84,9 @@ export function subscriptionRoutes(
         const device = (await snapshot(tx, owner)).devices.find(
           (d) => String(d.id) === id && d.available,
         );
-        if (!device || !key)
+        if (!device?.aad || !key)
           throw new ApiError("NOT_FOUND", "Subscription unavailable", 404);
-        const url = decrypt(
-          key,
-          device.subscriptionCiphertext!,
-          `vpn:v1:${owner}:${device.backendId}:${id}`,
-        );
+        const url = decryptSubscription(key, device.subscriptionCiphertext!, device.aad);
         await recordAudit(tx, {
           actorType: "user",
           actorId: String(owner),

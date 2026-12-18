@@ -1,5 +1,20 @@
 # Environment variables
 
+`XUI_TOKEN` — Bearer token for the standalone [3X-UI probe](development/PROGRESS.md#8-3x-ui-adapter-research) and the opt-in local worker. Never pass it in argv. Not needed by the API.
+
+### Local 3X-UI worker (lab only)
+
+From `apps/server` after build: `node dist/cli/xui-worker.js --local-once`.
+Use an isolated migrated lab database and the API's matching OIDC/policy settings and `SUBSCRIPTION_KEY_HEX`.
+Pass secrets via the process environment, not the command line or browser. Additional worker settings:
+
+- `XUI_BACKEND_ID`: enabled database row, kind `3xui`, exact base `http://127.0.0.1:2053`, credentialsRef `env:XUI_TOKEN`.
+- `XUI_PANEL_GUID`, `XUI_INBOUND_ID`: trusted panel UUID and positive VLESS inbound ID.
+- `XUI_TOKEN`: restricted node-sync token. `XUI_DERIVATION_KEY_HEX`: original 64 lowercase hex characters used for this assignment, independent of the encryption key.
+- `XUI_SUB_BASE`: trusted HTTPS subscription base including links path and trailing slash; no query or credentials. The local compose does not publish a TLS subscription endpoint. Provide a trusted relay; never disable certificate verification.
+
+No background scheduler. See [queue semantics](outbox.md#3x-ui-local) before running.
+
 [Optional linkOnly flag in OIDC_EXTRA_PROVIDERS](identity-linking.md).
 
 [Directory monitoring](directory-polling.md): `DIRECTORY_PROVIDERS`, `DIRECTORY_SECRET_*`, `DIRECTORY_POLL_SECONDS`, `DIRECTORY_RETRY_SECONDS`, `DIRECTORY_TTL_SECONDS` (loaded by `providers/directory/registry.ts`).
@@ -52,7 +67,7 @@ readable error. Copy `.env.example` → `.env` and fill in.
 
 - `pnpm --filter server test:unit` does not load database setup.
 - Windows Git Bash: `bash scripts/test-wsl.sh` (Docker Desktop, OpenSSL, WSL with nvm/Node 22 and pnpm). Creates ephemeral PostgreSQL 16 capped at 384 MiB with a random local port and password, runs tests serially by file and stops the container on exit. Optional Vitest file filters follow the script name. After host interruption check `docker ps -a --filter label=portal.test=disposable` for leftovers.
-- Manual `pnpm test` requires **TEST_DATABASE_URL** exported in the shell. Only `postgresql://portal_test:<alphanumeric-password>@127.0.0.1:<port>/portal_test` (1024–65535, no query) is accepted. Reserve this role and DB exclusively for tests. Never use a tunnel or shared database. Setup runs migrations and **truncates tables**. `DATABASE_URL` is never a fallback; an explicitly supplied application URL naming `portal_test` is rejected. URL checks cannot prove a server is disposable, so prefer the script.
+- Manual `pnpm test` requires **TEST_DATABASE_URL** exported in the shell. Only `postgresql://portal_test:***@127.0.0.1:<port>/portal_test` (1024–65535, no query) is accepted. Reserve this role and DB exclusively for tests. Never use a tunnel or shared database. Setup runs migrations and **truncates tables**. `DATABASE_URL` is never a fallback; an explicitly supplied application URL naming `portal_test` is rejected. URL checks cannot prove a server is disposable, so prefer the script.
 
 ## Rules
 
@@ -68,5 +83,6 @@ readable error. Copy `.env.example` → `.env` and fill in.
 
 - `pnpm --filter web dev` runs Vite. Dev defaults: `VITE_API_BASE=http://localhost:8080` (web build input, `apps/web/.env.local`), `PUBLIC_URL=http://localhost:8080`, `POST_LOGIN_REDIRECT=http://localhost:5173/#/me`, `CORS_ORIGIN=http://localhost:5173` (API process). Use the same hostname for cookies. Never expose a secret through Vite. Production defaults to same-origin requests. Serve the SPA for `/me`, proxy `/api/*` and `/auth/*` unchanged, disallow proxy caching and callback query logging. Do not send sensitive URLs to analytics.
 - `SUBSCRIPTION_KEY_HEX`: **optional server secret**, exactly 64 hex characters, separate 32 random bytes, delivered through a secret manager to the API process. No default. Unset means metadata only. Never reuse a panel, database or OIDC credential. Preserve key backups separately; before rotation re-encrypt or reissue the affected subscriptions. No automatic legacy conversion. No new migrations.
-- `GET /api/me/subscriptions` returns only own device IDs, labels, protocols, availability and last confirmed sync. No secret in GET. `POST /api/me/subscriptions/:id/reveal` requires a session and CSRF, no body. Returns `{url}` to the owner only for an active, authorised account and a confirmed enabled CSQTT device and assignment, not for unconfirmed or suspended access. `404` unavailable, `503` unreadable. UI draws QR locally; hides after 60s or when the tab becomes hidden. Explicitly copied data remains in the OS clipboard.
-- Reader contract for a future writer: `VpnDevice.subscriptionCiphertext = v1.<iv>.<ciphertext>.<tag>` (unpadded base64url, AES-256-GCM, unique random 12-byte IV per encryption, 16-byte tag); UTF-8 AAD `vpn:v1:<userId>:<backendId>:<deviceId>` using decimal IDs. Payload: private HTTPS subscription URL ≤2048 bytes. Never pass an opaque legacy reference as plaintext. No writer or panel integration in iteration A; revocation at the panel remains mandatory.
+- `GET /api/me/subscriptions` returns only own device IDs, labels, protocols, availability and last confirmed sync. No secret in GET. `POST /api/me/subscriptions/:id/reveal` requires a session and CSRF, no body. Returns `{url}` to the owner only for an active, authorised account and a confirmed enabled CSQTT or 3xui VLESS device and assignment, not for unconfirmed or suspended access. `404` unavailable, `503` unreadable. UI draws QR locally; hides after 60s or when the tab becomes hidden. Explicitly copied data remains in the OS clipboard.
+- CSQTT reader contract: `VpnDevice.subscriptionCiphertext = v1.<iv>.<ciphertext>.<tag>` (unpadded base64url, AES-256-GCM, unique random 12-byte IV per encryption, 16-byte tag); UTF-8 AAD `vpn:v1:<userId>:<backendId>:<deviceId>` using decimal IDs. Payload: private HTTPS subscription URL ≤2048 bytes. Never pass an opaque legacy reference as plaintext. Revocation at the panel remains mandatory.
+- 3X-UI VLESS uses the same encryption parameters but `v2` and AAD `vpn:v2:3xui:vless:<userId>:<backendId>:<deviceId>:<assignmentId>:<version>:<externalResourceId>`. Device and assignment references must match. A version change requires a new seal. Never reuse the derivation key for encryption. Only internal code accepts a trusted HTTPS subscription base including the actual path and trailing slash; never source this from a user or assume `/sub/`. No automatic worker dispatch, additional environment variables or migrations in B2.4.

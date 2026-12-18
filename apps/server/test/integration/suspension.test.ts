@@ -18,6 +18,19 @@ afterAll(async () => {
 });
 const live = { disabled: false, activeSessions: 1, reconnectDenied: false };
 const proof = { disabled: true, activeSessions: 0, reconnectDenied: true };
+it("xui gate refuses even a purported proof without contacting the adapter", async () => {
+  const f = await fixture();
+  try {
+    await db.backend.update({where:{id:f.backend.id}, data:{kind:"3xui"}});
+    f.backend.kind = "3xui";
+    f.inspect.mockResolvedValue(proof);
+    expect(await f.run()).toBe("UNSUPPORTED");
+    expect(f.inspect).not.toHaveBeenCalled();
+    expect((await f.assignment()).confirmedStatus).toBe("enabled");
+  } finally {
+    await db.backend.update({where:{id:f.backend.id}, data:{kind:"worker-fixture"}});
+  }
+});
 async function fixture() {
   const backend = await db.backend.create({
     data: {

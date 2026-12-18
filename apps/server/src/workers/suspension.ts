@@ -1,11 +1,10 @@
 import { createHash } from "node:crypto";
-import type { Backend, PrismaClient, SyncJob } from "@prisma/client";
+import type { Backend, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { ApiError } from "../errors.js";
-import { recordAudit } from "../services/audit.js";
+import { claim, lockLease, finishJob, MAX_ATTEMPTS, type Result } from "./lease.js";
 import type { createPanelRegistry } from "../providers/panels/registry.js";
 
-const MAX_ATTEMPTS = 5;
 const payloadSchema = z.object({
   assignmentId: z.number().int().positive(),
   version: z.number().int().nonnegative(),
@@ -17,20 +16,7 @@ const observation = z.object({
   reconnectDenied: z.boolean(),
 });
 type Panels = ReturnType<typeof createPanelRegistry>;
-type Outcome = "DONE" | "SUPERSEDED" | "FAILED" | "UNSUPPORTED" | "PENDING";
-type Result = { status: Outcome; code?: string };
 const retry = (code: string): Result => ({ status: "PENDING", code });
-
-// Claim in a single short statement. attempts is also a monotonically increasing fencing token.
-async function claim(db: PrismaClient, backendId: number) {
-  const [job] = await db.$queryRaw<SyncJob[]>`
- UPDATE "SyncJob" SET status='RUNNING', attempts=attempts+1, "startedAt"=clock_timestamp()
- WHERE id=(SELECT id FROM "SyncJob" WHERE "backendId"=${backendId} AND action='suspend'
- AND ((status='PENDING' AND "availableAt"<=clock_timestamp()) OR
- (status='RUNNING' AND "startedAt" < clock_timestamp()-interval '60 seconds'))
- ORDER BY "availableAt",id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`;
-  return job;
-}
 
 // Bound even non-cooperative transports. The adapter must also honour abort and enforce
 // the version and operation key remotely: a timeout cannot recall a transmitted request.
@@ -56,8 +42,9 @@ export async function runSuspension(
   backend: Backend,
   panels: Panels,
 ) {
-  const job = await claim(db, backend.id);
-  if (!job) return "IDLE";
+  const claimed = await claim(db, backend.id, "suspend");
+  if (!claimed) return "IDLE";
+  const job = claimed;
   const { userId, backendId, id, attempts, idempotencyKey } = job;
   const parsed = payloadSchema.safeParse(job.payloadJson);
   const payload = parsed.success ? parsed.data : null;
@@ -65,43 +52,12 @@ export async function runSuspension(
   // Check, dispatch and finish use separate transactions. No lock spans panel I/O.
   async function checkpoint(result?: Result) {
     return db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM "BackendUser" WHERE "userId"=${userId} AND "backendId"=${backendId} FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM "Backend" WHERE id=${backendId} FOR SHARE`;
-      const owned = await tx.$queryRaw<
-        { id: number }[]
-      >`SELECT id FROM "SyncJob" WHERE id=${id} AND status='RUNNING' AND attempts=${attempts} AND "startedAt">clock_timestamp()-interval '60 seconds' FOR UPDATE`;
-      if (!owned.length) return { status: "LOST" as const };
+      if (!await lockLease(tx, job)) return { status: "LOST" as const };
       const assignment = await tx.backendUser.findUnique({
         where: { userId_backendId: { userId, backendId } },
         include: { user: true, backend: true },
       });
-      async function finish({ status, code }: Result) {
-        if (status === "PENDING" && attempts >= MAX_ATTEMPTS) status = "FAILED";
-        const now = new Date();
-        await tx.syncJob.update({
-          where: { id },
-          data: {
-            status,
-            lastError: code ?? null,
-            completedAt: status === "PENDING" ? null : now,
-            availableAt:
-              status === "PENDING"
-                ? new Date(now.getTime() + 5000 * 2 ** (attempts - 1))
-                : undefined,
-          },
-        });
-        await recordAudit(tx, {
-          actorType: "system",
-          action: "worker.suspend",
-          targetType: "job",
-          targetId: String(id),
-          backendId,
-          success: status === "DONE",
-          metadata: { attempts, status, code: code ?? null },
-        });
-        return { status };
-      }
+      const finish = (result: Result) => finishJob(tx, job, result);
       if (
         !payload ||
         idempotencyKey !== `suspend:${payload.assignmentId}:${payload.version}`
@@ -126,6 +82,8 @@ export async function runSuspension(
         current.credentialsRef !== backend.credentialsRef
       )
         return finish({ status: "FAILED", code: "CONFIG_CHANGED" });
+      if (current.kind === "3xui")
+        return finish({ status: "UNSUPPORTED", code: "XUI_REVOCATION_UNVERIFIED" });
       if (!externalId?.trim())
         return finish({ status: "FAILED", code: "MISSING_RESOURCE" });
       const other = await tx.backendUser.findFirst({

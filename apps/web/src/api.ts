@@ -229,6 +229,14 @@ export async function getAdminUser(id: number): Promise<AdminUserDetail> {
   return (await request(`/api/admin/users/${id}`)) as AdminUserDetail;
 }
 
+interface PanelSummary {
+  id: number; name: string; kind: string; enabled: boolean;
+  assignments: number; queued: number; issues: number;
+}
+export async function getAdminPanels() {
+  return (await request("/api/admin/panels")) as { panels: PanelSummary[] };
+}
+
 export async function getAdminJobs(status?: string, limit = 50): Promise<{ jobs: SyncJobRow[] }> {
   const suffix = status !== undefined ? `&status=${encodeURIComponent(status)}` : "";
   return (await request(`/api/admin/jobs?limit=${limit}${suffix}`)) as { jobs: SyncJobRow[] };

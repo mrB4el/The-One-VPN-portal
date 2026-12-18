@@ -2,6 +2,7 @@ import React, { useCallback, useState } from "react";
 import {
   getAdminUsers,
   getAdminJobs,
+  getAdminPanels,
   getAdminAudit,
   getAdminUser,
   blockUser,
@@ -50,7 +51,7 @@ const jobStates = [
   "UNSUPPORTED",
   "SUPERSEDED",
 ];
-const tabs = ["users", "jobs", "audit"] as const;
+const tabs = ["users", "panels", "jobs", "audit"] as const;
 export function AdminPage(_props: { onSignOut: () => Promise<void> }) {
   const { t } = useUI();
   const [tab, go] = useState<(typeof tabs)[number]>("users");
@@ -80,6 +81,8 @@ export function AdminPage(_props: { onSignOut: () => Promise<void> }) {
       </nav>
       {tab === "users" ? (
         <UsersTab {...{ revision, refresh, busy, lock }} />
+      ) : tab === "panels" ? (
+        <Panels revision={revision} />
       ) : tab === "jobs" ? (
         <Jobs revision={revision} />
       ) : (
@@ -500,6 +503,18 @@ function Detail({
     </div>
   );
 }
+function Panels({ revision }: { revision: number }) {
+  const { t, error } = useUI();
+  const { data, failure } = useResource(getAdminPanels, revision);
+  if (failure) return <p role="alert">{error(failure)}</p>;
+  if (!data) return <p role="status">{t("loading")}</p>;
+  return <section className="card">
+    {data.panels.some(p => p.kind === "3xui") && <p className="notice">{t("adm_panelWarning")}</p>}
+    <Table columns={["#", "server", "panelKind", "panelEnabled", "assign", "panelQueued", "panelIssues"]}
+      rows={data.panels.map(p => [p.id, p.name, p.kind, t(p.enabled ? "adm_yes" : "adm_no"), p.assignments, p.queued, p.issues])} />
+  </section>;
+}
+
 function Jobs({ revision }: { revision: number }) {
   const { t, date } = useUI();
   const [status, set] = useState("");
