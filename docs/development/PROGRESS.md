@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-20 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `develop` at `cc03da8` — B2.9–13 staged; first C UI slice unstaged; user owns commits.
+- **Commit status:** `develop` at `481067c` — B2.9–13 committed; C through C2.2 in working tree; user owns commits.
 
 ---
 
@@ -51,7 +51,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-16: **SMOKE OK**, migrations **7/7**, legacy data preserved, runtime link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
-| Git | `develop` at `cc03da8`; B2.9–13 partial, staged; C UI in working tree |
+| Git | `develop` at `481067c`; B2.9–13 committed; C including C2.2 API/UI unstaged |
 
 ---
 
