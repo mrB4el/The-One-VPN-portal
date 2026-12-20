@@ -46,6 +46,8 @@ bash scripts/smoke-compose.sh
 
 Configuration reference: [docs/environment.md](docs/environment.md).
 Queue migration and required `Idempotency-Key` for resync: [docs/outbox.md](docs/outbox.md).
+Coolify: a pull-based compose (no build) is in
+[`docker-compose.coolify.yml`](docker-compose.coolify.yml).
 
 ## CI and container image
 

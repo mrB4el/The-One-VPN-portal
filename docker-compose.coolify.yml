@@ -1,0 +1,116 @@
+# Coolify deployment for the VPN portal API.
+#
+# Uses the pre-built image from GitHub Container Registry (no `build:`), so a
+# deploy only pulls. Deploy as a Coolify "Docker Compose" resource pointing at
+# this repository (Coolify clones it, so the ./scripts/*.sql mounts resolve).
+#
+# Coolify specifics:
+#   - Point a domain at the `api` service; expose port 8080 ("Ports Exposes").
+#   - Define every `${...}` below in the resource's Environment Variables.
+#   - Generate the three database passwords separately, e.g. `openssl rand -hex 24`.
+#   - The web SPA is served separately (no container image yet); set CORS_ORIGIN
+#     to its origin and build it with VITE_API_BASE = PUBLIC_URL.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-portal}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-portal}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  db-init:
+    image: postgres:16-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-portal}
+      PGDATABASE: ${POSTGRES_DB:-portal}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      MIGRATOR_PASSWORD: ${MIGRATOR_PASSWORD:?Set MIGRATOR_PASSWORD}
+      RUNTIME_PASSWORD: ${RUNTIME_PASSWORD:?Set RUNTIME_PASSWORD}
+    volumes:
+      - ./scripts/postgres-init.sql:/init.sql:ro
+    command: ["sh", "-ec", "psql -X -v ON_ERROR_STOP=1 -f /init.sql"]
+
+  migrate:
+    image: ghcr.io/mrb4el/the-one-vpn-portal:${IMAGE_TAG:-1.0.0}
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: "postgresql://portal_migrator:${MIGRATOR_PASSWORD:?Set MIGRATOR_PASSWORD}@postgres:5432/${POSTGRES_DB:-portal}?schema=public"
+    volumes:
+      - ./scripts/postgres-grants.sql:/grants.sql:ro
+    command:
+      - sh
+      - -ec
+      - |
+        ../../node_modules/.bin/prisma migrate deploy
+        ../../node_modules/.bin/prisma db execute --schema prisma/schema.prisma --file /grants.sql
+
+  api:
+    image: ghcr.io/mrb4el/the-one-vpn-portal:${IMAGE_TAG:-1.0.0}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "8080"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: "postgresql://portal_runtime:${RUNTIME_PASSWORD:?Set RUNTIME_PASSWORD}@postgres:5432/${POSTGRES_DB:-portal}?schema=public"
+      # Public URL under which this portal is reachable (OIDC redirect_uri).
+      PUBLIC_URL: ${PUBLIC_URL:?Set PUBLIC_URL}
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:?Set OIDC_ISSUER_URL}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?Set OIDC_CLIENT_ID}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_SCOPES: ${OIDC_SCOPES:-openid profile email}
+      OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-groups}
+      POST_LOGIN_REDIRECT: ${POST_LOGIN_REDIRECT:-/me}
+      VPN_ALLOWED_GROUPS: ${VPN_ALLOWED_GROUPS:-}
+      GROUP_ROLE_MAP: ${GROUP_ROLE_MAP:-}
+      # Optional secondary IdPs (JSON). See docs/multi-oidc.md for the shape and
+      # the OIDC_SECRET_* references.
+      OIDC_EXTRA_PROVIDERS: ${OIDC_EXTRA_PROVIDERS:-[]}
+      # Optional directory polling (JSON). See docs/directory-polling.md.
+      DIRECTORY_PROVIDERS: ${DIRECTORY_PROVIDERS:-[]}
+      DIRECTORY_POLL_SECONDS: ${DIRECTORY_POLL_SECONDS:-300}
+      DIRECTORY_RETRY_SECONDS: ${DIRECTORY_RETRY_SECONDS:-30}
+      DIRECTORY_TTL_SECONDS: ${DIRECTORY_TTL_SECONDS:-900}
+      SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-86400}
+      COOKIE_NAME: ${COOKIE_NAME:-portal_session}
+      COOKIE_SECURE: "${COOKIE_SECURE:-true}"
+      # Origin of the separately-hosted web SPA.
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      RATE_LIMIT_GLOBAL_MAX: ${RATE_LIMIT_GLOBAL_MAX:-100}
+      RATE_LIMIT_STRICT_MAX: ${RATE_LIMIT_STRICT_MAX:-20}
+      BODY_LIMIT_BYTES: ${BODY_LIMIT_BYTES:-262144}
+      # Subscription encryption key (64 hex). Required only when XUI_PROFILES
+      # is non-empty; never reuse it for a panel key.
+      SUBSCRIPTION_KEY_HEX: ${SUBSCRIPTION_KEY_HEX:-}
+      # 3X-UI panel profiles (JSON array of {id,guid,base,subBase}) plus one
+      # XUI_<ID>_TOKEN and XUI_<ID>_KEY per profile. See docs/xui-panel.md.
+      XUI_PROFILES: ${XUI_PROFILES:-[]}
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 15s
+    restart: unless-stopped
+
+volumes:
+  pgdata:
