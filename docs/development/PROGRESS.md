@@ -217,6 +217,8 @@ docker compose up -d --build
 
 ## 7. Change log
 
+- **2026-12-20 — SHA-256 + release docs**: added `GIT_DEFAULT_HASH: sha256` to the CI workflow so `actions/checkout` resolves 64-hex OIDs (the repo uses SHA-256 object format); documented it in README and added `CHANGELOG.md` (Keep a Changelog) with the `[1.0.0]` entry.
+
 - **2026-12-20 — CI/CD**: added `.github/workflows/ci.yml` — typecheck, server unit + web + integration tests (disposable PostgreSQL service) on every push/PR; on push to main/develop/`v*` builds `apps/server/Dockerfile` and publishes to `ghcr.io/mrb4el/the-one-vpn-portal` (GITHUB_TOKEN, no secret). Verified the image builds locally with the current tree. README documents the image tags.
 
 - **2026-12-20 — C1 account UI**: fixed the per-device reveal path — `subscriptions.ts` snapshot no longer requires `BackendUser.externalResourceId` (the client email now lives on `VpnDevice.backendResourceId`), and `runXuiProvision` marks the issued device with `policy: default-employee` so it leaves the slot state. Provision integration test now also asserts `/api/me/subscriptions` lists the device as available and `/api/me/subscriptions/:id/reveal` returns the link. Server 272/272, web 40/40, build passed.

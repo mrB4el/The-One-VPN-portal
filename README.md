@@ -66,6 +66,12 @@ served separately. To run a published tag instead of `docker compose up -d
 workflow authenticates to GHCR with the built-in `GITHUB_TOKEN` and
 `packages: write` permission.
 
+This repository uses Git's **SHA-256 object format** (commit OIDs are 64 hex
+characters). The CI workflow sets `GIT_DEFAULT_HASH: sha256` so
+`actions/checkout` initializes the workspace with the matching format; local
+clones need git 2.29+ and work out of the box. Release history:
+[CHANGELOG.md](CHANGELOG.md).
+
 ## Architecture and roadmap
 
 [Updated specification and acceptance criteria (RU)](docs/specification.md) · [Provider architecture](docs/adr/0003-provider-architecture.md) · [Web](docs/adr/0004-frontend-architecture.md) · [Themes and branding](docs/adr/0005-theming-and-branding.md) · [Localization](docs/adr/0006-localization.md)
