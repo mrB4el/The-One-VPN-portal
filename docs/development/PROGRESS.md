@@ -217,6 +217,8 @@ docker compose up -d --build
 
 ## 7. Change log
 
+- **2026-12-20 — CI/CD**: added `.github/workflows/ci.yml` — typecheck, server unit + web + integration tests (disposable PostgreSQL service) on every push/PR; on push to main/develop/`v*` builds `apps/server/Dockerfile` and publishes to `ghcr.io/mrb4el/the-one-vpn-portal` (GITHUB_TOKEN, no secret). Verified the image builds locally with the current tree. README documents the image tags.
+
 - **2026-12-20 — C1 account UI**: fixed the per-device reveal path — `subscriptions.ts` snapshot no longer requires `BackendUser.externalResourceId` (the client email now lives on `VpnDevice.backendResourceId`), and `runXuiProvision` marks the issued device with `policy: default-employee` so it leaves the slot state. Provision integration test now also asserts `/api/me/subscriptions` lists the device as available and `/api/me/subscriptions/:id/reveal` returns the link. Server 272/272, web 40/40, build passed.
 
 - **2026-12-20 — C1 issue half**: `runXuiProvision` issues a device client (`ensureVless` → store `VpnDevice.backendResourceId`+`confirmedStatus=enabled` → `sealSubscription` → `storeVlessSubscription`). `enqueueAssignment` no longer enqueues `provision`; `POST /api/me/xui-devices` enqueues a per-device `provision`. `storeVlessSubscription` no longer requires `BackendUser.externalResourceId`. Server 272/272, web 40/40, typecheck + workspace build passed. Device listing UI and key fetch for the employee remain.

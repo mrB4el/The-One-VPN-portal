@@ -47,6 +47,25 @@ bash scripts/smoke-compose.sh
 Configuration reference: [docs/environment.md](docs/environment.md).
 Queue migration and required `Idempotency-Key` for resync: [docs/outbox.md](docs/outbox.md).
 
+## CI and container image
+
+GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, server unit tests, web
+tests and the server integration suite against a disposable PostgreSQL on every
+push and pull request. On push to `main`, `develop` or a `v*` tag it builds the
+server image and publishes it to GitHub Container Registry:
+
+```text
+ghcr.io/mrb4el/the-one-vpn-portal:latest       # main
+ghcr.io/mrb4el/the-one-vpn-portal:<branch|tag|sha>
+```
+
+The image is the API server only (`apps/server/Dockerfile`); the web SPA is
+served separately. To run a published tag instead of `docker compose up -d
+--build`, set `image: ghcr.io/mrb4el/the-one-vpn-portal:<tag>` on the `api` and
+`migrate` services (they share one build). Publishing requires no secret — the
+workflow authenticates to GHCR with the built-in `GITHUB_TOKEN` and
+`packages: write` permission.
+
 ## Architecture and roadmap
 
 [Updated specification and acceptance criteria (RU)](docs/specification.md) · [Provider architecture](docs/adr/0003-provider-architecture.md) · [Web](docs/adr/0004-frontend-architecture.md) · [Themes and branding](docs/adr/0005-theming-and-branding.md) · [Localization](docs/adr/0006-localization.md)
