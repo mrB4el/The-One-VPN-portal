@@ -132,8 +132,9 @@ export class XuiClient {
     }
   }
 
-  async listInbounds(): Promise<XuiInbound[]> {
-    await this.status();
+  async listInbounds(expectedGuid?:string): Promise<XuiInbound[]> {
+    const status = await this.checkedStatus();
+    if(expectedGuid !== undefined && expectedGuid !== status.panelGuid) throw failure("XUI_PANEL");
     const parsed = inventoryEnvelope.safeParse(await this.request("inbounds/list"));
     if (!parsed.success) throw failure("XUI_RESPONSE");
     const rows = parsed.data.obj;

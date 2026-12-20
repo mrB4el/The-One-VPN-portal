@@ -52,7 +52,8 @@ const jobStates = [
   "SUPERSEDED",
 ];
 const tabs = ["users", "panels", "jobs", "audit"] as const;
-export function AdminPage(_props: { onSignOut: () => Promise<void> }) {
+import { XuiEditor } from "../features/XuiEditor";
+export function AdminPage({manage}: { manage?: boolean; onSignOut: () => Promise<void> }) {
   const { t } = useUI();
   const [tab, go] = useState<(typeof tabs)[number]>("users");
   const [revision, refresh] = React.useReducer((n) => n + 1, 0);
@@ -82,7 +83,10 @@ export function AdminPage(_props: { onSignOut: () => Promise<void> }) {
       {tab === "users" ? (
         <UsersTab {...{ revision, refresh, busy, lock }} />
       ) : tab === "panels" ? (
-        <Panels revision={revision} />
+        <>
+          <Panels revision={revision} />
+          {manage && <XuiEditor key={revision} refresh={refresh} />}
+        </>
       ) : tab === "jobs" ? (
         <Jobs revision={revision} />
       ) : (

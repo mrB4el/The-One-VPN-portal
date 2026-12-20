@@ -1,17 +1,19 @@
 import type { Prisma } from "@prisma/client";
 import type { AppConfig } from "../config.js";
-import {
-  directoryFields,
-  directoryVeto,
-} from "./directory-status.js";
+import { directoryFields, directoryVeto } from "./directory-status.js";
 import { parseCsvList, providers } from "../config.js";
 import { policyRevision } from "./policy.js";
 
-export async function subscriptionAccess(config: AppConfig, tx: Prisma.TransactionClient, userId: number) {
+export async function subscriptionAccess(
+  config: AppConfig,
+  tx: Prisma.TransactionClient,
+  userId: number,
+) {
   const user = await tx.user.findUniqueOrThrow({
     where: { id: userId },
     select: {
       issuer: true,
+      role: true,
       status: true,
       enabledByPolicy: true,
       adminBlocked: true,
@@ -28,14 +30,19 @@ export async function subscriptionAccess(config: AppConfig, tx: Prisma.Transacti
           lastError: null,
         },
         select: {
-          id: true, backendId: true, lastSyncedAt: true, version: true,
-          externalResourceId: true, backend: { select: { kind: true } },
+          id: true,
+          backendId: true,
+          lastSyncedAt: true,
+          version: true,
+          externalResourceId: true,
+          backend: true,
         },
       },
       devices: {
         select: {
           id: true,
           title: true,
+          policy: true,
           protocol: true,
           backendId: true,
           desiredStatus: true,
@@ -49,10 +56,10 @@ export async function subscriptionAccess(config: AppConfig, tx: Prisma.Transacti
   const primary = providers(config).find(
     (p) => !p.linkOnly && p.oidcIssuerUrl === user.issuer,
   );
-  const granted =
+  const eligible =
     primary &&
     user.policyRevision === policyRevision(primary) &&
-    user.status === "ACTIVE" &&
+    (user.status === "ACTIVE" || user.status === "PROVISIONING") &&
     user.enabledByPolicy &&
     !user.adminBlocked &&
     !directoryVeto(user.identities) &&
@@ -61,5 +68,12 @@ export async function subscriptionAccess(config: AppConfig, tx: Prisma.Transacti
         g.providerId === user.issuer &&
         parseCsvList(primary.vpnAllowedGroups).includes(g.name),
     );
-  return { user, granted };
+  const assignedGroup = (provider: string, group: string) =>
+    !!eligible &&
+    primary?.id === provider &&
+    parseCsvList(primary.vpnAllowedGroups).includes(group) &&
+    user.groups.some(
+      ({ group: g }) => g.providerId === user.issuer && g.name === group,
+    );
+  return { user, granted: eligible && user.status === "ACTIVE", assignedGroup };
 }

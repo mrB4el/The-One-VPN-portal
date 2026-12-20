@@ -6,7 +6,7 @@ type Outcome = "DONE" | "SUPERSEDED" | "FAILED" | "UNSUPPORTED" | "PENDING";
 export type Result = { status: Outcome; code?: string };
 
 // Claim in a single short statement. attempts is also a monotonically increasing fencing token.
-export async function claim(db: PrismaClient, backendId: number, action: "suspend" | "resync") {
+export async function claim(db: PrismaClient, backendId: number, action: "suspend" | "resync" | "provision") {
   const [job] = await db.$queryRaw<SyncJob[]>`
  UPDATE "SyncJob" SET status='RUNNING', attempts=attempts+1, "startedAt"=clock_timestamp()
  WHERE id=(SELECT id FROM "SyncJob" WHERE "backendId"=${backendId} AND action=${action}

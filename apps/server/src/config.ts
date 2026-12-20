@@ -50,7 +50,9 @@ const schema = z.object({
  * Portal configuration in camelCase for consumers. Environment variable
  * names stay UPPER_SNAKE; loadConfig maps them once, here.
  */
+import {loadProfiles, type Profile} from "./services/xui-policy.js";
 export interface AppConfig {
+  xuiProfiles?: Profile[];
   nodeEnv: "development" | "test" | "production";
   port: number;
   host: string;
@@ -126,6 +128,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   } catch {
     throw new Error("Invalid OIDC_EXTRA_PROVIDERS, secret reference or insecure production OIDC");
   }
+  cfg.xuiProfiles = loadProfiles(env,cfg.subscriptionKeyHex);
   return cfg;
 }
 

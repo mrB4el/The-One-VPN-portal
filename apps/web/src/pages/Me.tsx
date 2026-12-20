@@ -9,6 +9,7 @@ import {
 import { getAccess, type MeUser } from "../api";
 import { useUI } from "../ui";
 import { Identities } from "../features/Identities";
+import { XuiSlots } from "../features/XuiSlots";
 import { Devices } from "../features/Devices";
 import { subscriptions } from "../features/portal";
 import { useResource } from "../features/useResource";
@@ -88,6 +89,7 @@ export function MePage({ user }: { user: MeUser }) {
               </div>
             </dl>
           </section>
+          {user.role==="USER" && (active||pending) && <XuiSlots key={revision}/>}
           <section className="card">
             <h2>{t("devices")}</h2>
             {missing ? (

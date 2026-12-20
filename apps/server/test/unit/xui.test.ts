@@ -93,11 +93,26 @@ it("stops before inventory on an incompatible panel", async () => {
 });
 
 it("bounds the larger client-bearing inventory independently of status", async () => {
-  const row = (n: number) => ({ ...local, settings: { clients: [{ comment: "a".repeat(n) }] } });
+  const row = (n: number) => ({
+    ...local,
+    settings: { clients: [{ comment: "a".repeat(n) }] },
+  });
   expect(await inventory([row(70000)]).client.listInbounds()).toEqual([local]);
-  await expect(inventory([row(1048576)]).client.listInbounds()).rejects.toThrow(/^XUI_RESPONSE$/);
+  await expect(inventory([row(1048576)]).client.listInbounds()).rejects.toThrow(
+    /^XUI_RESPONSE$/,
+  );
 });
 it("normalizes the omitted nodeId seen on local 3X-UI 3.12.0 inbounds", async () => {
   const { nodeId, ...withoutNode } = local;
   expect(await inventory([withoutNode]).client.listInbounds()).toEqual([local]);
+});
+
+it("does not enumerate inbounds on a different panel", async () => {
+  const send = vi.fn(async () => Response.json(ok));
+  await expect(
+    new XuiClient(endpoint, "test-token", send).listInbounds(
+      crypto.randomUUID(),
+    ),
+  ).rejects.toThrow("XUI_PANEL");
+  expect(send).toHaveBeenCalledTimes(1);
 });

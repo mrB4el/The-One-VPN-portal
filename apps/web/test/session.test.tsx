@@ -132,18 +132,93 @@ it('requires a new confirmation after refreshing the user detail', async () => {
   expect(fetcher.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
 });
 
-it('backs up when a refreshed search no longer has a last page', async () => {
+it("backs up when a refreshed search no longer has a last page", async () => {
   const fetcher = await openAdmin(21);
-  await click('Далее');
+  await click("Далее");
   const original = fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async (url, init) => {
-    if (url.includes('/users?') && new URL(url, location.origin).searchParams.get('offset') === '20') {
-      return Response.json({users: [], total: 20});
+    if (
+      url.includes("/users?") &&
+      new URL(url, location.origin).searchParams.get("offset") === "20"
+    ) {
+      return Response.json({ users: [], total: 20 });
     }
     return original(url, init);
   });
-  await click('Обновить');
-  const requests = fetcher.mock.calls.filter(([url]) => url.includes('/users?'));
-  expect(new URL(requests.at(-1)![0], location.origin).searchParams.get('offset')).toBe('0');
-  expect(host.textContent).toContain('Test Admin');
+  await click("Обновить");
+  const requests = fetcher.mock.calls.filter(([url]) =>
+    url.includes("/users?"),
+  );
+  expect(
+    new URL(requests.at(-1)![0], location.origin).searchParams.get("offset"),
+  ).toBe("0");
+  expect(host.textContent).toContain("Test Admin");
+});
+
+it("lets only an administrator probe a registered 3X-UI profile", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  vi.stubGlobal("fetch", async (url: string) =>
+    Response.json(
+      url.endsWith("/probe")
+        ? { inbounds: [{ id: 9, port: 443 }] }
+        : url.endsWith("/xui")
+          ? {
+              panels: [],
+              profiles: ["office"],
+              groups: [{ provider: "default", group: "vpn-users" }],
+            }
+          : {
+              panels: [],
+              users: [],
+              total: 0,
+              pending: 0,
+              failed: 0,
+              blocked: 0,
+            },
+    ),
+  );
+  await act(async () =>
+    root.render(
+      <Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+        <AdminPage manage onSignOut={async () => {}} />
+      </Shell>,
+    ),
+  );
+  await click("VPN panels");
+  expect(host.textContent).toContain("office");
+  await click("Check connection");
+  expect(host.textContent).toContain("VLESS #9");
+});
+
+it("labels local device slots and never offers a credential on a strict refusal", async () => {
+  vi.stubGlobal("fetch", async (url: string) =>
+    Response.json(
+      url.endsWith("/access")
+        ? { allowed: true, status: "PROVISIONING" }
+        : url.endsWith("/xui-devices")
+          ? {
+              panels: [
+                {
+                  backendId: 7,
+                  name: "Office",
+                  limit: 1,
+                  used: 1,
+                  devices: [{ id: 2, title: "Phone" }],
+                },
+              ],
+            }
+          : url.endsWith("/subscriptions")
+            ? { devices: [] }
+            : url.endsWith("/identities")
+              ? { identities: [] }
+              : {
+                  user: { id: 5, role: "USER", displayName: "Employee" },
+                  csrfToken: "test",
+                },
+    ),
+  );
+  await click("Обновить");
+  expect(host.textContent).toContain("Phone");
+  expect(host.textContent).toContain("Доступ не выдан");
+  expect(host.querySelector(".secret")).toBeNull();
 });

@@ -8,6 +8,7 @@ import {
   type makeSessionGuard,
 } from "../plugins/session-guard.js";
 import { recordAudit } from "../services/audit.js";
+import { canReadPanel } from "../services/xui-policy.js";
 import { subscriptionAccess } from "../services/subscription-access.js";
 
 export function subscriptionRoutes(
@@ -18,9 +19,9 @@ export function subscriptionRoutes(
 ) {
   const key = config.subscriptionKeyHex;
   async function snapshot(tx: Prisma.TransactionClient, userId: number) {
-    const { user, granted } = await subscriptionAccess(config, tx, userId);
-    const devices = user.devices.map((d) => {
-      const assignment = user.backendUsers.find(b => b.backendId === d.backendId && b.lastSyncedAt);
+    const { user, granted, assignedGroup } = await subscriptionAccess(config, tx, userId);
+    const devices = user.devices.filter(d=>!d.policy.startsWith("xui-slot:")).map((d) => {
+      const assignment = user.backendUsers.find(b => b.backendId === d.backendId && b.lastSyncedAt && canReadPanel(config,b.backend,assignedGroup));
       let aad: string | undefined;
       if (key && granted && assignment && d.desiredStatus === "enabled" && d.confirmedStatus === "enabled") {
         if (d.protocol.toUpperCase() === "CSQTT" && d.subscriptionCiphertext?.startsWith("v1.")) {

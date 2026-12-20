@@ -1,3 +1,4 @@
+import { xuiRoutes } from "./xui.js";
 import { policyRevisions } from "../services/policy.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -61,6 +62,7 @@ export async function adminRoutes(
 ): Promise<void> {
   const { config, db } = deps;
   const sessionGuard = makeSessionGuard(db, config.cookieName, policyRevisions(config));
+  xuiRoutes(app,deps,sessionGuard);
   const roleGuard = makeRoleGuard(["OPERATOR", "ADMIN"]);
   const csrfGuard = makeCsrfGuard();
   const readOpts = { preHandler: [sessionGuard, roleGuard] };

@@ -118,7 +118,7 @@ export async function authRoutes(
       }
 
       const session = await createSession(db, outcome.userId, config.sessionTtlSeconds, {
-        revision, sourceRevision: secondary ? policyRevision(selected) : undefined,
+        config, revision, sourceRevision: secondary ? policyRevision(selected) : undefined,
         alternate:secondary?.alternate, created: outcome.created, matchedGroup: outcome.decision.matchedGroup,
       });
       reply.cookie(config.cookieName, session.id, {

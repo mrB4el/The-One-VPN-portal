@@ -13,7 +13,20 @@ Pass secrets via the process environment, not the command line or browser. Addit
 - `XUI_TOKEN`: restricted node-sync token. `XUI_DERIVATION_KEY_HEX`: original 64 lowercase hex characters used for this assignment, independent of the encryption key.
 - `XUI_SUB_BASE`: trusted HTTPS subscription base including links path and trailing slash; no query or credentials. The local compose does not publish a TLS subscription endpoint. Provide a trusted relay; never disable certificate verification.
 
-No background scheduler. See [queue semantics](outbox.md#3x-ui-local) before running.
+`--local-once` has no scheduler. See [queue semantics](outbox.md#3x-ui-local) before running.
+
+### Managed 3X-UI profiles (Strict)
+
+Optional; absent `XUI_PROFILES` means no managed dispatch. Set the same profiles, secrets, database, primary IdP and group policy in the API and worker. Example shape only (replace the example GUID, URLs and subscription path with deployment values):
+
+```json
+[{"id":"office","base":"https://panel.example.org","guid":"932c80ee-4b24-4a14-951f-24449775c137","subBase":"https://sub.example.org/links/"}]
+```
+
+- `XUI_PROFILES` is that JSON array. Each ID, panel GUID and base URL must be unique. For the `office` profile, inject `XUI_OFFICE_TOKEN` (node-sync) and `XUI_OFFICE_KEY` (independent 64 lowercase hex derivation key), plus `SUBSCRIPTION_KEY_HEX`. Never put keys in JSON, Git or browser storage. The only plain HTTP panel base accepted is the loopback stand `http://127.0.0.1:2053`. The subscription base must be HTTPS.
+- Restart both processes after changing server-side configuration. From `apps/server` after build, launch `node dist/cli/xui-worker.js --watch-managed` separately. It checks enabled managed panels in ID order, one job per panel per pass, waiting two seconds between passes. SIGINT/SIGTERM drains the current operation. No automatic start in the API. Legacy `env:XUI_TOKEN` rows are not migrated.
+- In **VPN panels** as ADMIN, choose the configured profile, check the connection, choose a local enabled VLESS inbound, primary provider/group, name and limit (1–20). Save enables synchronization, not new VPN issuance. A deployed assignment pins the profile, endpoint, GUID, inbound and group. Disable works offline; it pauses sync, **not** active tunnels. Changing a secret or deleting a profile is not revocation.
+- [Strict behavior and device reservations](outbox.md#managed-3x-ui). No new migration. Do not enable automatic access until selective live termination passes.
 
 [Optional linkOnly flag in OIDC_EXTRA_PROVIDERS](identity-linking.md).
 

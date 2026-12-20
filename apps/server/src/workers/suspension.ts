@@ -68,7 +68,7 @@ export async function runSuspension(
         assignment.id !== payload.assignmentId ||
         assignment.version !== payload.version ||
         assignment.desiredStatus !== "disabled" ||
-        (!assignment.user.adminBlocked && assignment.user.enabledByPolicy)
+        (!assignment.user.adminBlocked && assignment.user.enabledByPolicy && assignment.backend.kind !== "3xui")
       )
         return finish({ status: "SUPERSEDED", code: "STALE_INTENT" });
       const { backend: current, externalResourceId: externalId } = assignment;

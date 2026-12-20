@@ -1,0 +1,20 @@
+{
+  "x_strict": "New access is withheld until selective revocation is verified. Disabling a panel here does not disconnect VPN clients.",
+  "x_probe": "Check connection",
+  "x_edit": "Edit",
+  "x_off": "Disable",
+  "x_confirmOff": "Stop synchronization? Existing tunnels remain connected.",
+  "x_setup": "Configure XUI_PROFILES and groups on the server.",
+  "x_profile": "Connection profile",
+  "x_group": "Provider and group",
+  "x_name": "Panel name",
+  "x_limit": "Device limit",
+  "x_none": "No enabled local VLESS inbounds.",
+  "x_save": "Save and enable",
+  "x_reset": "New panel",
+  "x_slots": "Device requests",
+  "x_slotWarning": "No access granted. This only reserves a slot. It does not create a VPN key or activate automatically.",
+  "x_cancel": "Cancel request",
+  "x_device": "Device name",
+  "x_add": "Reserve slot"
+}

@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-18 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `develop` at `33137e6` — B2.1–7 and local stand in working tree; user owns commits.
+- **Commit status:** `develop` at `cc03da8` — B2.9–13 Strict work in working tree; user owns commits.
 
 ---
 
@@ -44,13 +44,14 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | Toolchain | node **v22.24.0**, pnpm **9.15.9** (nvm, WSL). `node-linker=hoisted` → `node_modules` at repo root |
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
+| Managed 3X-UI | [B2.9 ADMIN editor](../environment.md#managed-3x-ui-profiles-strict) with pinned server profiles, B2.10 group assignment + opt-in watcher, B2.11 local reservations only, B2.12 Strict refusal, B2.13 split tests. No active device rotation, provisioning or selective termination. |
 | 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8 [selective revocation](#8-3x-ui-adapter-research) **FAILED** on 3.12.0. No production dispatch. |
 | `oidc.test.ts` | ✅ **16/16 pass** — two signed issuers; bad-signature case now rejected (§4.1 resolved) |
-| Full Vitest | Server **253/253** (23 files, disposable PostgreSQL, 2026-12-18); web **22/22** (4 files, 2026-12-18) |
+| Full Vitest | Server **258/258** (23 files, disposable PostgreSQL, 2026-12-18); web **24/24** (4 files, 2026-12-18) |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-16: **SMOKE OK**, migrations **7/7**, legacy data preserved, runtime link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
-| Git | `develop` at `33137e6`; B2.1–7 in working tree |
+| Git | `develop` at `cc03da8`; B2.9–13 partial, uncommitted |
 
 ---
 
@@ -213,6 +214,18 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-18 — B2.9–13**: `cc03da8` + working tree. Full server 258/258, web 24/24, server typecheck and workspace build exit 0. Real loopback panel with compiled Fastify admin probe: HTTP 200, no enabled VLESS inbounds. Separate temporary PostgreSQL fixture (not a real inbound), two session issuances → one job; compiled `--watch-managed` returned UNSUPPORTED, zero devices, SIGTERM exit 0. HTTP tests use a fake OIDC service. No live IdP → new subscription → VPN acceptance: blocked by §8. No migration. See [operator guide](../outbox.md#managed-3x-ui).
+
+- **2026-12-18 — B2.9–13**: RED watchManaged missing; added --watch-managed with shutdown between jobs. SPA slot test GREEN after triggering refresh of mounted fixture. Isolated 3.12.0 live test FAILED again: 32 denials, both streams lost at 28.03 s on Xray restart PID 41 → 96; old UUID retained.
+
+- **2026-12-18 — B2.9–13**: RED login missing assignment → GREEN 2/2 focused HTTP tests, including competing reservations, CSRF, cross-owner cancellation, strict provision and block. Worker loop check next.
+
+- **2026-12-18 — B2.9–13**: RED login missing assignment and missing device UI. Added strict planning under login lock, versioned assignment gate and local-only device slots. Unsupported activation has no remote effect.
+
+- **2026-12-18 — B2.9–13**: B2.9 focused API + web tests GREEN. Profile selection pins secrets, address and trusted subscription base outside browser. Strict assignment and device limits under test.
+
+- **2026-12-18 — B2.9–13**: Baseline cc03da8. RED: management API missing (404 instead of 403); SPA missing profile selection. Strict only; do not introduce a browser-controlled capability override.
 
 - **2026-12-18 — B2.6–8**: Regression 253/253 server (23 files), web 22/22, server typecheck and workspace build passed. No schema change. Operator instructions in environment.md and outbox.md. Live selective revoke remains a separate failing acceptance test.
 

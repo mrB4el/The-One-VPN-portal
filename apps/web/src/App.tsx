@@ -122,7 +122,7 @@ export default function App() {
       ) : !user ? (
         <LoginPage changed={changed} />
       ) : isAdmin ? (
-        <AdminPage onSignOut={signOut} />
+        <AdminPage manage={user.role === "ADMIN"} onSignOut={signOut} />
       ) : page === "confirm" && user.role === "USER" ? (
         <ConfirmPage
           user={user}

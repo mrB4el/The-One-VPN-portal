@@ -71,3 +71,34 @@ describe("parseRoleMap", () => {
     expect(parseRoleMap("novalue, :ADMIN, x:BOSS")).toEqual({});
   });
 });
+
+it("pins XUI secrets to a unique profile and rejects ambiguous profiles without logging values", () => {
+  const p = {
+    id: "lab",
+    guid: crypto.randomUUID(),
+    base: "https://panel.invalid",
+    subBase: "https://sub.invalid/links/",
+  };
+  const env = {
+    ...MIN_ENV,
+    SUBSCRIPTION_KEY_HEX: "a".repeat(64),
+    XUI_LAB_KEY: "b".repeat(64),
+    XUI_LAB_TOKEN: "test-token",
+    XUI_PROFILES: JSON.stringify([p]),
+  };
+  expect(loadConfig(env).xuiProfiles?.map((x) => x.id)).toEqual(["lab"]);
+  for (const change of [
+    { XUI_LAB_KEY: env.SUBSCRIPTION_KEY_HEX },
+    { XUI_LAB_TOKEN: "" },
+    { XUI_PROFILES: JSON.stringify([p, p]) },
+    {
+      XUI_PROFILES: JSON.stringify([
+        { ...p, subBase: "http://sub.invalid/links/" },
+      ]),
+    },
+  ]) {
+    expect(() => loadConfig({ ...env, ...change })).toThrow(
+      /^Invalid XUI_PROFILES or credentials$/,
+    );
+  }
+});

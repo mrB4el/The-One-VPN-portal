@@ -12,6 +12,7 @@ import { adminRoutes } from "./routes/admin.js";
 import type { OidcService } from "./auth/flow.js";
 
 export interface AppDeps {
+  xuiFetch?: typeof fetch;
   directories?: import("./providers/directory/registry.js").Directories;
   config: AppConfig;
   db: PrismaClient;

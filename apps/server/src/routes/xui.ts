@@ -1,0 +1,167 @@
+import type { FastifyInstance } from "fastify";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { AppDeps } from "../app.js";
+import { ApiError } from "../errors.js";
+import {
+  makeCsrfGuard,
+  makeRoleGuard,
+  type makeSessionGuard,
+} from "../plugins/session-guard.js";
+import { providers, parseCsvList } from "../config.js";
+import { managed, settings, type Profile } from "../services/xui-policy.js";
+import { XuiClient } from "../providers/panels/xui.js";
+import { recordAudit } from "../services/audit.js";
+
+const input = settings
+  .extend({
+    name: z.string().trim().min(1).max(80),
+    enabled: z.boolean(),
+    id: z.number().int().positive().optional(),
+    revision: z.string().uuid().optional(),
+  })
+  .strict();
+const invalid = () =>
+  new ApiError("INVALID_REQUEST", "Invalid panel settings", 400);
+const conflict = () =>
+  new ApiError("CONFLICT", "Panel changed or already assigned", 409);
+export function xuiRoutes(
+  app: FastifyInstance,
+  { db, config, xuiFetch }: AppDeps,
+  guard: ReturnType<typeof makeSessionGuard>,
+) {
+  const profiles = config.xuiProfiles ?? [];
+  const groups = providers(config)
+    .filter((p) => !p.linkOnly)
+    .flatMap((p) =>
+      parseCsvList(p.vpnAllowedGroups).map((group) => ({
+        provider: p.id,
+        group,
+      })),
+    );
+  const preHandler = [guard, makeRoleGuard(["ADMIN"])];
+  const write = {
+    preHandler: [...preHandler, makeCsrfGuard()],
+    config: { rateLimit: { max: config.rateLimitStrictMax } },
+  };
+  async function probe(p: Profile) {
+    const rows = await new XuiClient(p.base, p.token, xuiFetch).listInbounds(
+      p.guid,
+    );
+    return rows
+      .filter(
+        (r) =>
+          r.enable && r.protocol === "vless" && r.nodeId === null && r.port > 0,
+      )
+      .map(({ id, port }) => ({ id, port }));
+  }
+  app.get("/api/admin/xui", { preHandler }, async () => {
+    const rows = await db.backend.findMany({
+      where: { kind: "3xui" },
+      orderBy: { id: "asc" },
+    });
+    const panels = rows.flatMap(({ id, name, enabled, capabilitiesJson }) => {
+      const m = managed.safeParse(capabilitiesJson);
+      if (!m.success) return [];
+      const { guid, ...policy } = m.data;
+      return [{ id, name, enabled, ...policy }];
+    });
+    return { profiles: profiles.map((p) => p.id), groups, panels };
+  });
+  app.post("/api/admin/xui/probe", write, async (req) => {
+    const parsed = settings
+      .pick({ profile: true })
+      .strict()
+      .safeParse(req.body);
+    const p = profiles.find((row) => row.id === parsed.data?.profile);
+    if (!p) throw invalid();
+    return { inbounds: await probe(p) };
+  });
+  app.post("/api/admin/xui", write, async (req) => {
+    const parsed = input.safeParse(req.body);
+    if (!parsed.success) throw invalid();
+    const { id, revision, name, enabled, ...policy } = parsed.data;
+    if (!!id !== !!revision) throw invalid();
+    const p = profiles.find((row) => row.id === policy.profile);
+    if (
+      enabled &&
+      (!p ||
+        !groups.some(
+          (g) => g.group === policy.group && g.provider === policy.provider,
+        ) ||
+        !(await probe(p)).some((r) => r.id === policy.inboundId))
+    )
+      throw invalid();
+    return db
+      .$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Backend" WHERE kind='3xui' ORDER BY id FOR UPDATE`;
+        const old = id ? await tx.backend.findUnique({ where: { id } }) : null;
+        const prior = managed.safeParse(old?.capabilitiesJson).data;
+        if (id && (!old || old.kind !== "3xui" || prior?.revision !== revision))
+          throw conflict();
+        if (
+          !enabled &&
+          (!prior ||
+            !old ||
+            name !== old.name ||
+            Object.entries(policy).some(
+              ([k, v]) => prior[k as keyof typeof policy] !== v,
+            ))
+        )
+          throw invalid();
+        if (
+          enabled &&
+          old &&
+          prior &&
+          (old.baseUrl !== p?.base ||
+            prior.guid !== p?.guid ||
+            prior.profile !== policy.profile ||
+            prior.inboundId !== policy.inboundId ||
+            prior.group !== policy.group ||
+            prior.provider !== policy.provider) &&
+          (await tx.backendUser.count({ where: { backendId: id } }))
+        )
+          throw conflict();
+        const ref = `xui:${policy.profile}`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${ref}))`;
+        if (
+          await tx.backend.count({
+            where: {
+              kind: "3xui",
+              credentialsRef: ref,
+              ...(id ? { id: { not: id } } : {}),
+            },
+          })
+        )
+          throw conflict();
+        const capabilitiesJson = {
+          ...policy,
+          guid: enabled ? p!.guid : prior!.guid,
+          revision: randomUUID(),
+        };
+        const data = {
+          name,
+          enabled,
+          credentialsRef: ref,
+          baseUrl: enabled ? p!.base : old!.baseUrl,
+          capabilitiesJson,
+        };
+        const row = id
+          ? await tx.backend.update({ where: { id }, data })
+          : await tx.backend.create({ data: { ...data, kind: "3xui" } });
+        await recordAudit(tx, {
+          actorType: "admin",
+          actorId: String(req.user!.id),
+          action: id ? "xui.update" : "xui.create",
+          backendId: row.id,
+          success: true,
+          metadata: { enabled, revision: capabilitiesJson.revision },
+        });
+        return { id: row.id, revision: capabilitiesJson.revision };
+      })
+      .catch((e) => {
+        if (e?.code === "P2002") throw conflict();
+        throw e;
+      });
+  });
+}
