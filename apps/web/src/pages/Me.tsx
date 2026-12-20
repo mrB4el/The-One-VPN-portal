@@ -4,8 +4,9 @@ import {
   Clock3,
   ShieldAlert,
   RefreshCw,
-  ChevronDown,
+  Laptop,
 } from "lucide-react";
+import { SetupGuide } from "../features/SetupGuide";
 import { getAccess, type MeUser } from "../api";
 import { useUI } from "../ui";
 import { Identities } from "../features/Identities";
@@ -15,12 +16,15 @@ import { subscriptions } from "../features/portal";
 import { useResource } from "../features/useResource";
 
 export function MePage({ user }: { user: MeUser }) {
-  const { t, brand, date, error } = useUI();
+  const { t, date, error } = useUI();
   const [revision, reload] = useState(0);
   const { data: access, failure } = useResource(getAccess, revision);
   const { data: list, failure: missing } = useResource(subscriptions, revision);
   const active = access?.allowed === true && access.status === "ACTIVE";
   const pending = access?.allowed && access.status === "PROVISIONING";
+  const ready = active
+    ? (list?.devices?.filter((d) => d.available).length ?? 0)
+    : 0;
   const StatusIcon = active ? CircleCheck : pending ? Clock3 : ShieldAlert;
   const headline =
     access &&
@@ -80,6 +84,10 @@ export function MePage({ user }: { user: MeUser }) {
             </div>
             <dl className="facts">
               <div>
+                <dt>{t("c_ready")}</dt>
+                <dd>{active && !list?.devices ? "—" : ready}</dd>
+              </div>
+              <div>
                 <dt>{t("grant")}</dt>
                 <dd>{access?.matchedGroup || "—"}</dd>
               </div>
@@ -89,9 +97,13 @@ export function MePage({ user }: { user: MeUser }) {
               </div>
             </dl>
           </section>
-          {user.role==="USER" && (active||pending) && <XuiSlots key={revision}/>}
+          {user.role === "USER" && (active || pending) && (
+            <XuiSlots key={revision} />
+          )}
           <section className="card">
-            <h2>{t("devices")}</h2>
+            <h2>
+              <Laptop size={20} /> {t("devices")}
+            </h2>
             {missing ? (
               <p className="error-text" role="alert">
                 {error(missing)}
@@ -101,27 +113,8 @@ export function MePage({ user }: { user: MeUser }) {
             ) : (
               <p>{t("loading")}</p>
             )}
-            <details>
-              <summary>
-                {t("how")}
-                <ChevronDown size={17} />
-              </summary>
-              <ol>
-                {["step1", "step2", "step3"].map((k) => (
-                  <li key={k}>{t(k)}</li>
-                ))}
-              </ol>
-              {brand.instructionsUrl && (
-                <a
-                  rel="noreferrer"
-                  target="_blank"
-                  href={brand.instructionsUrl}
-                >
-                  {t("guide")}
-                </a>
-              )}
-            </details>
           </section>
+          <SetupGuide ready={ready > 0} />
         </div>
         <aside className="stack">
           <section className="card">

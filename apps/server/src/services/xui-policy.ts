@@ -131,25 +131,66 @@ export async function planXui(
       continue;
     }
     if (existing) continue; // Neither resume nor replace a previously disabled assignment.
-    const row = await tx.backendUser.create({
-      data: { userId, backendId, desiredStatus: "enabled" },
-    });
-    await tx.syncJob.create({
-      data: {
-        userId,
-        backendId,
-        action: "provision",
-        idempotencyKey: `provision:${row.id}:${row.version}`,
-        payloadJson: { assignmentId: row.id, version: row.version, revision },
-      },
-    });
-    await recordAudit(tx, {
-      actorType: "system",
-      action: "xui.assignment.requested",
-      targetType: "user",
-      targetId: String(userId),
-      backendId,
-      success: true,
-    });
+    await enqueueAssignment(tx, userId, backendId, revision);
   }
+}
+
+async function enqueueAssignment(
+  tx: Prisma.TransactionClient, userId: number, backendId: number,
+  revision: string, adminId?: number,
+) {
+  const row = await tx.backendUser.create({
+    data: { userId, backendId, desiredStatus: "enabled" },
+  });
+  await tx.syncJob.create({
+    data: {
+      userId,
+      backendId,
+      action: "provision",
+      idempotencyKey: `provision:${row.id}:${row.version}`,
+      payloadJson: { assignmentId: row.id, version: row.version, revision },
+    },
+  });
+  await recordAudit(tx, {
+    actorType: adminId === undefined ? "system" : "admin",
+    actorId: adminId === undefined ? undefined : String(adminId),
+    action: "xui.assignment.requested",
+    targetType: "user",
+    targetId: String(userId),
+    backendId,
+    success: true,
+  });
+}
+
+export async function assignmentOptions(
+  tx: Prisma.TransactionClient, config: AppConfig, userId: number, backendId?: number,
+) {
+  const { user, assignedGroup } = await subscriptionAccess(config, tx, userId);
+  if (user.role !== "USER") return [];
+  const panels = await tx.backend.findMany({
+    where: {
+      id: backendId, kind: "3xui", enabled: true,
+      backendUsers: { none: { userId } },
+    },
+    orderBy: { id: "asc" },
+  });
+  return panels.flatMap(panel => {
+    const policy = resolvePanel(config, panel)?.policy;
+    if (!policy || !assignedGroup(policy.provider, policy.group)) return [];
+    return [{ backendId: panel.id, name: panel.name, group: policy.group, revision: policy.revision }];
+  });
+}
+
+export async function requestAssignment(
+  tx: Prisma.TransactionClient, config: AppConfig, userId: number, adminId: number,
+  { backendId, revision }: { backendId: number; revision: string },
+) {
+  // Match login lock order. Never reactivate an existing (even disabled) assignment.
+  const users = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+  if (!users.length) return false;
+  await tx.$queryRaw`SELECT id FROM "Backend" WHERE id = ${backendId} FOR SHARE`;
+  const [option] = await assignmentOptions(tx, config, userId, backendId);
+  if (!option || option.revision !== revision) return false;
+  await enqueueAssignment(tx, userId, backendId, revision, adminId);
+  return true;
 }

@@ -1,0 +1,307 @@
+/* Portal workspace: retain the deployment palette and OS contrast preferences. */
+.personal .access {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(112deg, var(--card) 26%, var(--tint));
+}
+.personal .access::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-radial-gradient(
+    ellipse at 115% 0,
+    transparent 0 15px,
+    var(--accent) 16px,
+    transparent 17px 26px
+  );
+  opacity: 0.12;
+  mask-image: linear-gradient(90deg, transparent 43%, black);
+}
+.access-top,
+.facts {
+  position: relative;
+}
+.personal .facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.personal .facts dd {
+  font-weight: 680;
+}
+.personal h2 svg,
+.slot-panel h3 svg {
+  margin-right: 5px;
+  color: var(--accent);
+}
+.slots .notice {
+  background: var(--tint);
+  border: none;
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin: 0;
+  font-size: 0.92rem;
+}
+.slot-panel {
+  margin-top: 22px;
+}
+.slot-panel + .slot-panel {
+  border-top: 1px solid var(--border);
+  padding-top: 18px;
+}
+.slot-panel h3,
+.slot-panel .device {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.slot-panel h3 small,
+.slot-panel .device button {
+  margin-left: auto;
+}
+.slot-panel meter {
+  width: 100%;
+  height: 14px;
+  accent-color: var(--accent);
+  margin: 7px 0;
+}
+.slot-panel meter::-webkit-meter-bar {
+  background: var(--bg);
+  border: none;
+}
+.slot-panel meter::-webkit-meter-optimum-value {
+  background: var(--accent);
+}
+.slot-panel form {
+  align-items: end;
+  margin-top: 12px;
+}
+.slot-panel label {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.slot-panel .input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 10px 12px;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.platforms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+.platforms .btn {
+  padding: 8px 11px;
+  font-size: 0.86rem;
+  gap: 5px;
+}
+.platforms [aria-pressed="true"],
+.rail [aria-current="page"] {
+  background: var(--tint);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.setup ol {
+  padding: 0;
+  list-style: none;
+  counter-reset: guide;
+  margin: 16px 0 0;
+}
+.setup li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.setup li::before {
+  counter-increment: guide;
+  content: counter(guide);
+  background: var(--tint);
+  color: var(--accent);
+  border-radius: 50%;
+  flex: none;
+  width: 24px;
+  line-height: 24px;
+  text-align: center;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+@media (max-width: 620px) {
+  .personal .facts {
+    grid-template-columns: 1fr 1fr;
+  }
+  .facts > div:last-child {
+    grid-column: 1/-1;
+  }
+  .slot-panel form button {
+    width: 100%;
+  }
+  .platforms .btn {
+    min-height: 44px;
+    flex: auto;
+  }
+}
+
+.workspace {
+  display: grid;
+  grid-template-columns: 215px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+.workbody {
+  min-width: 0;
+}
+.workbody > h2 {
+  margin: 0 0 16px;
+}
+.workbody .card + .card {
+  margin-top: 14px;
+}
+.rail {
+  display: grid;
+  gap: 6px;
+  position: sticky;
+  top: 24px;
+  padding-right: 16px;
+  border-right: 1px solid var(--border);
+}
+.rail p {
+  margin: 8px 12px 12px;
+}
+.rail .btn {
+  justify-content: start;
+  background: transparent;
+  border: 1px solid transparent;
+  gap: 10px;
+  font-weight: 650;
+  text-align: left;
+}
+.rail .btn[aria-current="page"] {
+  background: var(--tint);
+  box-shadow: none;
+  border-color: var(--border);
+}
+.admin .metrics .card {
+  padding: 18px;
+  margin: 0;
+}
+.admin .metrics dd {
+  letter-spacing: -0.04em;
+}
+.workbody .query label {
+  display: grid;
+  gap: 5px;
+  font-size: 0.86rem;
+  color: var(--muted);
+  max-width: 100%;
+}
+.workbody .query label input {
+  flex: auto;
+}
+.workbody .query {
+  align-items: end;
+  margin-bottom: 16px;
+}
+@media (max-width: 1100px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .rail {
+    display: flex;
+    flex-wrap: wrap;
+    position: static;
+    border: 0;
+    padding: 0;
+  }
+  .rail p {
+    display: none;
+  }
+  .rail .btn {
+    font-size: 0.87rem;
+    min-height: 44px;
+    padding: 8px 11px;
+  }
+  .workbody .metrics .card {
+    padding: 12px;
+  }
+}
+@media (max-width: 540px) {
+  .rail {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rail .btn {
+    gap: 7px;
+  }
+  .rail button:last-child:nth-child(even) {
+    grid-column: 1/-1;
+  }
+  .admin .query label {
+    flex-basis: 100%;
+  }
+}
+
+.studio form,
+.studio output {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-block: 20px;
+}
+.studio label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.9rem;
+  min-width: 0;
+}
+.studio small {
+  grid-column: 1/-1;
+}
+.studio textarea {
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  padding: 12px;
+  resize: vertical;
+  min-width: 0;
+}
+.studio input[type="color"] {
+  height: 44px;
+  width: 100%;
+  padding: 5px;
+  cursor: pointer;
+}
+.studio output span,
+.setup-note {
+  padding: 18px;
+  border-radius: 12px;
+  white-space: pre-wrap;
+}
+.studio output strong {
+  display: block;
+  font-size: 1.35rem;
+  margin-bottom: 12px;
+}
+.setup-note {
+  background: var(--tint);
+  margin: 14px 0;
+}
+@media (max-width: 680px) {
+  .studio form,
+  .studio output {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

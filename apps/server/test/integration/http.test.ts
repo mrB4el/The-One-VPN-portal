@@ -1207,6 +1207,50 @@ it("managed xui restricts changes to ADMIN, pins network targets, and safely dis
   }
 });
 
+it("explicit assignment checks policy again and queues exactly one Strict intent", async () => {
+  const { local, config, admin, auth, url, payload, calls } = await xuiLab("manual");
+  try {
+    const saved = await local.inject({ url, method: "POST", payload, ...admin });
+    expect(saved.statusCode).toBe(200);
+    const { id: backendId, revision } = saved.json();
+    const before = calls.length;
+    const { userId } = await seedUser("explicit-target", "USER");
+    const op = await auth((await seedUser("explicit-operator", "OPERATOR")).sessionId);
+    const path = `${url}/assignments/${userId}`;
+    const body = { backendId, revision };
+    const post = (data = body, session = admin) =>
+      local.inject({ url: path, method: "POST", payload: data, ...session });
+    const list = () => local.inject({ url: path, ...admin });
+    expect((await list()).json()).toEqual({ panels: [] });
+    expect((await post()).statusCode).toBe(409);
+    const group = { providerId: ISSUER, name: "vpn-users" };
+    const { id: groupId } = await db.group.upsert({ where: { providerId_name: group }, create: group, update: {} });
+    await db.userGroup.create({ data: { userId, groupId } });
+    expect((await list()).json()).toEqual({ panels: [{ backendId, revision, name: payload.name, group: group.name }] });
+    expect((await local.inject({ url: path, ...op })).statusCode).toBe(403);
+    expect((await post(body, op)).statusCode).toBe(403);
+    expect((await local.inject({ url: path, method: "POST", payload: body, cookies: admin.cookies })).statusCode).toBe(403);
+    expect((await post({ backendId, revision: crypto.randomUUID() })).statusCode).toBe(409);
+    const where = { userId, backendId };
+    await db.user.update({ where: { id: userId }, data: { adminBlocked: true } });
+    expect((await post()).statusCode).toBe(409);
+    expect(await db.backendUser.count({ where })).toBe(0);
+    await db.user.update({ where: { id: userId }, data: { adminBlocked: false } });
+    const results = await Promise.all([post(), post()]);
+    expect(results.map(r => r.statusCode).sort()).toEqual([200, 409]);
+    expect(results.find(r => r.statusCode === 200)!.json()).toEqual({ userId, backendId, jobsEnqueued: 1 });
+    expect((await list()).json()).toEqual({ panels: [] });
+    expect(await db.syncJob.count({ where: { ...where, action: "provision" } })).toBe(1);
+    expect(await db.auditEvent.count({ where: { backendId, actorType: "admin", targetId: String(userId), action: "xui.assignment.requested" } })).toBe(1);
+    const { runManagedOnce } = await import("../../src/workers/managed-xui.js");
+    expect(await runManagedOnce(db, config, backendId)).toBe("UNSUPPORTED");
+    await db.backendUser.updateMany({ where, data: { desiredStatus: "disabled" } });
+    expect((await post()).statusCode).toBe(409);
+    expect(await db.backendUser.count({ where: { ...where, desiredStatus: "disabled" } })).toBe(1);
+    expect(calls).toHaveLength(before);
+  } finally { await local.close(); }
+});
+
 it("managed xui login assigns once; strict never grants, leaks, or rotates a credential", async () => {
   const { local, config, calls, admin, payload, auth, url } =
     await xuiLab("branch");
@@ -1314,4 +1358,32 @@ it("managed xui worker polls only opted-in instances and stops on abort", async 
   } finally {
     await local.close();
   }
+});
+
+it('C3 branding publication serializes competing admins, rejects unsafe input and resets without ABA',async()=>{
+ const url='/api/admin/branding';
+ const read=()=>app.inject({url:'/api/branding'});
+ const start=await read();expect(start.statusCode).toBe(200);
+ expect(start.json()).toEqual({revision:0,settings:null});
+ const credentials=async(role:'USER'|'OPERATOR'|'ADMIN')=>{
+ const cookies={[cfg.cookieName]:(await seedUser(crypto.randomUUID(),role)).sessionId};
+ return {cookies,headers:{'x-csrf-token':(await app.inject({url:'/api/me',cookies})).json().csrfToken}};
+ };
+ const admin=await credentials('ADMIN');
+ const settings={productName:'Demo Office',organizationName:'IT',light:'#006e61',dark:'#69ddc2',setupNotes:{ru:'Тест',en:'Demo only'},supportUrl:'https://help.example.org/',instructionsUrl:''};
+ const payload={revision:0,settings};const post={method:'POST' as const,url,payload};
+ expect((await app.inject(post)).statusCode).toBe(401);
+ for(const role of ['USER','OPERATOR'] as const)expect((await app.inject({...post,...await credentials(role)})).statusCode).toBe(403);
+ expect((await app.inject({...post,cookies:admin.cookies})).statusCode).toBe(403);
+ const write=(settings:object|null,revision=0)=>app.inject({...post,...admin,payload:{settings,revision}});
+ for(const bad of [{token:'hidden'},{productName:'<iframe>'},{supportUrl:'https://u:p@example.org/'},{instructionsUrl:'javascript:void(0)'},{light:'#ffffff'},{setupNotes:{ru:'<script>',en:''}}])expect((await write({...settings,...bad})).statusCode).toBe(400);
+ const responses=await Promise.all([write(settings),write(settings)]);
+ expect(responses.map(r=>r.statusCode).sort()).toEqual([200,409]);
+ const saved=await read();expect(saved.headers['cache-control']).toContain('no-store');
+ expect(saved.json()).toEqual({revision:1,settings});
+ expect((await write(null,1)).statusCode).toBe(200);
+ expect((await write(settings)).statusCode).toBe(409);
+ expect((await read()).json()).toEqual({revision:2,settings:null});
+ const events=await db.auditEvent.findMany({where:{action:{startsWith:'branding.'}}});
+ expect(events).toHaveLength(2);expect(JSON.stringify(events)).not.toContain('Demo Office');
 });

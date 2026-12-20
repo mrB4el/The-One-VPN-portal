@@ -65,6 +65,110 @@ async function openAdmin(total = 1) {
   await act(async () => root.render(<AdminPage onSignOut={async () => {}}/>));
   return fetcher;
 }
+it('bulk resync confirms only selected rows and retries only uncertain requests with the original key', async () => {
+  const users = [101,102,103].map(id=>({id,displayName:`User ${id}`,status:'ACTIVE',groups:[]}));
+  const sends: Array<[number,string|null]> = [];
+  vi.stubGlobal('fetch', async (url:string, init?:RequestInit) => {
+    if (!url.endsWith('/resync')) return Response.json({users,total:3});
+    const id = Number(url.split('/').at(-2));
+    sends.push([id,new Headers(init?.headers).get('Idempotency-Key')]);
+    if (id===102 && sends.length===2) throw new TypeError('network');
+    return Response.json({userId:id,jobsEnqueued:id===101?2:0,replayed:id===102});
+  });
+  await act(async()=>root.render(<AdminPage onSignOut={async()=>{}}/>));
+  const boxes = host.querySelectorAll<HTMLInputElement>('tbody input[type=checkbox]');
+  expect(boxes).toHaveLength(3);
+  for(const i of [0,1]) await act(async()=>boxes[i]!.click());
+  await click('Синхронизировать выбранных');
+  const review = host.querySelector('[role=alertdialog]')!.textContent;
+  expect(review).toContain('User 101');
+  expect(review).toContain('User 102');
+  expect(review).not.toContain('User 103');
+  expect(sends).toHaveLength(0);
+  await click('Подтвердить');
+  expect(host.textContent).toContain('Добавлено задач: 2');
+  await click('Повторить неподтверждённые');
+  expect(sends.map(([id])=>id)).toEqual([101,102,102]);
+  expect(sends[1]![1]).toBeTruthy();
+  expect(sends[1]![1]).toBe(sends[2]![1]);
+  expect(host.textContent).toContain('Запрос уже принят');
+  expect(host.textContent).not.toContain('Повторить неподтверждённые');
+});
+it('bulk selection expires on page change without sending a command', async () => {
+  const fetcher = await openAdmin(21);
+  await act(async()=>host.querySelector<HTMLInputElement>('tbody input[type=checkbox]')!.click());
+  await click('Синхронизировать выбранных');
+  await click('Далее');
+  expect(host.querySelector('[role=alertdialog]')).toBeNull();
+  expect(host.querySelector<HTMLInputElement>('tbody input[type=checkbox]')!.checked).toBe(false);
+  expect(fetcher.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false);
+});
+
+it('bulk stops on forbidden, hides private errors and marks unsent rows', async () => {
+  const users = [201,202].map(id=>({id,displayName:`User ${id}`,status:'ACTIVE',groups:[]}));
+  const writes:string[] = [];
+  vi.stubGlobal('fetch', async (url:string) => {
+    if (!url.endsWith('/resync')) return Response.json({users,total:2});
+    writes.push(new URL(url, location.origin).pathname);
+    return Response.json({error:{code:'FORBIDDEN',message:'private SQL',retryable:true,requestId:'ref-201'}},{status:403});
+  });
+  await act(async()=>root.render(<AdminPage onSignOut={async()=>{}}/>));
+  for(const box of host.querySelectorAll<HTMLInputElement>('tbody input[type=checkbox]')) await act(async()=>box.click());
+  await click('Синхронизировать выбранных');
+  await click('Подтвердить');
+  expect(writes).toEqual(['/api/admin/users/201/resync']);
+  expect(host.textContent).toContain('Не отправлено');
+  expect(host.textContent).not.toContain('private SQL');
+  expect(host.textContent).not.toContain('Повторить неподтверждённые');
+});
+
+it('bulk retains the key if a success response omits the job count', async () => {
+  const fetcher = await openAdmin();
+  await act(async()=>host.querySelector<HTMLInputElement>('tbody input[type=checkbox]')!.click());
+  await click('Синхронизировать выбранных');
+  fetcher.mockResolvedValueOnce(Response.json({userId:42}));
+  await click('Подтвердить');
+  expect(host.textContent).toContain('Повторить неподтверждённые');
+  fetcher.mockResolvedValueOnce(Response.json({userId:42,jobsEnqueued:0}));
+  await click('Повторить неподтверждённые');
+  expect(host.textContent).toContain('Нет активных назначений');
+  const keys = fetcher.mock.calls.filter(([url])=>url.endsWith('/resync')).map(([,init])=>new Headers(init?.headers).get('Idempotency-Key'));
+  expect(keys).toEqual([expect.any(String),keys[0]]);
+});
+
+it('explicit assignment requires ADMIN review and sends the selected revision', async () => {
+  const row = {id: 71, role:'USER',displayName:'Employee',status:'ACTIVE',groups:['vpn-users'],devices:[],recentJobs:[],backendUsers:[]};
+  const panel = {backendId:8,name:'Office',group:'vpn-users',revision:crypto.randomUUID()};
+  const writes:unknown[] = [];
+  vi.stubGlobal('fetch', async (url:string, init?:RequestInit) => {
+    if (url.endsWith('/xui/assignments/71')) {
+      if(init?.method !== 'POST') return Response.json({panels:[panel]});
+      writes.push(JSON.parse(String(init.body)));
+      return Response.json({userId:71,backendId:8,jobsEnqueued:1});
+    }
+    if(url.endsWith('/71')) return Response.json(row);
+    return Response.json({users:[row],total:1});
+  });
+  const render = async (manage:boolean) => {
+    await act(async()=>root.render(<AdminPage key={String(manage)} manage={manage} onSignOut={async()=>{}}/>));
+    await click('Детали');
+  };
+  await render(false);
+  expect(host.textContent).not.toContain('Назначить панель');
+  await render(true);
+  expect(host.textContent).toContain('Назначить панель');
+  await click('Назначить панель');
+  await click('Office · vpn-users');
+  const review = host.querySelector('[role=alertdialog]')!.textContent;
+  expect(review).toContain('Employee');
+  expect(review).toContain('Office');
+  expect(review).toContain('Strict');
+  expect(writes).toEqual([]);
+  await click('Подтвердить');
+  expect(writes).toEqual([{backendId:8,revision:panel.revision}]);
+  expect(host.textContent).toContain('Заявка на назначение создана');
+});
+
 it('includes all terminal job states', async () => {
   await openAdmin();
   await click('Задачи');
@@ -221,4 +325,95 @@ it("labels local device slots and never offers a credential on a strict refusal"
   expect(host.textContent).toContain("Phone");
   expect(host.textContent).toContain("Доступ не выдан");
   expect(host.querySelector(".secret")).toBeNull();
+});
+
+it("C1 shows platform steps and honest readiness without a subscription", async () => {
+  vi.stubGlobal("fetch", async (url: string) =>
+    Response.json(
+      url.endsWith("/access")
+        ? { allowed: true, status: "PROVISIONING" }
+        : url.endsWith("xui-devices")
+          ? {
+              panels: [
+                {
+                  name: "Office",
+                  backendId: 2,
+                  used: 1,
+                  limit: 1,
+                  devices: [{ id: 1, title: "Notebook" }],
+                },
+              ],
+            }
+          : { devices: [] },
+    ),
+  );
+  await click("Обновить");
+  expect(host.querySelector("meter")?.value).toBe(1);
+  expect(host.textContent).toContain("Лимит исчерпан");
+  await click("Android");
+  expect(host.textContent).toContain("системный запрос Android");
+  await click("Windows");
+  expect(host.textContent).toContain("Ctrl + V");
+  expect(host.querySelector(".secret")).toBeNull();
+});
+
+it("C2 narrows recent events without exposing settings to operators", async () => {
+  await openAdmin();
+  vi.stubGlobal("fetch", async () =>
+    Response.json({
+      events: [
+        { action: "login-ok", success: true },
+        { action: "sync-fail", success: false },
+      ],
+    }),
+  );
+  await click("Аудит");
+  expect(host.textContent).not.toContain("Оформление портала");
+  expect(host.textContent).toContain("login-ok");
+  expect(host.querySelector(".rail [aria-current=page]")?.textContent).toBe(
+    "Аудит",
+  );
+  await click("Только ошибки");
+  expect(host.textContent).not.toContain("login-ok");
+  expect(host.textContent).toContain("sync-fail");
+});
+
+it("C3 previews validated organization settings for ADMIN only", async () => {
+  await openAdmin();
+  await act(async () =>
+    root.render(<AdminPage manage onSignOut={async () => {}} />),
+  );
+  expect(host.textContent).toContain("Оформление портала");
+  await click("Оформление портала");
+  const form = host.querySelector("form")!;
+  const field = form.elements.namedItem("productName") as HTMLInputElement;
+  field.value = "Test Company";
+  (form.elements.namedItem("ru") as HTMLTextAreaElement).value="Филиал";
+  await act(async () => form.requestSubmit());
+  expect(host.querySelector("output")?.textContent).toContain("Test Company");
+  expect(host.querySelector("output")?.textContent?.match(/Филиал/g)).toHaveLength(2);
+  field.value = "<bad>";
+  await act(async () => form.requestSubmit());
+  expect(host.querySelector("output")).toBeNull();
+  expect(host.querySelector("[role=alert]")).toBeTruthy();
+});
+
+it('C3 publishes after preview, shows conflict alert and keeps draft',async()=>{
+ const calls:RequestInit[]=[];
+ vi.stubGlobal('fetch',async(url:string,init:RequestInit)=>{
+ if(url.endsWith('/admin/branding')&&init.method==='POST'){calls.push(init);return Response.json({error:{code:'CONFLICT',message:'stale'}},{status:409})}
+ if(url.endsWith('/admin/branding'))return Response.json({revision:7,settings:null});
+ return Response.json({users:[],total:0,pending:0,failed:0,blocked:0})});
+ await act(async()=>root.render(<Shell area="admin" brand={{...defaultBrand,revision:7,published:true}} signOut={async()=>{}}><AdminPage manage onSignOut={async()=>{}}/></Shell>));
+ await click('Оформление портала');
+ expect(host.textContent).not.toContain('Опубликовать');
+ const form3=host.querySelector('form')!;
+ await act(async()=>form3.requestSubmit());
+ expect(host.querySelector('output')).toBeTruthy();
+ expect(host.textContent).toContain('Опубликовать');
+ expect(calls).toHaveLength(0);
+ await click('Опубликовать');expect(calls).toHaveLength(1);
+ expect(JSON.parse(String(calls[0].body))).toMatchObject({revision:7,settings:{productName:'The One VPN'}});
+ expect(host.querySelector('[role=alert]')?.textContent).toContain('Версия изменилась');
+ expect(host.querySelector('output')).toBeTruthy();
 });

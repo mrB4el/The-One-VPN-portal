@@ -65,3 +65,13 @@ Implementation order is defined in the updated specification. Original phase lab
 - [ ] Phase 4 — lifecycle: SCIM/polling, group mapping, reconciliation
 - [ ] Phase 5 — independent web client, layouts, themes, branding and RU/EN localization
 - [ ] Phase 6 — hardening, backup/restore, deployment docs
+
+## Bulk resync (Operator / Admin)
+
+In Users, select rows on one page, review the names and IDs, then confirm. Results are per user, not atomic. A queued job is not proof of VPN access. Only enabled, existing assignments are targeted. Retry unconfirmed requests before reloading or signing out: keys are held in memory only. After an interruption check Jobs and Audit before starting a new request. Users marked “Not sent” need a new selection.
+
+## Local UI demo (Git Bash + WSL)
+
+With Docker Desktop, WSL Node 22 via nvm, pnpm dependencies and the Prisma client installed, run `bash scripts/demo-wsl.sh` in the repository root. Open http://127.0.0.1:5188/auth/login after `DEMO READY`. Choose employee or administrator. The script builds the workspace, starts a new disposable PostgreSQL container on loopback and uses test-only identity and panel providers. No real tunnel or VPN credentials. No separate IdP required.
+
+This is a local sandbox: any local user can select ADMIN. Do not proxy or expose the port. Stop with Ctrl+C; the process also exits after four hours. The shell removes the temporary database on normal exit. If forcibly interrupted, check `docker ps --filter label=portal.demo=disposable`. [Branding editor](docs/web-branding.md).

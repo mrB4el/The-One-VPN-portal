@@ -251,3 +251,10 @@ model AuthFlow {
 
   @@index([expiresAt])
 }
+
+// Single row seeded in the migration. Reset increments revision too.
+model PortalBrand {
+  id Int @id
+  revision Int @default(0)
+  settings Json?
+}

@@ -4,9 +4,9 @@
 > can pick up the work cold, without re-deriving context. Keep the "Current state"
 > snapshot at the top accurate; move finished items from *Open issues* into *Done*.
 
-- **Last updated:** 2026-12-18 (UTC+7)
+- **Last updated:** 2026-12-20 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `develop` at `cc03da8` — B2.9–13 Strict work in working tree; user owns commits.
+- **Commit status:** `develop` at `cc03da8` — B2.9–13 staged; first C UI slice unstaged; user owns commits.
 
 ---
 
@@ -44,14 +44,14 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | Toolchain | node **v22.24.0**, pnpm **9.15.9** (nvm, WSL). `node-linker=hoisted` → `node_modules` at repo root |
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
-| Managed 3X-UI | [B2.9 ADMIN editor](../environment.md#managed-3x-ui-profiles-strict) with pinned server profiles, B2.10 group assignment + opt-in watcher, B2.11 local reservations only, B2.12 Strict refusal, B2.13 split tests. No active device rotation, provisioning or selective termination. |
+| Managed 3X-UI | [B2.9 ADMIN editor](../environment.md#managed-3x-ui-profiles-strict) with pinned server profiles, C2.2 explicit ADMIN assignment requests, B2.10 group assignment + opt-in watcher, B2.11 local reservations only, B2.12 Strict refusal, B2.13 split tests. No active device rotation, provisioning or selective termination. |
 | 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8 [selective revocation](#8-3x-ui-adapter-research) **FAILED** on 3.12.0. No production dispatch. |
 | `oidc.test.ts` | ✅ **16/16 pass** — two signed issuers; bad-signature case now rejected (§4.1 resolved) |
-| Full Vitest | Server **258/258** (23 files, disposable PostgreSQL, 2026-12-18); web **24/24** (4 files, 2026-12-18) |
+| Full Vitest | Server **260/260** (23 files, disposable PostgreSQL, 2026-12-20); web **35/35** (4 files, 2026-12-20) |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-16: **SMOKE OK**, migrations **7/7**, legacy data preserved, runtime link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
-| Git | `develop` at `cc03da8`; B2.9–13 partial, uncommitted |
+| Git | `develop` at `cc03da8`; B2.9–13 partial, staged; C UI in working tree |
 
 ---
 
@@ -167,6 +167,8 @@ is green (suite 7/7; full suite 69/69). The assertion was **not** weakened.
 
 ## 5. Next steps (suggested order)
 
+C first slice: [UI demo](../../README.md#local-ui-demo-git-bash--wsl), employee quotas/OS guides, admin navigation and filtering of recent events, [validated config export](../web-branding.md), C3 server-side branding publication with optimistic writes and versioned reset. Remaining: C1 real per-device keys and rotation (blocked by B2.8), C2.3 bulk block/unblock, C2.4 worker retry policy and C2.5 end-to-end verification, C3 assets, IdP and security settings. Do not equate public branding export with server configuration.
+
 B2.8 blocked: require a per-client session termination mechanism and rerun §8 with a surviving control stream before enabling production dispatch. No automatic provisioning or resume. SWG: see [source review](../swg-panel.md); agree on a scoped panel extension and isolated test deployment. No real endpoint assumed. A/admin local integration passed. Connected: `GET /api/admin/summary`, `GET /api/admin/users?q=...&status=ACTIVE&sort=displayName&dir=asc&limit=20&offset=0`. Verify two real IdPs on staging; use linkOnly for overlapping populations. See [specification](../specification.md) for worker, CSQTT issuance and live tunnel revocation. No fresh Compose smoke for A.
 
 ---
@@ -214,6 +216,40 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-20 — C2.2**: ADMIN-only GET/POST `/api/admin/xui/assignments/:userId` and RU/EN user detail picker. Revalidate primary policy, group, enabled pinned profile, revision and absence of any assignment. Reuse login intent + audit transaction. Concurrent requests: 200/409, one job and one admin audit. Strict worker UNSUPPORTED, no panel calls after setup. Focused server and web GREEN; full server 260/260 on disposable PG, web 35/35 jsdom, `pnpm -r build` passed. No live IdP or browser E2E. No migration or env change. Next: C2.3 bulk block/unblock with safeguards against self-lockout and duplicate side effects.
+
+- **2026-12-20 — C2.2**: RED: explicit assignment endpoint 404 on disposable PostgreSQL; ADMIN user detail lacks assignment action.
+
+- **2026-12-20 — C2**: Bulk resync for existing enabled assignments, RU/EN. Current page only; review IDs and names, sequential POST per user, stop on 401/403/429. Manual retry only for uncertain/transient responses with original in-memory key; skipped users require new selection. No new endpoint, migration or worker change. Web 34/34 (jsdom, mocked fetch), workspace build passed. No live API/browser or backend suite rerun. Next: define explicit assignment under existing provider/group and Strict constraints.
+
+- **2026-12-20 — C2**: RED: incomplete HTTP 200 discarded the resync key. Validate count and replay before clearing it. Corrected test URL comparison to use pathname.
+
+- **2026-12-20 — C2**: Selection, explicit confirmation, partial results and manual retry GREEN (session suite 17/17).
+
+- **2026-12-20 — C2**: Bulk resync RED: 0/3 row selectors. Reuse per-user receipts; no new assignments, worker retries or automatic writes.
+
+- **2026-12-18 — C**: Added strict projection, ADMIN + CSRF writes, revision CAS and transactional audit. SPA RED still returns file instead of published values.
+
+- **2026-12-18 — C**: Branding API RED 404. Added singleton migration with monotonic revision; no data changes to existing tables.
+
+- **2026-12-18 — C**: C3 server-side branding publication implemented: `PortalBrand` singleton with optimistic revision CAS, public `GET /api/branding`, ADMIN-only `POST /api/admin/branding` with CSRF + strict rate limit + audited writes (`branding.publish`/`branding.reset`), versioned reset, conflict detection. Server 259/259, web 30/30, workspace build exit 0. Git index unchanged.
+
+- **2026-12-18 — C**: Full web 28/28; workspace build passed. Final demo bundle index-I7JEe84e.js: verified admin/employee and both preview palettes after restart. Git index unchanged. Server 258/258 is from B2, not rerun here. Demo runs only on 127.0.0.1:5188 with fake identity/panel and disposable PostgreSQL.
+
+- **2026-12-18 — C**: Preview RED one occurrence instead of two → both palettes now show all entered translations. Clarified pending state. Confirmed demo cleanup on SIGTERM.
+
+- **2026-12-18 — C**: DEMO on loopback + disposable DB: tested employee 375px reserve/cancel, Android guide; admin audit/settings 375px, export 1400px. Preview incorrectly ties note language to display mode; regression test added.
+
+- **2026-12-18 — C**: C1–3 focused 4/4 GREEN, workspace build OK. No repeatable demo launcher on disk; adapt verified temporary fixture outside production entry points.
+
+- **2026-12-18 — C**: C2 focused GREEN. C3 RED missing notes and settings → ADMIN-only preview/export via existing public config validator. No server writes.
+
+- **2026-12-18 — C**: C1 focused GREEN. C2 RED no active sidebar → implemented responsive navigation and search/failure filter over recent audit rows only.
+
+- **2026-12-18 — C**: C1 RED missing quota → added quota, five setup paths, feedback and explicit issued-device count.
+
+- **2026-12-18 — C**: Started from staged B2 work on cc03da8. C1 test: per-platform setup and quota, no secret in pending state.
 
 - **2026-12-18 — B2.9–13**: `cc03da8` + working tree. Full server 258/258, web 24/24, server typecheck and workspace build exit 0. Real loopback panel with compiled Fastify admin probe: HTTP 200, no enabled VLESS inbounds. Separate temporary PostgreSQL fixture (not a real inbound), two session issuances → one job; compiled `--watch-managed` returned UNSUPPORTED, zero devices, SIGTERM exit 0. HTTP tests use a fake OIDC service. No live IdP → new subscription → VPN acceptance: blocked by §8. No migration. See [operator guide](../outbox.md#managed-3x-ui).
 

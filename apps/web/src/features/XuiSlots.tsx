@@ -1,3 +1,4 @@
+import { Server, Plus } from "lucide-react";
 import { useState } from "react";
 import { useUI } from "../ui";
 import { request } from "../api";
@@ -17,13 +18,16 @@ export function XuiSlots() {
   const [version, refresh] = useState(0);
   const { data, failure } = useResource(load, version);
   const [busy, lock] = useState(false);
+  const [feedback, report] = useState("");
   const [problem, notify] = useState("");
   async function submit(path: string, options: RequestInit) {
     if (busy) return;
     lock(true);
     notify("");
+    report("");
     try {
       await request(path, options, true);
+      report(options.method === "POST" ? "c_reserved" : "c_removed");
       refresh((v) => v + 1);
     } catch (e) {
       notify(error(e));
@@ -34,15 +38,26 @@ export function XuiSlots() {
   if (failure) return <p role="alert">{error(failure)}</p>;
   if (!data?.panels?.length) return null;
   return (
-    <section className="card">
+    <section className="card slots">
+      {feedback && <p role="status">{t(feedback)}</p>}
       <h2>{t("x_slots")}</h2>
       <p className="notice">{t("x_slotWarning")}</p>
       {problem && <p role="alert">{problem}</p>}
       {data.panels.map((p) => (
-        <div key={p.backendId}>
+        <div className="slot-panel" key={p.backendId}>
           <h3>
-            {p.name} · {p.used}/{p.limit}
+            <Server size={19} /> {p.name}{" "}
+            <small>
+              {p.used} / {p.limit}
+            </small>
           </h3>
+          <meter
+            min={0}
+            max={p.limit}
+            value={p.used}
+            aria-label={`${p.name}: ${t("c_quota")}`}
+          />
+          {p.used >= p.limit && <small>{t("c_full")}</small>}
           {p.devices.map((d) => (
             <div key={d.id} className="device">
               <strong>{d.title}</strong>
@@ -74,9 +89,17 @@ export function XuiSlots() {
             >
               <label>
                 {t("x_device")}
-                <input name="title" maxLength={64} required disabled={busy} />
+                <input
+                  className="input"
+                  placeholder={t("c_placeholder")}
+                  name="title"
+                  maxLength={64}
+                  required
+                  disabled={busy}
+                />
               </label>
-              <button className="btn" disabled={busy}>
+              <button className="btn primary" disabled={busy}>
+                <Plus size={16} />
                 {t("x_add")}
               </button>
             </form>

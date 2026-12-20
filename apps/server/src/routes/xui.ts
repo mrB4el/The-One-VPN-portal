@@ -9,7 +9,7 @@ import {
   type makeSessionGuard,
 } from "../plugins/session-guard.js";
 import { providers, parseCsvList } from "../config.js";
-import { managed, settings, type Profile } from "../services/xui-policy.js";
+import { assignmentOptions, requestAssignment, managed, settings, type Profile } from "../services/xui-policy.js";
 import { XuiClient } from "../providers/panels/xui.js";
 import { recordAudit } from "../services/audit.js";
 
@@ -67,6 +67,31 @@ export function xuiRoutes(
       return [{ id, name, enabled, ...policy }];
     });
     return { profiles: profiles.map((p) => p.id), groups, panels };
+  });
+  const assignmentPath = "/api/admin/xui/assignments/:userId";
+  const positiveId = z.number().int().positive().max(2147483647);
+  function targetId(params: unknown) {
+    const parsed = z.object({ userId: z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(positiveId) }).safeParse(params);
+    if (!parsed.success) throw invalid();
+    return parsed.data.userId;
+  }
+  app.get(assignmentPath, { preHandler }, async (req) => {
+    const userId = targetId(req.params);
+    return db.$transaction(async tx => {
+      if (!await tx.user.findUnique({ where: { id: userId }, select: { id: true } }))
+        throw new ApiError("USER_NOT_FOUND", "User not found", 404);
+      return { panels: await assignmentOptions(tx, config, userId) };
+    });
+  });
+  app.post(assignmentPath, write, async (req) => {
+    const userId = targetId(req.params);
+    const parsed = z.object({ backendId: positiveId, revision: z.string().uuid() }).strict().safeParse(req.body);
+    if (!parsed.success) throw invalid();
+    const created = await db.$transaction(tx =>
+      requestAssignment(tx, config, userId, req.user!.id, parsed.data),
+    );
+    if (!created) throw conflict();
+    return { userId, backendId: parsed.data.backendId, jobsEnqueued: 1 };
   });
   app.post("/api/admin/xui/probe", write, async (req) => {
     const parsed = settings

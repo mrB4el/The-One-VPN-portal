@@ -43,3 +43,20 @@ it.each([
   config({ productName: "Untrusted", ...bad });
   expect(await loadBrand()).toEqual(defaultBrand);
 });
+
+it("C3 accepts bounded localized notes, never HTML", async () => {
+  config({ setupNotes: { ru: "Тест", en: "Test" } });
+  expect(await loadBrand()).toMatchObject({ setupNotes: { en: "Test" } });
+  for (const ru of ["<iframe>", "x".repeat(601)]) {
+    config({ setupNotes: { ru } });
+    expect(await loadBrand()).toEqual(defaultBrand);
+  }
+});
+
+it('loads published branding over static layout without retaining a stale revision on error',async()=>{
+ const settings={productName:'Published',organizationName:'IT',light:'#006e61',dark:'#69ddc2',setupNotes:{ru:'Тест',en:'Demo only'},supportUrl:'https://help.example.org/',instructionsUrl:''};
+ let offline=false;
+ vi.stubGlobal('fetch',async(url:string)=>String(url).endsWith('/api/branding')?Response.json({revision:8,settings},{status:offline?503:200}):Response.json({productName:'File',appearance:{user:{layout:'compact'}}}));
+ expect(await loadBrand()).toMatchObject({productName:'Published',revision:8,published:true,appearance:{user:{layout:'compact'}}});
+ offline=true;const fallback=await loadBrand();expect(fallback.productName).toBe('File');expect(fallback).not.toHaveProperty('revision');
+});

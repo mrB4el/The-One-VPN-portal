@@ -17,6 +17,10 @@ Pass secrets via the process environment, not the command line or browser. Addit
 
 ### Managed 3X-UI profiles (Strict)
 
+**Explicit assignment (C2.2).** As ADMIN, open Users → Details → Assign panel. Review the employee, panel and group before confirming. `GET /api/admin/xui/assignments/:userId` returns only eligible unassigned panels (`backendId`, `name`, `group`, `revision`). `POST` to the same path accepts only `{ backendId, revision }` with session, CSRF and strict rate limit. Both routes require ADMIN. The server uses the stored primary identity and group snapshot, not a live IdP lookup. It rechecks eligibility and the pinned panel under locks. A stale revision, ineligible user or existing assignment (including disabled) returns `409` without creating another job. Refresh the user and check Audit after an uncertain response.
+
+Success means one local assignment, one `provision` intent and one `xui.assignment.requested` audit entry. Strict still refuses issue (`UNSUPPORTED`); this is not VPN access. Login-based planning is unchanged. No new environment variables or migrations.
+
 Optional; absent `XUI_PROFILES` means no managed dispatch. Set the same profiles, secrets, database, primary IdP and group policy in the API and worker. Example shape only (replace the example GUID, URLs and subscription path with deployment values):
 
 ```json

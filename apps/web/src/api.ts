@@ -262,6 +262,14 @@ export async function unblockUser(id: number): Promise<ActionResponse> {
   return (await request(`/api/admin/users/${id}/unblock`, { method: "POST" }, true)) as ActionResponse;
 }
 
+export async function getAdminBranding(): Promise<{revision:number;settings:unknown|null}>{
+ return (await request('/api/admin/branding')) as never;
+}
+
+export async function publishBranding(revision:number,settings:unknown|null): Promise<{revision:number}>{
+ return await request('/api/admin/branding',{method:'POST',body:JSON.stringify({revision,settings})},true) as never;
+}
+
 export async function resyncUser(id: number): Promise<ActionResponse> {
   // Canonical lower-case UUID, as required by the backend contract.
   const key = pendingResync.get(id) ?? crypto.randomUUID();
@@ -270,7 +278,13 @@ export async function resyncUser(id: number): Promise<ActionResponse> {
       method: "POST",
       headers: { "Idempotency-Key": key },
     }, true) as ActionResponse;
-  if (result?.userId !== id) throw new Error("Синхронизация не подтверждена");
+  if (
+    result?.userId !== id ||
+    typeof result.jobsEnqueued !== "number" ||
+    !Number.isSafeInteger(result.jobsEnqueued) || result.jobsEnqueued < 0 ||
+    (result.replayed !== undefined && typeof result.replayed !== "boolean") ||
+    (result.replayed && result.jobsEnqueued !== 0)
+  ) throw new Error("Синхронизация не подтверждена");
   if (pendingResync.get(id) === key) pendingResync.delete(id);
   return result;
 }

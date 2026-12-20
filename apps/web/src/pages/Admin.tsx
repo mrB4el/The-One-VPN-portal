@@ -9,11 +9,24 @@ import {
   unblockUser,
   resyncUser,
   type ActionResponse,
+  type AdminUserRow,
+  ApiClientError,
 } from "../api";
 import { getAdminSummary } from "../api";
 import { useResource } from "../features/useResource";
 import { useUI } from "../ui";
-import { UsersRound, UserLock, Clock3, CircleAlert } from "lucide-react";
+import { AssignPanel } from "../features/AssignPanel";
+import { BrandEditor } from "../features/BrandEditor";
+import {
+  Palette,
+  Server,
+  ScrollText,
+  ListChecks,
+  UsersRound,
+  UserLock,
+  Clock3,
+  CircleAlert,
+} from "lucide-react";
 const metrics = {
   total: UsersRound,
   blocked: UserLock,
@@ -51,9 +64,21 @@ const jobStates = [
   "UNSUPPORTED",
   "SUPERSEDED",
 ];
-const tabs = ["users", "panels", "jobs", "audit"] as const;
+const icons = {
+  users: UsersRound,
+  panels: Server,
+  jobs: ListChecks,
+  audit: ScrollText,
+  brand: Palette,
+};
+const tabs = ["users", "panels", "jobs", "audit", "brand"] as const;
 import { XuiEditor } from "../features/XuiEditor";
-export function AdminPage({manage}: { manage?: boolean; onSignOut: () => Promise<void> }) {
+export function AdminPage({
+  manage,
+}: {
+  manage?: boolean;
+  onSignOut: () => Promise<void>;
+}) {
   const { t } = useUI();
   const [tab, go] = useState<(typeof tabs)[number]>("users");
   const [revision, refresh] = React.useReducer((n) => n + 1, 0);
@@ -66,32 +91,47 @@ export function AdminPage({manage}: { manage?: boolean; onSignOut: () => Promise
           {t("refresh")}
         </button>
       </header>
-      <Summary revision={revision} />
-      <nav className="toolbar" aria-label={t("adminArea")}>
-        {tabs.map((key) => (
-          <button
-            key={key}
-            className={tab === key ? "btn active" : "btn"}
-            aria-pressed={tab === key}
-            disabled={busy}
-            onClick={() => go(key)}
-          >
-            {t("adm_" + key)}
-          </button>
-        ))}
-      </nav>
-      {tab === "users" ? (
-        <UsersTab {...{ revision, refresh, busy, lock }} />
-      ) : tab === "panels" ? (
-        <>
-          <Panels revision={revision} />
-          {manage && <XuiEditor key={revision} refresh={refresh} />}
-        </>
-      ) : tab === "jobs" ? (
-        <Jobs revision={revision} />
-      ) : (
-        <Audit revision={revision} />
-      )}
+      <div className="workspace">
+        <nav className="rail" aria-label={t("adminArea")}>
+          <p className="eyebrow">{t("c_workspace")}</p>
+          {tabs
+            .filter((key) => manage || key !== "brand")
+            .map((key) => (
+              <button
+                key={key}
+                className={tab === key ? "btn active" : "btn"}
+                aria-current={tab === key ? "page" : undefined}
+                aria-pressed={tab === key}
+                disabled={busy}
+                onClick={() => go(key)}
+              >
+                {React.createElement(icons[key], {
+                  size: 18,
+                  "aria-hidden": true,
+                })}
+                {t(key === "brand" ? "c_brand" : "adm_" + key)}
+              </button>
+            ))}
+        </nav>
+        <div className="workbody">
+          <Summary revision={revision} />
+          <h2>{t(tab === "brand" ? "c_brand" : "adm_" + tab)}</h2>
+          {tab === "brand" && manage ? (
+            <BrandEditor />
+          ) : tab === "users" ? (
+            <UsersTab {...{ revision, refresh, busy, lock, manage }} />
+          ) : tab === "panels" ? (
+            <>
+              <Panels revision={revision} />
+              {manage && <XuiEditor key={revision} refresh={refresh} />}
+            </>
+          ) : tab === "jobs" ? (
+            <Jobs revision={revision} />
+          ) : (
+            <Audit revision={revision} />
+          )}
+        </div>
+      </div>
     </main>
   );
 }
@@ -152,17 +192,19 @@ const statuses = [
   "REVOKE_PENDING",
 ];
 function UsersTab({
+  manage,
   revision,
   refresh,
   busy,
   lock,
 }: {
+  manage?: boolean;
   busy: boolean;
   lock: (v: boolean) => void;
   revision: number;
   refresh: () => void;
 }): React.JSX.Element {
-  const { t, date } = useUI();
+  const { t } = useUI();
   const [filters, setFilters] = useState<Record<string, string>>({
     sort: "createdAt",
     dir: "desc",
@@ -185,7 +227,7 @@ function UsersTab({
 
   const [id, select] = useState<number>();
   const [result, report] = useState<{
-    action: Action;
+    action: Action | "requested";
     response: ActionResponse;
   }>();
   function changePage(next: number) {
@@ -212,7 +254,7 @@ function UsersTab({
       {id !== undefined && (
         <Detail
           key={`${id}:${revision}`}
-          {...{ id, revision, busy, lock }}
+          {...{ id, revision, busy, lock, manage }}
           close={() => select(undefined)}
           done={(action, response) => {
             select(undefined);
@@ -271,42 +313,8 @@ function UsersTab({
         {!data ? (
           <State failure={failure} />
         ) : (
-          <Table
-            columns={[
-              "#",
-              "displayName",
-              "role",
-              "status",
-              "policy",
-              "blocked",
-              "groups",
-              "lastSeenAt",
-              "details",
-            ]}
-            rows={visible.map((r) => [
-              r.id,
-              <>
-                <strong>{r.displayName}</strong>
-                <small>{r.email}</small>
-              </>,
-              r.role,
-              t("status_" + r.status),
-              t(r.enabledByPolicy ? "adm_yes" : "adm_no"),
-              t(r.adminBlocked ? "adm_yes" : "adm_no"),
-              r.groups.join(", ") || "—",
-              date(r.lastSeenAt),
-              <button
-                className="btn"
-                aria-expanded={id === r.id}
-                onClick={() => {
-                  report(undefined);
-                  select(r.id);
-                }}
-              >
-                {t("adm_details")}
-              </button>,
-            ])}
-          />
+          <UserRows rows={visible} detail={id} lock={lock} refresh={refresh}
+            open={(userId) => { report(undefined); select(userId); }} />
         )}
         <div className="toolbar pager">
           <button
@@ -342,7 +350,128 @@ function UsersTab({
     </section>
   );
 }
+type Outcome = { label: string; retry?: boolean };
+
+// The table unmounts on a new query, page or revision. Never carry selections across lists.
+function UserRows({ rows, detail, open, lock, refresh }: {
+  rows: AdminUserRow[];
+  detail?: number;
+  open: (id: number) => void;
+  lock: (busy: boolean) => void;
+  refresh: () => void;
+}) {
+  const { t, date, error } = useUI();
+  const [picked, setPicked] = useState<number[]>([]);
+  const [review, setReview] = useState(false);
+  const [results, setResults] = useState<Record<number, Outcome>>();
+  const selected = rows.filter(row => picked.includes(row.id));
+  const running = React.useRef(false);
+  const mounted = React.useRef(true);
+  React.useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  function toggle(id: number) {
+    setPicked(ids => ids.includes(id) ? ids.filter(n => n !== id) : [...ids, id]);
+  }
+
+  async function submit() {
+    if (running.current) return;
+    running.current = true;
+    lock(true);
+    setReview(false);
+    const next = { ...results };
+    try {
+      for (const { id } of selected) {
+        if (!mounted.current) break;
+        if (results && !results[id]?.retry) continue;
+        try {
+          const response = await resyncUser(id);
+          const label = response.replayed ? t("c_received") : response.jobsEnqueued === 0
+            ? t("adm_noEnabled") : `${t("adm_added")}: ${response.jobsEnqueued}`;
+          next[id] = { label };
+        } catch (e) {
+          const api = e instanceof ApiClientError ? e : undefined;
+          const denied = api?.httpStatus === 401 || api?.httpStatus === 403;
+          next[id] = { label: error(e), retry: !denied && (!api || api.retryable || api.httpStatus >= 500 || api.httpStatus === 429) };
+          if (denied || api?.httpStatus === 429) break;
+        }
+        setResults({ ...next });
+      }
+    } finally {
+      setResults(next);
+      running.current = false;
+      lock(false);
+    }
+  }
+
+  return <>
+    {selected.length > 0 && <div className="notice" role={review ? "alertdialog" : "region"} aria-label={t("c_bulk")}>
+      <strong>{t("c_selected")}: {selected.length}</strong>
+      {(review || results) && <>
+        <p>{t("c_scope")} {t("adm_warning")}</p>
+        <ul aria-live="polite">{selected.map(row => <li key={row.id}>
+          #{row.id} · {row.displayName}
+          {results && ` — ${results[row.id]?.label ?? (running.current ? t("loading") : t("c_skipped"))}`}
+        </li>)}</ul>
+      </>}
+      <div className="toolbar">
+        {results ? <>
+          {Object.values(results).some(item => item.retry) &&
+            <button className="btn" onClick={submit}>{t("c_retryBulk")}</button>}
+          <button className="btn" onClick={refresh}>{t("c_dismiss")}</button>
+        </> : <>
+          <button className="btn primary" onClick={review ? submit : () => setReview(true)}>
+            {t(review ? "adm_confirm" : "c_bulk")}
+          </button>
+          <button className="btn" onClick={() => { setReview(false); setPicked([]); }}>{t("cancel")}</button>
+        </>}
+      </div>
+    </div>}
+          <Table
+            columns={[
+              "pick",
+              "#",
+              "displayName",
+              "role",
+              "status",
+              "policy",
+              "blocked",
+              "groups",
+              "lastSeenAt",
+              "details",
+            ]}
+            rows={rows.map((r) => [
+              <input type="checkbox" aria-label={`${t("adm_pick")} #${r.id} ${r.displayName}`}
+                disabled={review || !!results || detail !== undefined}
+                checked={picked.includes(r.id)} onChange={() => toggle(r.id)} />,
+              r.id,
+              <>
+                <strong>{r.displayName}</strong>
+                <small>{r.email}</small>
+              </>,
+              r.role,
+              t("status_" + r.status),
+              t(r.enabledByPolicy ? "adm_yes" : "adm_no"),
+              t(r.adminBlocked ? "adm_yes" : "adm_no"),
+              r.groups.join(", ") || "—",
+              date(r.lastSeenAt),
+              <button
+                className="btn"
+                aria-expanded={detail === r.id}
+                disabled={picked.length > 0}
+                onClick={() => open(r.id)}
+              >
+                {t("adm_details")}
+              </button>,
+            ])}
+          />
+  </>;
+}
+
 function Detail({
+  manage,
   id,
   revision,
   busy,
@@ -350,16 +479,18 @@ function Detail({
   close,
   done,
 }: {
+  manage?: boolean;
   id: number;
   revision: number;
   busy: boolean;
   lock: (v: boolean) => void;
   close: () => void;
-  done: (action: Action, response: ActionResponse) => void;
+  done: (action: Action | "requested", response: ActionResponse) => void;
 }) {
   const { t, date, error } = useUI();
   const load = useCallback(() => getAdminUser(id), [id]);
   const { data: u, failure } = useResource(load, revision);
+  const [assigning, setAssigning] = useState(false);
   const [pending, ask] = useState<Action>();
   const [problem, setProblem] = useState<unknown>();
   const ref = React.useRef<HTMLDivElement>(null);
@@ -403,7 +534,10 @@ function Detail({
           <p className="muted">
             IdP: {u.issuer} · Subject: {u.subject}
           </p>
-          {pending ? (
+          {assigning && manage ? (
+            <AssignPanel id={id} name={u.displayName} busy={busy} lock={lock}
+              cancel={() => setAssigning(false)} done={response => done("requested", response)} />
+          ) : pending ? (
             <div role="alertdialog" aria-label={t("adm_" + pending)}>
               <strong>
                 {t("adm_" + pending)} · {u.displayName} (#{id})
@@ -443,6 +577,9 @@ function Detail({
               <button className="btn" onClick={() => ask("sync")}>
                 {t("adm_sync")}
               </button>
+              {manage && u.role === "USER" && (
+                <button className="btn" onClick={() => setAssigning(true)}>{t("c_assignPanel")}</button>
+              )}
             </div>
           )}
           <h3>{t("adm_assign")}</h3>
@@ -512,11 +649,33 @@ function Panels({ revision }: { revision: number }) {
   const { data, failure } = useResource(getAdminPanels, revision);
   if (failure) return <p role="alert">{error(failure)}</p>;
   if (!data) return <p role="status">{t("loading")}</p>;
-  return <section className="card">
-    {data.panels.some(p => p.kind === "3xui") && <p className="notice">{t("adm_panelWarning")}</p>}
-    <Table columns={["#", "server", "panelKind", "panelEnabled", "assign", "panelQueued", "panelIssues"]}
-      rows={data.panels.map(p => [p.id, p.name, p.kind, t(p.enabled ? "adm_yes" : "adm_no"), p.assignments, p.queued, p.issues])} />
-  </section>;
+  return (
+    <section className="card">
+      {data.panels.some((p) => p.kind === "3xui") && (
+        <p className="notice">{t("adm_panelWarning")}</p>
+      )}
+      <Table
+        columns={[
+          "#",
+          "server",
+          "panelKind",
+          "panelEnabled",
+          "assign",
+          "panelQueued",
+          "panelIssues",
+        ]}
+        rows={data.panels.map((p) => [
+          p.id,
+          p.name,
+          p.kind,
+          t(p.enabled ? "adm_yes" : "adm_no"),
+          p.assignments,
+          p.queued,
+          p.issues,
+        ])}
+      />
+    </section>
+  );
 }
 
 function Jobs({ revision }: { revision: number }) {
@@ -575,9 +734,56 @@ function Jobs({ revision }: { revision: number }) {
 function Audit({ revision }: { revision: number }) {
   const { t, date } = useUI();
   const { data, failure } = useResource(getAdminAudit, revision);
+  const [query, search] = useState("");
+  const [failed, filter] = useState(false);
+  const term = query.trim().toLowerCase();
+  const rows = (data?.events ?? []).filter(
+    (e) =>
+      (!failed || !e.success) &&
+      [
+        e.action,
+        `${e.actorType}:${e.actorId}`,
+        `${e.targetType}:${e.targetId}`,
+        e.backendId,
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(term),
+  );
   return (
     <section className="card admin-panel">
-      <p className="muted">{t("adm_latest")}</p>
+      <div className="query">
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+          aria-label={t("c_find")}
+          placeholder={t("c_find")}
+        />
+        <button
+          className={failed ? "btn active" : "btn"}
+          aria-pressed={failed}
+          onClick={() => filter(!failed)}
+        >
+          {t("c_failed")}
+        </button>
+        <button
+          className="btn"
+          onClick={() => {
+            search("");
+            filter(false);
+          }}
+        >
+          {t("c_reset")}
+        </button>
+      </div>
+      <p className="muted" role="status">
+        {t("adm_latest")} ·{" "}
+        {t("c_shown", {
+          visible: rows.length,
+          total: data?.events?.length ?? 0,
+        })}
+      </p>
       {!data ? (
         <State failure={failure} />
       ) : (
@@ -590,7 +796,7 @@ function Audit({ revision }: { revision: number }) {
             "server",
             "success",
           ]}
-          rows={data.events.map((e) => [
+          rows={rows.map((e) => [
             date(e.createdAt),
             `${e.actorType}:${e.actorId}`,
             e.action,

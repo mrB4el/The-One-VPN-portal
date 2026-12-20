@@ -1,3 +1,5 @@
+import { API_BASE } from "../api";
+
 type Area = "login" | "admin" | "user";
 type Mode = "system" | "light" | "dark";
 type Settings = {
@@ -9,10 +11,14 @@ type Settings = {
 };
 type Theme = { light: string; dark: string; radius?: number };
 export interface Brand {
+  revision?: number;
+  published?: boolean;
   productName: string;
   organizationName: string;
   locale: "ru" | "en";
   logo?: string;
+  logoFile?: string;
+  setupNotes?: Partial<Record<"ru" | "en", string>>;
   supportUrl?: string;
   instructionsUrl?: string;
   appearance: Record<Area, Settings>;
@@ -59,7 +65,7 @@ const layouts = {
   user: ["minimal", "compact", "dashboard"],
   admin: ["dashboard", "compact"],
 };
-function validate(raw: unknown): Brand {
+export function validate(raw: unknown): Brand {
   object(raw, [
     "productName",
     "organizationName",
@@ -67,6 +73,7 @@ function validate(raw: unknown): Brand {
     "locale",
     "supportUrl",
     "instructionsUrl",
+    "setupNotes",
     "themes",
     "appearance",
   ]);
@@ -143,10 +150,26 @@ function validate(raw: unknown): Brand {
       brand.appearance[area] = next;
     }
   }
+  if (raw.setupNotes !== undefined) {
+    object(raw.setupNotes, ["ru", "en"]);
+    brand.setupNotes = {};
+    for (const lang of ["ru", "en"] as const) {
+      const note = raw.setupNotes[lang];
+      if (note !== undefined) {
+        check(
+          typeof note === "string" &&
+            note.length <= 600 &&
+            !/[<>\u0000-\u0009\u000b\u000c\u000e-\u001f]/.test(note),
+        );
+        brand.setupNotes[lang] = note.trim();
+      }
+    }
+  }
   if (raw.logo !== undefined) {
     check(
       typeof raw.logo === "string" && /^[a-z0-9_-]{1,60}\.png$/i.test(raw.logo),
     );
+    brand.logoFile = raw.logo;
     brand.logo = "/branding/" + raw.logo;
   }
   return brand;
@@ -163,7 +186,7 @@ async function fetchLocal(url: string, max: number) {
   check(bytes.length <= max);
   return bytes;
 }
-export async function loadBrand(): Promise<Brand> {
+async function fileBrand(): Promise<Brand> {
   try {
     const bytes = await fetchLocal("/branding/config.json", 32768);
     const brand = validate(JSON.parse(new TextDecoder().decode(bytes)));
@@ -187,6 +210,44 @@ export async function loadBrand(): Promise<Brand> {
     console.warn("Brand unavailable; using built-in appearance.");
     return defaultBrand;
   }
+}
+// Never derive a write revision from a failed public read.
+export async function loadBrand():Promise<Brand>{
+ const [file,remote]=await Promise.all([fileBrand(),fetchLocal(`${API_BASE}/api/branding`,32768).catch(()=>null)]);
+ if(!remote)return file;
+ try {
+  const data=JSON.parse(new TextDecoder().decode(remote));
+  object(data,['revision','settings']);
+  const {revision,settings}=data;
+  check(typeof revision==='number' && Number.isSafeInteger(revision) && revision>=0);
+  if(settings===null)return {...file,revision,published:false};
+  object(settings,['productName','organizationName','light','dark','setupNotes','supportUrl','instructionsUrl']);
+  const {light,dark,productName,organizationName,setupNotes,supportUrl,instructionsUrl}=settings;
+  const checked=validate({productName,organizationName:organizationName||undefined,setupNotes,supportUrl:supportUrl||undefined,instructionsUrl:instructionsUrl||undefined,themes:{overlay:{light,dark}}});
+  const key=userThemeKey(file);
+  return {...file,revision,published:true,productName:checked.productName,organizationName:checked.organizationName,setupNotes:checked.setupNotes,supportUrl:checked.supportUrl,instructionsUrl:checked.instructionsUrl,
+   appearance:{...file.appearance,user:{...file.appearance.user,theme:key}},
+   themes:{...file.themes,[key]:{...file.themes[file.appearance.user.theme],...checked.themes.overlay}}};
+ }catch{return file}
+}
+
+export function userThemeKey(brand:Brand){
+ let key='portal-user';
+ for(let n=1;Object.hasOwn(brand.themes,key);n++){
+  if(brand.appearance.user.theme===key && brand.appearance.login.theme!==key && brand.appearance.admin.theme!==key)break;
+  key=`portal-user-${n}`;
+ }
+ return key;
+}
+
+// Payload accepted by POST /api/admin/branding; derived from the live employee theme.
+export function publishPayload(brand:Brand,light:string,dark:string){
+ const key=userThemeKey(brand);
+ const overlay=brand.themes[key];
+ return {productName:brand.productName,organizationName:brand.organizationName,
+  setupNotes:brand.setupNotes??{ru:'',en:''},
+  supportUrl:brand.supportUrl??'',instructionsUrl:brand.instructionsUrl??'',
+  light:overlay?.light??light,dark:overlay?.dark??dark};
 }
 export function applyBrand(
   brand: Brand,
