@@ -1,3 +1,7 @@
+import { retryCandidate, retryJob } from "../services/job-retry.js";
+import { MAX_ATTEMPTS } from "../workers/lease.js";
+import { securityRoutes } from "./security.js";
+import { idpRoutes } from "./idp.js";
 import { brandingRoutes } from "./branding.js";
 import { xuiRoutes } from "./xui.js";
 import { policyRevisions } from "../services/policy.js";
@@ -65,6 +69,8 @@ export async function adminRoutes(
   const sessionGuard = makeSessionGuard(db, config.cookieName, policyRevisions(config));
   xuiRoutes(app,deps,sessionGuard);
   brandingRoutes(app, deps, sessionGuard);
+  securityRoutes(app, deps, sessionGuard);
+  idpRoutes(app, deps, sessionGuard);
   const roleGuard = makeRoleGuard(["OPERATOR", "ADMIN"]);
   const csrfGuard = makeCsrfGuard();
   const readOpts = { preHandler: [sessionGuard, roleGuard] };
@@ -128,6 +134,7 @@ export async function adminRoutes(
         enabledByPolicy: u.enabledByPolicy,
         disabledReason: u.disabledReason,
         lastSeenAt: u.lastSeenAt,
+        updatedAt: u.updatedAt,
         groups: u.groups.map((g) => g.group.name),
       })),
     };
@@ -198,8 +205,16 @@ export async function adminRoutes(
       orderBy: { createdAt: "desc" },
       take: limit,
     });
+    const candidates = req.user?.role === "ADMIN" ? jobs.filter(retryCandidate) : [];
+    const latest = candidates.length ? await db.syncJob.groupBy({
+      by: ["userId", "backendId"], _max: { id: true },
+      where: { action: "resync", OR: candidates.map(({ userId, backendId }) => ({ userId, backendId })) },
+    }) : [];
+    const latestIds = new Set(latest.map(row => row._max.id));
     return {
       jobs: jobs.map((j) => ({
+        maxAttempts: MAX_ATTEMPTS,
+        retryCandidate: latestIds.has(j.id) && retryCandidate(j),
         id: j.id,
         userId: j.userId,
         backendId: j.backendId,
@@ -212,6 +227,14 @@ export async function adminRoutes(
         completedAt: j.completedAt,
       })),
     };
+  });
+
+  app.post("/api/admin/jobs/:id/retry", {
+    preHandler: [sessionGuard, makeRoleGuard(["ADMIN"]), csrfGuard],
+    config: { rateLimit: { max: config.rateLimitStrictMax } },
+  }, async req => {
+    const id = parseId((req.params as Record<string, string>).id ?? "");
+    return db.$transaction(tx => retryJob(tx, config, id, req.user!.id));
   });
 
   app.get("/api/admin/audit", readOpts, async (req) => {
@@ -239,13 +262,27 @@ export async function adminRoutes(
 
   // ---------- mutations ----------
 
+  // Legacy detail actions have no body. A bulk decision must match the reviewed snapshot.
+  async function lockHoldTarget(tx: Prisma.TransactionClient, id: number, actor: { id: number; role: string }, body: unknown, block: boolean) {
+    const parsed = z.object({ expectedUpdatedAt: z.string().datetime() }).strict().optional().safeParse(body);
+    if (!parsed.success) throw new ApiError("INVALID_REQUEST", "Invalid user revision", 400);
+    const [user] = await tx.$queryRaw<Array<{ role: string; adminBlocked: boolean; status: string; updatedAt: Date }>>`
+      SELECT role, "adminBlocked", status, "updatedAt" FROM "User" WHERE id = ${id} FOR UPDATE`;
+    if (!user) throw new ApiError("USER_NOT_FOUND", "User not found", 404);
+    if (actor.id === id || (user.role !== "USER" && (parsed.data || actor.role !== "ADMIN")))
+      throw new ApiError("FORBIDDEN", "Protected account", 403);
+    if (parsed.data && (user.updatedAt.toISOString() !== parsed.data.expectedUpdatedAt || user.adminBlocked === block))
+      throw new ApiError("CONFLICT", "Refresh user before changing hold", 409);
+    return user;
+  }
+
   app.post(
     "/api/admin/users/:id/block",
     writeOpts,
     async (req) => {
       const id = parseId((req.params as Record<string, string>).id ?? "");
       return db.$transaction(async (tx) => {
-        // Take the user row lock first, as in session issuance and identity sync.
+        await lockHoldTarget(tx, id, req.user!, req.body, true);
         const changed = await tx.user.updateMany({
           where: { id },
           data: {
@@ -286,9 +323,7 @@ export async function adminRoutes(
       const id = parseId((req.params as Record<string, string>).id ?? "");
       // Removing an admin hold is not a new identity assertion.
       return db.$transaction(async (tx) => {
-        const [user] = await tx.$queryRaw<Array<{ adminBlocked: boolean; status: string }>>`
-          SELECT "adminBlocked", status FROM "User" WHERE id = ${id} FOR UPDATE`;
-        if (!user) throw new ApiError("USER_NOT_FOUND", "User not found", 404);
+        const user = await lockHoldTarget(tx, id, req.user!, req.body, false);
         if (!user.adminBlocked) return { userId: id, status: user.status, jobsEnqueued: 0 };
 
         await tx.user.update({

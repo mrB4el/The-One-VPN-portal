@@ -10,7 +10,7 @@ Pass secrets via the process environment, not the command line or browser. Addit
 
 - `XUI_BACKEND_ID`: enabled database row, kind `3xui`, exact base `http://127.0.0.1:2053`, credentialsRef `env:XUI_TOKEN`.
 - `XUI_PANEL_GUID`, `XUI_INBOUND_ID`: trusted panel UUID and positive VLESS inbound ID.
-- `XUI_TOKEN`: restricted node-sync token. `XUI_DERIVATION_KEY_HEX`: original 64 lowercase hex characters used for this assignment, independent of the encryption key.
+- `XUI_TOKEN`: admin-scope token (deletion via `clients/bulkDel` is not in the node-sync allowlist on 3.12.0). `XUI_DERIVATION_KEY_HEX`: original 64 lowercase hex characters used for this assignment, independent of the encryption key.
 - `XUI_SUB_BASE`: trusted HTTPS subscription base including links path and trailing slash; no query or credentials. The local compose does not publish a TLS subscription endpoint. Provide a trusted relay; never disable certificate verification.
 
 `--local-once` has no scheduler. See [queue semantics](outbox.md#3x-ui-local) before running.
@@ -27,12 +27,13 @@ Optional; absent `XUI_PROFILES` means no managed dispatch. Set the same profiles
 [{"id":"office","base":"https://panel.example.org","guid":"932c80ee-4b24-4a14-951f-24449775c137","subBase":"https://sub.example.org/links/"}]
 ```
 
-- `XUI_PROFILES` is that JSON array. Each ID, panel GUID and base URL must be unique. For the `office` profile, inject `XUI_OFFICE_TOKEN` (node-sync) and `XUI_OFFICE_KEY` (independent 64 lowercase hex derivation key), plus `SUBSCRIPTION_KEY_HEX`. Never put keys in JSON, Git or browser storage. The only plain HTTP panel base accepted is the loopback stand `http://127.0.0.1:2053`. The subscription base must be HTTPS.
+- `XUI_PROFILES` is that JSON array. Each ID, panel GUID and base URL must be unique. For the `office` profile, inject `XUI_OFFICE_TOKEN` (admin scope) and `XUI_OFFICE_KEY` (independent 64 lowercase hex derivation key), plus `SUBSCRIPTION_KEY_HEX`. Never put keys in JSON, Git or browser storage. The only plain HTTP panel base accepted is the loopback stand `http://127.0.0.1:2053`. The subscription base must be HTTPS.
 - Restart both processes after changing server-side configuration. From `apps/server` after build, launch `node dist/cli/xui-worker.js --watch-managed` separately. It checks enabled managed panels in ID order, one job per panel per pass, waiting two seconds between passes. SIGINT/SIGTERM drains the current operation. No automatic start in the API. Legacy `env:XUI_TOKEN` rows are not migrated.
 - In **VPN panels** as ADMIN, choose the configured profile, check the connection, choose a local enabled VLESS inbound, primary provider/group, name and limit (1–20). Save enables synchronization, not new VPN issuance. A deployed assignment pins the profile, endpoint, GUID, inbound and group. Disable works offline; it pauses sync, **not** active tunnels. Changing a secret or deleting a profile is not revocation.
 - [Strict behavior and device reservations](outbox.md#managed-3x-ui). No new migration. Do not enable automatic access until selective live termination passes.
 
 [Optional linkOnly flag in OIDC_EXTRA_PROVIDERS](identity-linking.md).
+[Login labels and pause controls](multi-oidc.md) use the database; issuer, credentials and role mappings remain server-side.
 
 [Directory monitoring](directory-polling.md): `DIRECTORY_PROVIDERS`, `DIRECTORY_SECRET_*`, `DIRECTORY_POLL_SECONDS`, `DIRECTORY_RETRY_SECONDS`, `DIRECTORY_TTL_SECONDS` (loaded by `providers/directory/registry.ts`).
 
@@ -58,13 +59,21 @@ readable error. Copy `.env.example` → `.env` and fill in.
 | `POST_LOGIN_REDIRECT` | `/me` | Where the browser goes after successful login |
 | `VPN_ALLOWED_GROUPS` | empty | Comma-separated IdP groups granting VPN access. **Empty ⇒ nobody is admitted (fail closed)** |
 | `GROUP_ROLE_MAP` | empty | `group:role,...` maps IdP groups to portal roles (`user`/`operator`/`admin`); highest wins |
-| `SESSION_TTL_SECONDS` | `86400` | Session lifetime |
+| `SESSION_TTL_SECONDS` | `86400` | Maximum web session lifetime in seconds. ADMIN → Security can shorten it for new sessions. |
 | `COOKIE_NAME` | `portal_session` | Auth cookie name |
 | `COOKIE_SECURE` | auto | `true` when `NODE_ENV=production`, override explicitly if needed |
 | `CORS_ORIGIN` | `http://localhost:5173` | Frontend origin(s), comma-separated. Strict: API only trusts this origin |
 | `RATE_LIMIT_GLOBAL_MAX` | `100` | Requests/minute per IP, global |
 | `RATE_LIMIT_STRICT_MAX` | `20` | Stricter limit applied to `/auth/*` |
 | `BODY_LIMIT_BYTES` | `262144` | 256 KiB request body cap |
+
+## Web session limit (C3.3)
+
+Before deploying, back up PostgreSQL and apply `20261220125447_session_policy` with the updated runtime grants. Session issuance requires the seeded `SessionPolicy` row. No new environment variables.
+
+Under **Security**, an ADMIN can set a whole-second limit from 900 through `SESSION_TTL_SECONDS` (up to 2147483647), or restore the server setting. A lower server maximum always wins. Below 900 only reset is available. The limit applies at issuance, not on activity. For linked sign-ins the same limit also bounds the age of the primary confirmation. Existing sessions and VPN connections are unchanged.
+
+`GET /api/admin/security` returns the configured and effective limits with a revision. `POST` requires CSRF and `{revision, limitSeconds}` (`null` resets). On 409 reload and review the current policy. Both operations require ADMIN. Audit: `security.update`.
 
 ## Docker Compose (API and PostgreSQL only)
 

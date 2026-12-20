@@ -1,3 +1,4 @@
+import { pixelUrl, type Pixels } from "./assets";
 import { API_BASE } from "../api";
 
 type Area = "login" | "admin" | "user";
@@ -18,6 +19,9 @@ export interface Brand {
   locale: "ru" | "en";
   logo?: string;
   logoFile?: string;
+  fileLogo?: string;
+  favicon?: string;
+  pixels?: Pixels;
   setupNotes?: Partial<Record<"ru" | "en", string>>;
   supportUrl?: string;
   instructionsUrl?: string;
@@ -213,7 +217,7 @@ async function fileBrand(): Promise<Brand> {
 }
 // Never derive a write revision from a failed public read.
 export async function loadBrand():Promise<Brand>{
- const [file,remote]=await Promise.all([fileBrand(),fetchLocal(`${API_BASE}/api/branding`,32768).catch(()=>null)]);
+ const [file,remote]=await Promise.all([fileBrand(),fetchLocal(`${API_BASE}/api/branding`,131072).catch(()=>null)]);
  if(!remote)return file;
  try {
   const data=JSON.parse(new TextDecoder().decode(remote));
@@ -221,11 +225,22 @@ export async function loadBrand():Promise<Brand>{
   const {revision,settings}=data;
   check(typeof revision==='number' && Number.isSafeInteger(revision) && revision>=0);
   if(settings===null)return {...file,revision,published:false};
-  object(settings,['productName','organizationName','light','dark','setupNotes','supportUrl','instructionsUrl']);
+  object(settings,['productName','organizationName','light','dark','setupNotes','supportUrl','instructionsUrl','logoRgba','iconRgba']);
   const {light,dark,productName,organizationName,setupNotes,supportUrl,instructionsUrl}=settings;
   const checked=validate({productName,organizationName:organizationName||undefined,setupNotes,supportUrl:supportUrl||undefined,instructionsUrl:instructionsUrl||undefined,themes:{overlay:{light,dark}}});
   const key=userThemeKey(file);
-  return {...file,revision,published:true,productName:checked.productName,organizationName:checked.organizationName,setupNotes:checked.setupNotes,supportUrl:checked.supportUrl,instructionsUrl:checked.instructionsUrl,
+  const pixels: Pixels = {};
+  if (settings.logoRgba !== undefined || settings.iconRgba !== undefined) {
+    for (const asset of ["logoRgba", "iconRgba"] as const) {
+      const raw = settings[asset];
+      if (raw === undefined) continue;
+      check(typeof raw === "string");
+      pixels[asset] = raw;
+    }
+  }
+  const logo = pixels.logoRgba === undefined ? file.logo : pixelUrl(pixels.logoRgba, "logoRgba");
+  const favicon = pixels.iconRgba === undefined ? undefined : pixelUrl(pixels.iconRgba, "iconRgba");
+  return {...file,revision,published:true,pixels,logo,fileLogo:file.logo,favicon,productName:checked.productName,organizationName:checked.organizationName,setupNotes:checked.setupNotes,supportUrl:checked.supportUrl,instructionsUrl:checked.instructionsUrl,
    appearance:{...file.appearance,user:{...file.appearance.user,theme:key}},
    themes:{...file.themes,[key]:{...file.themes[file.appearance.user.theme],...checked.themes.overlay}}};
  }catch{return file}
@@ -242,12 +257,11 @@ export function userThemeKey(brand:Brand){
 
 // Payload accepted by POST /api/admin/branding; derived from the live employee theme.
 export function publishPayload(brand:Brand,light:string,dark:string){
- const key=userThemeKey(brand);
- const overlay=brand.themes[key];
+
  return {productName:brand.productName,organizationName:brand.organizationName,
   setupNotes:brand.setupNotes??{ru:'',en:''},
   supportUrl:brand.supportUrl??'',instructionsUrl:brand.instructionsUrl??'',
-  light:overlay?.light??light,dark:overlay?.dark??dark};
+  light,dark,...brand.pixels};
 }
 export function applyBrand(
   brand: Brand,
@@ -255,6 +269,12 @@ export function applyBrand(
   mode: Mode,
   theme?: string,
 ) {
+  const icon = document.createElement("link");
+  if (brand.favicon) {
+    icon.rel = "icon";
+    icon.href = brand.favicon;
+    document.head.append(icon);
+  }
   const el = document.documentElement;
   const settings = brand.appearance[area];
   const palette =
@@ -276,6 +296,7 @@ export function applyBrand(
   if (selected === "system") media?.addEventListener("change", update);
   return () => {
     media?.removeEventListener("change", update);
+    icon.remove();
     delete el.dataset.mode;
     delete el.dataset.layout;
     el.style.removeProperty("--accent");

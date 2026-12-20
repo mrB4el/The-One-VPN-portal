@@ -3,7 +3,7 @@ import { XuiClient } from "../../src/providers/panels/xui.js";
 import { vlessIdentity } from "../../src/providers/panels/xui-identity.js";
 
 const base = "https://panel.invalid/prefix";
-const target = { panelGuid: "ad5b09cb-b961-4313-a0a5-b359f9ee487a", inboundId: 7, assignmentId: 12 };
+const target = { panelGuid: "ad5b09cb-b961-4313-a0a5-b359f9ee487a", inboundId: 7, deviceId: 12 };
 const key = "ab".repeat(32);
 const identity = vlessIdentity(target, key);
 const ref = identity.email;

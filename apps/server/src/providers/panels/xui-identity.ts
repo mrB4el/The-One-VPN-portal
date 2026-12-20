@@ -4,18 +4,19 @@ import { ApiError } from "../../errors.js";
 
 const assignment = z.object({
   panelGuid: z.string().uuid(),
-  assignmentId: z.number().int().safe().positive(),
+  deviceId: z.number().int().safe().positive(),
   inboundId: z.number().int().safe().positive(),
 }).strict();
 export type VlessAssignment = z.infer<typeof assignment>;
 
-// One identity per immutable BackendUser on a pinned panel. Never derive from an
-// email address, access token, job ID or retry counter. A key change must conflict.
+// One identity per device on a pinned panel (ADR-0008: one device = one client).
+// Never derive from an email address, access token, job ID or retry counter.
+// A key change must conflict.
 export function vlessIdentity(target: VlessAssignment, key: string) {
   if (!assignment.safeParse(target).success || !/^[a-f0-9]{64}$/.test(key)) {
     throw new ApiError("INVALID_REQUEST", "XUI_CONFIG", 400);
   }
-  const context = `portal/v1/${target.panelGuid}/${target.assignmentId}`;
+  const context = `portal/v1/${target.panelGuid}/${target.deviceId}`;
   const digest = (label: string) => createHmac("sha256", Buffer.from(key, "hex"))
     .update(`${context}/${label}`).digest();
   const bytes = digest("vless");

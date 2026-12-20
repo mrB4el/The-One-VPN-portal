@@ -1,12 +1,20 @@
 import { useState } from "react";
 import { Download, Eye, Rocket, RotateCcw } from "lucide-react";
 import { publishPayload, validate } from "../branding";
-import { ApiClientError, getAdminBranding, publishBranding } from "../api";
+import { readPixels, pixelUrl, type Asset, type Pixels } from "../branding/assets";
+import { ApiClientError, publishBranding } from "../api";
 import { useUI } from "../ui";
 
 // Export the same public config accepted by loadBrand, not runtime logo data or preferences.
 export function BrandEditor() {
   const { brand, t } = useUI();
+  return <Editor key={brand.revision ?? "offline"} brand={brand} t={t} />;
+}
+
+function Editor({ brand, t }: Pick<ReturnType<typeof useUI>, "brand" | "t">) {
+  const [pixels, update] = useState<Pixels>(brand.pixels ?? {});
+  const [assetError, warn] = useState(false);
+  const [reading, loading] = useState(false);
   const [result, set] = useState<{
     json: string;
     name: string;
@@ -14,6 +22,8 @@ export function BrandEditor() {
     light: string;
     dark: string;
     notes: string[];
+    logo?: string;
+    settings: ReturnType<typeof publishPayload>;
   }>();
   const [invalid, fail] = useState(false);
   const [confirm, ask] = useState(false);
@@ -25,10 +35,23 @@ export function BrandEditor() {
     set(undefined);
     ask(false);
     failOp(undefined);
-    done(undefined);
     fail(false);
   }
+  const disabled = busy || reading || !!notice;
+  async function pick(asset: Asset, input: HTMLInputElement) {
+    const file = input.files?.[0];
+    if (!file || disabled) return;
+    clear();
+    warn(false);
+    loading(true);
+    try {
+      const value = await readPixels(file, asset);
+      update(old => ({ ...old, [asset]: value }));
+    } catch { warn(true); }
+    finally { input.value = ""; loading(false); }
+  }
   function preview(form: HTMLFormElement) {
+    if (disabled || assetError) return;
     clear();
     const fields = new FormData(form);
     const read = (k: string) => String(fields.get(k) ?? "").trim();
@@ -65,6 +88,8 @@ export function BrandEditor() {
       const safe = validate(JSON.parse(json));
       set({
         json,
+        settings: publishPayload({ ...safe, pixels }, light, dark),
+        logo: pixels.logoRgba ? pixelUrl(pixels.logoRgba, "logoRgba") : brand.fileLogo ?? (brand.pixels?.logoRgba ? undefined : brand.logo),
         name: safe.productName,
         company: safe.organizationName,
         light,
@@ -86,46 +111,25 @@ export function BrandEditor() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
-  async function publish() {
-    if (!result) return;
+  async function save(reset: boolean) {
+    if (!result || disabled || brand.revision === undefined) return;
     lock(true);
     failOp(undefined);
-    done(undefined);
-    try {
-      const { revision } = await getAdminBranding();
-      const base = { ...brand, productName: result.name, organizationName: result.company,
-        setupNotes: { ru: result.notes[0] ?? "", en: result.notes[1] ?? "" } };
-      const settings = publishPayload(base, result.light, result.dark);
-      const next = await publishBranding(revision, settings);
-      done(t("c_published", { revision: String(next.revision) }));
-      ask(false);
-    } catch (e) {
-      if (e instanceof ApiClientError && e.code === "CONFLICT") failOp(t("c_conflict"));
-      else failOp(t("c_publishFailed"));
-      ask(false);
-    } finally {
-      lock(false);
-    }
-  }
-  async function reset() {
-    lock(true);
-    failOp(undefined);
-    done(undefined);
     ask(false);
     try {
-      const { revision } = await getAdminBranding();
-      const next = await publishBranding(revision, null);
-      done(t("c_reset", { revision: String(next.revision) }));
+      // CAS against the exact revision used to populate this editor, never a later GET.
+      const next = await publishBranding(brand.revision, reset ? null : result.settings);
+      if (next?.revision !== brand.revision + 1) throw Error();
+      done(t(reset ? "c_restored" : "c_published", { revision: String(next.revision) }));
     } catch (e) {
-      if (e instanceof ApiClientError && e.code === "CONFLICT") failOp(t("c_conflict"));
-      else failOp(t("c_publishFailed"));
-    } finally {
-      lock(false);
-    }
+      failOp(t(e instanceof ApiClientError && e.code === "CONFLICT" ? "c_conflict" : "c_publishFailed"));
+    } finally { lock(false); }
   }
   return (
     <section className="card admin-panel studio">
       <p className="muted">{t("c_draft")}</p>
+      {brand.revision === undefined && <p role="status">{t("c_noRevision")}</p>}
+      <fieldset disabled={disabled}>
       <form
         onChange={clear}
         onSubmit={(e) => {
@@ -168,6 +172,23 @@ export function BrandEditor() {
           />
         </label>
         <small>{t("c_themeHelp")}</small>
+        {(["logoRgba", "iconRgba"] as const).map(asset => (
+          <div className="brand-asset" key={asset}>
+            <label>{t("c_" + asset)}
+              <span className="btn asset-picker">
+                {t(pixels[asset] ? "c_replacePng" : "c_pickPng")}
+                <input type="file" accept="image/png" name={asset} onChange={e => void pick(asset, e.currentTarget)} />
+              </span>
+            </label>
+            {pixels[asset] && <div className="toolbar">
+              <img src={pixelUrl(pixels[asset], asset)} alt={t("c_" + asset)} width="40" height="40" />
+              <button type="button" className="btn" onClick={() => {
+                clear(); warn(false); update(old => ({...old, [asset]: undefined}));
+              }}>{t("c_removeAsset")}</button>
+            </div>}
+          </div>
+        ))}
+        <small>{t("c_assetHint")}</small>
         {(["ru", "en"] as const).map((l) => (
           <label key={l}>
             {t("c_note")} · {l.toUpperCase()}
@@ -180,11 +201,13 @@ export function BrandEditor() {
             />
           </label>
         ))}
-        <button className="btn primary">
+        <button className="btn primary" disabled={assetError}>
           <Eye size={16} />
           {t("c_preview")}
         </button>
       </form>
+      </fieldset>
+      {assetError && <p role="alert">{t("c_badAsset")} <button className="btn" onClick={() => warn(false)}>{t("cancel")}</button></p>}
       {invalid && <p role="alert">{t("c_invalid")}</p>}
       {result && (
         <>
@@ -194,6 +217,7 @@ export function BrandEditor() {
                 key={i}
                 style={{ color, background: i ? "#142528" : "#f3f6f6" }}
               >
+                {result.logo && <img src={result.logo} alt="" width="56" height="56" />}
                 <strong>{result.name}</strong>
                 {result.company}
                 <br />
@@ -201,22 +225,29 @@ export function BrandEditor() {
               </span>
             ))}
           </output>
+          <div className="toolbar">
           <button className="btn" onClick={download}>
             <Download size={16} />
             {t("c_save")}
           </button>
-          <button className="btn primary" disabled={busy} onClick={publish}>
+          <button className="btn primary" disabled={disabled || confirm || brand.revision === undefined} onClick={() => save(false)}>
             <Rocket size={16} />
             {t("c_publish")}
           </button>
-          <button className="btn" disabled={busy} onClick={reset}>
+          <button className="btn" disabled={disabled || confirm || brand.revision === undefined} onClick={() => ask(true)}>
             <RotateCcw size={16} />
             {t("c_resetFile")}
           </button>
+          </div>
         </>
       )}
       {error && <p role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
+      {confirm && <div role="alertdialog" aria-label={t("c_resetConfirm")}>
+        <p>{t("c_resetConfirm")}</p>
+        <button className="btn" onClick={() => ask(false)}>{t("cancel")}</button>
+        <button className="btn primary" onClick={() => save(true)}>{t("adm_confirm")}</button>
+      </div>}
+      {notice && <p role="status">{notice} <button className="btn" onClick={() => location.reload()}>{t("refresh")}</button></p>}
     </section>
   );
 }

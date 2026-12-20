@@ -132,6 +132,7 @@ export async function logout(): Promise<void> {
 // ---------- admin (§17) ----------
 
 export interface AdminUserRow {
+  updatedAt: string;
   id: number;
   displayName: string;
   email: string | null;
@@ -195,6 +196,8 @@ export interface AdminUserDetail {
 }
 
 export interface SyncJobRow {
+  retryCandidate: boolean;
+  maxAttempts: number;
   id: number;
   userId: number;
   backendId: number;
@@ -254,16 +257,21 @@ export interface ActionResponse {
   note?: string;
 }
 
+export async function changeHold(row: AdminUserRow, action: "block" | "unblock") {
+  const response = await request(`/api/admin/users/${row.id}/${action}`, {
+    method: "POST", body: JSON.stringify({ expectedUpdatedAt: row.updatedAt }),
+  }, true) as ActionResponse;
+  if (response?.userId !== row.id || response.status !== (action === "block" ? "BLOCKED" : "DISABLED") ||
+      !Number.isSafeInteger(response.jobsEnqueued) || response.jobsEnqueued! < 0) throw new Error();
+  return response;
+}
+
 export async function blockUser(id: number): Promise<ActionResponse> {
   return (await request(`/api/admin/users/${id}/block`, { method: "POST" }, true)) as ActionResponse;
 }
 
 export async function unblockUser(id: number): Promise<ActionResponse> {
   return (await request(`/api/admin/users/${id}/unblock`, { method: "POST" }, true)) as ActionResponse;
-}
-
-export async function getAdminBranding(): Promise<{revision:number;settings:unknown|null}>{
- return (await request('/api/admin/branding')) as never;
 }
 
 export async function publishBranding(revision:number,settings:unknown|null): Promise<{revision:number}>{

@@ -1,0 +1,145 @@
+import { createHash } from "node:crypto";
+import type { Backend, PrismaClient } from "@prisma/client";
+import { z } from "zod";
+import type { AppConfig } from "../config.js";
+import { ApiError } from "../errors.js";
+import { XuiClient } from "../providers/panels/xui.js";
+import { resolvePanel } from "../services/xui-policy.js";
+import { claim, lockLease, finishJob, MAX_ATTEMPTS, type Result } from "./lease.js";
+
+const payloadSchema = z.object({
+  assignmentId: z.number().int().positive(),
+  version: z.number().int().nonnegative(),
+  deviceId: z.number().int().positive(),
+  binding: z.string().optional(),
+});
+const retry = (code: string): Result => ({ status: "PENDING", code });
+
+// Bound even non-cooperative transports. A timeout cannot recall a transmitted
+// delete, so the readback in deleteClient — not this race — decides success.
+async function bounded<T>(call: (signal: AbortSignal) => Promise<T>) {
+  const controller = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error("timeout"));
+      }, 10000);
+    });
+    return await Promise.race([call(controller.signal), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Revoke one device's client on a managed 3X-UI panel by deletion (ADR-0008).
+// Absence on readback is the only success proof; reconnect is then denied and
+// the old subscription dies. Never re-enable or replace here.
+export async function runXuiRemoval(
+  db: PrismaClient,
+  backend: Backend,
+  config: AppConfig,
+  fetchImpl: typeof fetch = fetch,
+) {
+  const entry = resolvePanel(config, backend);
+  const claimed = await claim(db, backend.id, "suspend");
+  if (!claimed) return "IDLE";
+  const job = claimed;
+  const { userId, backendId, id, attempts, idempotencyKey } = job;
+  const parsed = payloadSchema.safeParse(job.payloadJson);
+  const payload = parsed.success ? parsed.data : null;
+
+  // Check, dispatch and finish use separate transactions. No lock spans panel I/O.
+  async function checkpoint(result?: Result) {
+    return db.$transaction(async (tx) => {
+      if (!(await lockLease(tx, job))) return { status: "LOST" as const };
+      const assignment = await tx.backendUser.findUnique({
+        where: { userId_backendId: { userId, backendId } },
+        include: { backend: true },
+      });
+      const finish = (r: Result) => finishJob(tx, job, r);
+      if (
+        !payload ||
+        idempotencyKey !== `suspend:${payload.assignmentId}:${payload.version}:${payload.deviceId}`
+      )
+        return finish({ status: "FAILED", code: "INVALID_INTENT" });
+      if (
+        !assignment ||
+        assignment.id !== payload.assignmentId ||
+        assignment.version !== payload.version ||
+        assignment.desiredStatus !== "disabled" ||
+        assignment.backendId !== backend.id
+      )
+        return finish({ status: "SUPERSEDED", code: "STALE_INTENT" });
+      if (attempts > MAX_ATTEMPTS)
+        return finish({ status: "FAILED", code: "LEASE_EXHAUSTED" });
+      if (!assignment.backend.enabled)
+        return finish(retry("BACKEND_DISABLED"));
+      if (!entry || assignment.backend.kind !== "3xui")
+        return finish({ status: "FAILED", code: "CONFIG_CHANGED" });
+      const device = await tx.vpnDevice.findUnique({
+        where: { id: payload.deviceId },
+        select: { id: true, userId: true, backendId: true, backendResourceId: true },
+      });
+      const externalId = device?.backendResourceId;
+      if (!device || device.userId !== userId || device.backendId !== backendId || !externalId?.trim()) {
+        // No issued client for this device (Strict never provisioned it, or the
+        // device was already removed). Idempotent success, not a failure.
+        return finish({ status: "DONE" });
+      }
+      const binding = createHash("sha256")
+        .update(JSON.stringify([userId, backendId, "3xui", backend.baseUrl, backend.credentialsRef, payload.deviceId, externalId]))
+        .digest("hex");
+      if (payload.binding !== undefined && payload.binding !== binding)
+        return finish({ status: "FAILED", code: "BINDING_CHANGED" });
+      if (payload.binding === undefined) {
+        await tx.syncJob.update({
+          where: { id },
+          data: { payloadJson: { ...payload, binding } },
+        });
+        payload.binding = binding;
+      }
+      if (!result)
+        return {
+          status: "READY" as const,
+          externalId,
+          deviceId: payload.deviceId,
+          panelGuid: entry.policy.guid,
+          inboundId: entry.policy.inboundId,
+          base: entry.target.base,
+          token: entry.target.token,
+          key: entry.target.key,
+        };
+      if (result.status === "DONE")
+        await tx.vpnDevice.update({
+          where: { id: payload.deviceId },
+          data: { confirmedStatus: "disabled" },
+        });
+      return finish(result);
+    });
+  }
+
+  const start = await checkpoint();
+  if (start.status !== "READY") return start.status;
+  const client = new XuiClient(start.base, start.token, fetchImpl);
+  const target = {
+    panelGuid: start.panelGuid,
+    deviceId: start.deviceId,
+    inboundId: start.inboundId,
+  };
+  let result: Result;
+  try {
+    const outcome = await bounded(() =>
+      client.deleteClient(target, start.key, start.externalId),
+    );
+    result = outcome.removed ? { status: "DONE" } : retry("REVOKE_PENDING");
+  } catch (e) {
+    if (e instanceof ApiError && e.code === "BACKEND_UNSUPPORTED")
+      result = { status: "UNSUPPORTED", code: e.code };
+    else if (e instanceof ApiError && !e.retryable)
+      result = { status: "FAILED", code: e.code };
+    else result = retry("REVOKE_PENDING");
+  }
+  return (await checkpoint(result)).status;
+}

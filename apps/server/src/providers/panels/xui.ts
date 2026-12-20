@@ -3,7 +3,7 @@ import { vlessIdentity, type VlessAssignment } from "./xui-identity.js";
 import { z } from "zod";
 import { ApiError } from "../../errors.js";
 
-type MutationPath = "clients/add" | `clients/update/${string}`;
+type MutationPath = "clients/add" | `clients/update/${string}` | "clients/bulkDel";
 
 const statusEnvelope = z.object({
   success: z.literal(true),
@@ -174,7 +174,7 @@ export class XuiClient {
     const client = vlessIdentity(target, key);
     if (!await this.inspectClient(target, client)) throw failure("XUI_UNCONFIRMED");
     if (binding.encryptionKey?.toLowerCase() === key) throw new ApiError("INVALID_REQUEST", "XUI_SUB_CONFIG", 400);
-    const sealed = await fetchAndSeal(binding, target.assignmentId, client, fetchLink);
+    const sealed = await fetchAndSeal(binding, client, fetchLink);
     if (!await this.inspectClient(target, client)) throw failure("XUI_UNCONFIRMED");
     return sealed;
   }
@@ -195,6 +195,32 @@ export class XuiClient {
       if (await this.readClientState(target, client, signal) !== enable) throw failure("XUI_UNCONFIRMED", true);
     }
     return { panelEnabled: enable };
+  }
+
+  // Revocation primitive (ADR-0008): remove the client entirely. Deletion denies
+  // reconnect and kills the subscription; readback is the source of truth, so a
+  // lost response is resolved by re-reading, never by blind retry.
+  async deleteClient(input: VlessAssignment, key: string, externalId: string, signal?: AbortSignal) {
+    const target = { ...input };
+    const client = vlessIdentity(target, key);
+    if (externalId !== client.email) throw new ApiError("CONFLICT", "XUI_CONFLICT", 409);
+    const read = () => this.readClientState(target, client, signal);
+    if (await read() === undefined) return { removed: true }; // already gone — idempotent
+    try {
+      const response = await this.request(
+        "clients/bulkDel",
+        JSON.stringify({ emails: [client.email], keepTraffic: false }),
+        signal,
+      );
+      // success:false can still have removed the client from our inbound; readback decides.
+      if (!ack.safeParse(response).success && (response as { success?: unknown }).success !== false) {
+        throw failure("XUI_RESPONSE");
+      }
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.message !== "XUI_NETWORK") throw error;
+    }
+    if (await read() !== undefined) throw failure("XUI_UNCONFIRMED", true);
+    return { removed: true };
   }
 
   async status() {

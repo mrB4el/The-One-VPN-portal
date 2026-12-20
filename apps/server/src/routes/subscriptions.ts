@@ -27,8 +27,7 @@ export function subscriptionRoutes(
         if (d.protocol.toUpperCase() === "CSQTT" && d.subscriptionCiphertext?.startsWith("v1.")) {
           aad = `vpn:v1:${userId}:${d.backendId}:${d.id}`;
         } else if (d.protocol === "VLESS" && assignment.backend.kind === "3xui" &&
-            d.subscriptionCiphertext?.startsWith("v2.") && d.backendResourceId &&
-            assignment.externalResourceId === d.backendResourceId) {
+            d.subscriptionCiphertext?.startsWith("v2.") && d.backendResourceId) {
           aad = vlessAad({ userId, backendId: d.backendId, deviceId: d.id,
             assignmentId: assignment.id, version: assignment.version, externalResourceId: d.backendResourceId });
         }

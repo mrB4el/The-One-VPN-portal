@@ -91,7 +91,8 @@ export function xuiRoutes(
       requestAssignment(tx, config, userId, req.user!.id, parsed.data),
     );
     if (!created) throw conflict();
-    return { userId, backendId: parsed.data.backendId, jobsEnqueued: 1 };
+    // No client is issued here: a device reservation enqueues the provision.
+    return { userId, backendId: parsed.data.backendId, jobsEnqueued: 0 };
   });
   app.post("/api/admin/xui/probe", write, async (req) => {
     const parsed = settings

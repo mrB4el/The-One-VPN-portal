@@ -93,6 +93,9 @@ printf '%s' "$BODY" | grep -Eqi '"status"[[:space:]]*:[[:space:]]*"ok"|status[^a
   || fail "healthz did not report ok (body: ${BODY})"
 
 echo "healthz: ok"
+for endpoint in providers branding; do
+  curl --noproxy '*' --max-time 5 -fsS "${BASE}/api/${endpoint}" >/dev/null || fail "runtime cannot read ${endpoint}"
+done
 # 2) /api/me must be 401 unauthenticated
 CODE="$(curl --noproxy '*' --max-time 5 -sS -w '%{http_code}' "${BASE}/api/me" | tail -c 3)"
 [ "$CODE" = 401 ] || fail "expected 401 from /api/me, got ${CODE}"
@@ -148,6 +151,17 @@ const [role] = await db.$queryRaw`SELECT current_user AS name, rolsuper, rolcrea
   has_database_privilege(current_database(),'TEMP') AS temp,
   pg_has_role('portal','MEMBER') AS bootstrap FROM pg_roles WHERE rolname=current_user`;
 assert.equal(role.name, 'portal_runtime');
+const pref = {registration:'smoke',revision:crypto.randomUUID(),label:'Office',paused:false};
+await db.sessionPolicy.update({where:{id:1},data:{revision:{increment:1},limitSeconds:900}});
+assert.equal((await db.sessionPolicy.findUniqueOrThrow({where:{id:1}})).limitSeconds,900);
+await db.sessionPolicy.update({where:{id:1},data:{revision:{increment:1},limitSeconds:null}});
+console.log('runtime session policy: ok');
+await db.providerPreference.upsert({where:{registration:pref.registration},create:pref,
+  update:{revision:pref.revision,label:pref.label,paused:pref.paused}});
+await db.providerPreference.update({where:{registration:'smoke'},data:{paused:true}});
+assert.equal((await db.providerPreference.findUniqueOrThrow({where:{registration:'smoke'}})).paused,true);
+await db.portalBrand.update({where:{id:1},data:{revision:{increment:1},settings:{productName:'Demo',organizationName:'',supportUrl:'',instructionsUrl:'',light:'#006e61',dark:'#69ddc2',setupNotes:{ru:'',en:''}}}});
+console.log('runtime IdP preferences and branding: ok');
 for (const [key,value] of Object.entries(role)) if (key !== 'name') assert.equal(value,false,key);
 const [owner] = await db.$queryRaw`SELECT rolname, rolsuper, rolcreatedb, rolcreaterole,
   pg_has_role(rolname,'MEMBER') AS member FROM pg_roles WHERE oid =
@@ -195,6 +209,9 @@ await db.auditEvent.create({data:{actorType:'test', action:'smoke',success:true}
 for (const sql of ['UPDATE "AuditEvent" SET success=false','DELETE FROM "AuditEvent"',
   'UPDATE "ExternalIdentity" SET "userId"=1', 'DELETE FROM "ExternalIdentity"',
   'UPDATE "ExternalIdentity" SET subject=subject',
+  'DELETE FROM "SessionPolicy"','UPDATE "SessionPolicy" SET id=id',
+  'DELETE FROM "ProviderPreference"','UPDATE "ProviderPreference" SET registration=registration',
+  'DELETE FROM "PortalBrand"','UPDATE "PortalBrand" SET id=id',
   'TRUNCATE "AuditEvent"','DELETE FROM "Backend"','DELETE FROM _prisma_migrations',
   'UPDATE "BackendUser" SET "externalResourceId"=NULL',
   `SELECT nextval('"Backend_id_seq"')`, 'CREATE TABLE denied(id int)']) {

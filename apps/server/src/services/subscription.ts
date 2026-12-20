@@ -71,7 +71,7 @@ export async function storeVlessSubscription(
       user: {
         status: "ACTIVE", adminBlocked: false, enabledByPolicy: true,
         backendUsers: { some: {
-          id: assignmentId, backendId, version, externalResourceId,
+          id: assignmentId, backendId, version,
           desiredStatus: "enabled", confirmedStatus: "enabled", lastError: null,
           lastSyncedAt: { not: null },
         } },

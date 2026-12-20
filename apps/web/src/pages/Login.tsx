@@ -34,7 +34,7 @@ export function LoginPage({ changed }: { changed: boolean }) {
         ) : data.providers?.length ? (
           data.providers.map((p) => (
             <a className="btn primary sso" href={loginUrl(p.id)} key={p.id}>
-              {p.id === "default" ? t("signIn") : p.name}
+              {p.id === "default" && p.name.toLowerCase() === "default" ? t("signIn") : p.name}
               <ArrowRight size={19} />
             </a>
           ))

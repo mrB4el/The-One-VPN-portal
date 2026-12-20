@@ -258,3 +258,17 @@ model PortalBrand {
   revision Int @default(0)
   settings Json?
 }
+
+// Preferences belong to one configured registration, not just its reusable alias.
+model ProviderPreference {
+  registration String @id
+  revision String @db.Uuid
+  label String @db.VarChar(64)
+  paused Boolean @default(false)
+}
+
+model SessionPolicy {
+  id Int @id
+  revision Int @default(0)
+  limitSeconds Int?
+}

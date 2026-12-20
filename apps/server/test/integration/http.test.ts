@@ -8,6 +8,7 @@ import { loadConfig } from "../../src/config.js";
 import { type OidcFlow, type OidcService } from "../../src/auth/flow.js";
 import { policyRevision } from "../../src/services/policy.js";
 import { createSession } from "../../src/services/session.js";
+import { vlessIdentity } from "../../src/providers/panels/xui-identity.js";
 import type { ClaimsView } from "../../src/types.js";
 
 import { testDatabaseUrl } from "../database.js";
@@ -1133,6 +1134,130 @@ async function xuiLab(slot = "office") {
   return { local, config, calls, admin, payload, auth, url };
 }
 
+// Stateful panel mock for the ADR-0008 delete path: a client is present,
+// bulkDel removes it, and readback confirms absence.
+function xuiDeleteLab(slot = "removal") {
+  const guid = crypto.randomUUID();
+  const profile = { id: slot, base: "https://panel.invalid", guid, subBase: "https://sub.invalid/links/" };
+  const config = loadConfig({
+    DATABASE_URL,
+    OIDC_ISSUER_URL: ISSUER,
+    OIDC_CLIENT_ID: "portal-client",
+    VPN_ALLOWED_GROUPS: "vpn-users",
+    XUI_PROFILES: JSON.stringify([profile]),
+    [`XUI_${slot.toUpperCase()}_TOKEN`]: "sensitive-token",
+    [`XUI_${slot.toUpperCase()}_KEY`]: "ab".repeat(32),
+    SUBSCRIPTION_KEY_HEX: "ef".repeat(32),
+  });
+  const clients: { email: string; id: string; subId: string; enable: boolean }[] = [];
+  const bulkDel: unknown[] = [];
+  const send = async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    if (u.endsWith("server/status"))
+      return Response.json({ success: true, obj: { panelGuid: guid, panelVersion: "3.12.0" } });
+    if (u.endsWith("clients/bulkDel")) {
+      const body = JSON.parse(String(init?.body));
+      bulkDel.push(body);
+      for (const email of body.emails) {
+        const i = clients.findIndex((c) => c.email === email);
+        if (i >= 0) clients.splice(i, 1);
+      }
+      return Response.json({ success: true, msg: "", obj: { deleted: body.emails.length } });
+    }
+    if (u.endsWith("inbounds/list"))
+      return Response.json({ success: true, obj: [{ id: 9, nodeId: null, enable: true, protocol: "vless", port: 443, settings: { clients: [...clients] } }] });
+    return Response.json({ success: false });
+  };
+  return { config, guid, clients, bulkDel, send, key: "ab".repeat(32) };
+}
+
+it("managed xui removal deletes the client, confirms absence, and records disabled", async () => {
+  const { config, guid, clients, bulkDel, send } = xuiDeleteLab();
+  const local = await buildApp({ config, db, logger: pino({ level: "silent" }), oidc: fakeOidc(), xuiFetch: send });
+  try {
+    const adminSession = (await seedUser("removal-admin", "ADMIN")).sessionId;
+    const cookies = { [config.cookieName]: adminSession };
+    const csrf = (await local.inject({ url: "/api/me", cookies })).json().csrfToken;
+    const admin = await local.inject({
+      url: "/api/admin/xui", method: "POST", cookies,
+      headers: { "x-csrf-token": csrf },
+      payload: { name: crypto.randomUUID(), profile: "removal", inboundId: 9, provider: "default", group: "vpn-users", limit: 2, enabled: true },
+    });
+    expect(admin.statusCode).toBe(200);
+    const backendId = admin.json().id;
+    const { userId } = await seedUser("removal-target", "USER");
+    await db.userGroup.create({ data: { userId, groupId: (await db.group.upsert({ where: { providerId_name: { providerId: ISSUER, name: "vpn-users" } }, create: { providerId: ISSUER, name: "vpn-users" }, update: {} })).id } });
+    const assignment = await db.backendUser.create({ data: { userId, backendId, desiredStatus: "disabled", version: 1 } });
+    const device = await db.vpnDevice.create({ data: { userId, backendId, protocol: "VLESS", policy: "xui-slot:dev", title: "Laptop", desiredStatus: "enabled", confirmedStatus: "enabled" } });
+    const identity = vlessIdentity({ panelGuid: guid, deviceId: device.id, inboundId: 9 }, "ab".repeat(32));
+    await db.vpnDevice.update({ where: { id: device.id }, data: { backendResourceId: identity.email } });
+    clients.push({ ...identity });
+    await db.syncJob.create({ data: { userId, backendId, action: "suspend", idempotencyKey: `suspend:${assignment.id}:1:${device.id}`, payloadJson: { assignmentId: assignment.id, version: 1, deviceId: device.id } } });
+    const { runManagedOnce } = await import("../../src/workers/managed-xui.js");
+    expect(await runManagedOnce(db, config, backendId, send)).toBe("DONE");
+    expect(bulkDel).toEqual([{ emails: [identity.email], keepTraffic: false }]);
+    expect(clients).toEqual([]);
+    expect(await db.syncJob.count({ where: { userId, backendId, status: "DONE" } })).toBe(1);
+    expect((await db.vpnDevice.findUniqueOrThrow({ where: { id: device.id } })).confirmedStatus).toBe("disabled");
+  } finally { await local.close(); }
+});
+
+it("managed xui provision issues a client and a sealed key for a reserved device", async () => {
+  const guid = crypto.randomUUID();
+  const profile = { id: "issue", base: "https://panel.invalid", guid, subBase: "https://sub.invalid/links/" };
+  const config = loadConfig({
+    DATABASE_URL, OIDC_ISSUER_URL: ISSUER, OIDC_CLIENT_ID: "portal-client",
+    VPN_ALLOWED_GROUPS: "vpn-users", XUI_PROFILES: JSON.stringify([profile]),
+    XUI_ISSUE_TOKEN: "sensitive-token", XUI_ISSUE_KEY: "ab".repeat(32),
+    SUBSCRIPTION_KEY_HEX: "ef".repeat(32),
+  });
+  const clients: { email: string; id: string; subId: string; enable: boolean }[] = [];
+  const send = async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    if (u.endsWith("server/status")) return Response.json({ success: true, obj: { panelGuid: guid, panelVersion: "3.12.0" } });
+    if (u.endsWith("clients/add")) { clients.push(JSON.parse(String(init?.body)).client); return Response.json({ success: true, obj: null }); }
+    if (u.endsWith("inbounds/list")) return Response.json({ success: true, obj: [{ id: 9, nodeId: null, enable: true, protocol: "vless", port: 443, settings: { clients } }] });
+    if (u.includes("sub.invalid/links/")) {
+      const subId = u.split("/").pop();
+      const client = clients.find((c) => c.subId === subId)!;
+      return new Response(Buffer.from(`vless://${client.id}@vpn.invalid:443?security=tls#dev`).toString("base64"));
+    }
+    return Response.json({ success: false });
+  };
+  const local = await buildApp({ config, db, logger: pino({ level: "silent" }), oidc: fakeOidc(), xuiFetch: send });
+  try {
+    const adminSession = (await seedUser("issue-admin", "ADMIN")).sessionId;
+    const cookies = { [config.cookieName]: adminSession };
+    const csrf = (await local.inject({ url: "/api/me", cookies })).json().csrfToken;
+    const saved = await local.inject({
+      url: "/api/admin/xui", method: "POST", cookies, headers: { "x-csrf-token": csrf },
+      payload: { name: crypto.randomUUID(), profile: "issue", inboundId: 9, provider: "default", group: "vpn-users", limit: 2, enabled: true },
+    });
+    expect(saved.statusCode).toBe(200);
+    const { id: backendId, revision } = saved.json();
+    const { userId, sessionId } = await seedUser("issue-target", "USER");
+    await db.userGroup.create({ data: { userId, groupId: (await db.group.upsert({ where: { providerId_name: { providerId: ISSUER, name: "vpn-users" } }, create: { providerId: ISSUER, name: "vpn-users" }, update: {} })).id } });
+    const assignment = await db.backendUser.create({ data: { userId, backendId, desiredStatus: "enabled" } });
+    const device = await db.vpnDevice.create({ data: { userId, backendId, protocol: "VLESS", policy: "xui-slot:dev", title: "Laptop", desiredStatus: "requested" } });
+    await db.syncJob.create({ data: { userId, backendId, action: "provision", idempotencyKey: `provision:${assignment.id}:${assignment.version}:${device.id}`, payloadJson: { assignmentId: assignment.id, version: assignment.version, revision, deviceId: device.id } } });
+    const { runManagedOnce } = await import("../../src/workers/managed-xui.js");
+    expect(await runManagedOnce(db, config, backendId, send)).toBe("DONE");
+    expect(clients).toHaveLength(1);
+    const issued = await db.vpnDevice.findUniqueOrThrow({ where: { id: device.id } });
+    expect(issued.backendResourceId).toBe(clients[0]!.email);
+    expect(issued.confirmedStatus).toBe("enabled");
+    expect(issued.subscriptionCiphertext).toMatch(/^v2\.[\w-]{16}\.[\w-]+\.[\w-]{22}$/);
+    expect(await db.syncJob.count({ where: { userId, backendId, status: "DONE", action: "provision" } })).toBe(1);
+    const ownerCookies = { [config.cookieName]: sessionId };
+    const list = await local.inject({ url: "/api/me/subscriptions", cookies: ownerCookies });
+    expect(list.json().devices).toEqual([{ id: device.id, title: "Laptop", protocol: "VLESS", available: true }]);
+    const ownerCsrf = (await local.inject({ url: "/api/me", cookies: ownerCookies })).json().csrfToken;
+    const reveal = await local.inject({ url: `/api/me/subscriptions/${device.id}/reveal`, method: "POST", cookies: ownerCookies, headers: { "x-csrf-token": ownerCsrf } });
+    expect(reveal.statusCode).toBe(200);
+    expect(reveal.json().url).toMatch(/^https:\/\/sub\.invalid\/links\//);
+  } finally { await local.close(); }
+});
+
 it("managed xui restricts changes to ADMIN, pins network targets, and safely disables offline", async () => {
   const { local, calls, admin, payload, auth, url } = await xuiLab();
   try {
@@ -1207,7 +1332,7 @@ it("managed xui restricts changes to ADMIN, pins network targets, and safely dis
   }
 });
 
-it("explicit assignment checks policy again and queues exactly one Strict intent", async () => {
+it("explicit assignment checks policy again and creates the membership without issuing a client", async () => {
   const { local, config, admin, auth, url, payload, calls } = await xuiLab("manual");
   try {
     const saved = await local.inject({ url, method: "POST", payload, ...admin });
@@ -1238,12 +1363,12 @@ it("explicit assignment checks policy again and queues exactly one Strict intent
     await db.user.update({ where: { id: userId }, data: { adminBlocked: false } });
     const results = await Promise.all([post(), post()]);
     expect(results.map(r => r.statusCode).sort()).toEqual([200, 409]);
-    expect(results.find(r => r.statusCode === 200)!.json()).toEqual({ userId, backendId, jobsEnqueued: 1 });
+    expect(results.find(r => r.statusCode === 200)!.json()).toEqual({ userId, backendId, jobsEnqueued: 0 });
     expect((await list()).json()).toEqual({ panels: [] });
-    expect(await db.syncJob.count({ where: { ...where, action: "provision" } })).toBe(1);
+    expect(await db.syncJob.count({ where: { ...where, action: "provision" } })).toBe(0);
     expect(await db.auditEvent.count({ where: { backendId, actorType: "admin", targetId: String(userId), action: "xui.assignment.requested" } })).toBe(1);
     const { runManagedOnce } = await import("../../src/workers/managed-xui.js");
-    expect(await runManagedOnce(db, config, backendId)).toBe("UNSUPPORTED");
+    expect(await runManagedOnce(db, config, backendId)).toBe("IDLE");
     await db.backendUser.updateMany({ where, data: { desiredStatus: "disabled" } });
     expect((await post()).statusCode).toBe(409);
     expect(await db.backendUser.count({ where: { ...where, desiredStatus: "disabled" } })).toBe(1);
@@ -1251,7 +1376,78 @@ it("explicit assignment checks policy again and queues exactly one Strict intent
   } finally { await local.close(); }
 });
 
-it("managed xui login assigns once; strict never grants, leaks, or rotates a credential", async () => {
+it("batch holds reject self, privileged targets, stale and repeated decisions", async () => {
+  const { local, admin, auth } = await xuiLab("holds");
+  try {
+    const self = (await local.inject({url:"/api/me", ...admin})).json().user.id;
+    const op = await seedUser("holds-op", "OPERATOR");
+    const operator = await auth(op.sessionId);
+    const { userId } = await seedUser("holds-target", "USER");
+    const version = async (id:number) => (await db.user.findUniqueOrThrow({where:{id}})).updatedAt.toISOString();
+    const change = (id:number, action:string, expectedUpdatedAt?:string, session=admin) => local.inject({
+      url:`/api/admin/users/${id}/${action}`, method:"POST", ...session,
+      ...(expectedUpdatedAt ? {payload:{expectedUpdatedAt}} : {}),
+    });
+    expect((await change(self,"block")).statusCode).toBe(403);
+    expect((await change(op.userId,"block",await version(op.userId))).statusCode).toBe(403);
+    const original = await version(userId);
+    expect((await change(userId,"block",original,operator)).statusCode).toBe(200);
+    expect((await change(userId,"block",original)).statusCode).toBe(409);
+    expect((await change(userId,"unblock",original)).statusCode).toBe(409);
+    expect(await db.session.count({where:{userId}})).toBe(0);
+    expect((await change(userId,"unblock",await version(userId))).json()).toMatchObject({status:"DISABLED",jobsEnqueued:0});
+    expect(await db.auditEvent.count({where:{targetType:"user", targetId:String(userId),action:"admin.user.block"}})).toBe(1);
+    expect(await db.syncJob.count({where:{userId,action:"resume"}})).toBe(0);
+  } finally { await local.close(); }
+});
+
+it("job retry rechecks policy and allows one successor for exhausted resync only", async () => {
+  const { local, config, admin, auth, url, payload } = await xuiLab("retry");
+  try {
+    const { userId } = await seedUser("retry-owner", "USER");
+    const group = {providerId:ISSUER,name:"vpn-users"};
+    const {id:groupId} = await db.group.upsert({where:{providerId_name:group},create:group,update:{}});
+    await db.userGroup.create({data:{userId,groupId}});
+    const saved = await local.inject({url,method:"POST",payload,...admin});
+    const backendId = saved.json().id;
+    const backend = await db.backend.findUniqueOrThrow({where:{id:backendId}});
+    const where = {userId,backendId};
+    const externalResourceId = "portal-" + "ae".repeat(16);
+    const entry = await db.backendUser.create({data:{...where,externalResourceId,confirmedStatus:"enabled",lastSyncedAt:new Date()}});
+    await db.vpnDevice.create({data:{...where,protocol:"VLESS",title:"test",backendResourceId:externalResourceId,confirmedStatus:"enabled"}});
+    const sync = await local.inject({url:`/api/admin/users/${userId}/resync`,method:"POST",...admin,
+      headers:{...admin.headers,"idempotency-key":crypto.randomUUID()}});
+    expect(sync.json().jobsEnqueued).toBe(1);
+    const source = await db.syncJob.findFirstOrThrow({where});
+    const path = `/api/admin/jobs/${source.id}/retry`;
+    const retry = () => local.inject({url:path,method:"POST",...admin});
+    expect((await retry()).statusCode).toBe(409);
+    const {runXuiRefresh} = await import("../../src/workers/xui.js");
+    for (let attempt=1; attempt<=5; attempt++) {
+      await db.syncJob.update({where:{id:source.id},data:{availableAt:new Date(0)}});
+      expect(await runXuiRefresh(db,backend,config,async()=>{throw new Error("offline");})).toBe(attempt===5?"FAILED":"PENDING");
+    }
+    const op = await auth((await seedUser("retry-op","OPERATOR")).sessionId);
+    expect((await local.inject({url:path,method:"POST",...op})).statusCode).toBe(403);
+    expect((await local.inject({url:path,method:"POST",cookies:admin.cookies})).statusCode).toBe(403);
+    const list = async () => (await local.inject({url:"/api/admin/jobs?status=FAILED",...admin})).json().jobs.find((j:{id:number})=>j.id===source.id);
+    expect(await list()).toMatchObject({retryCandidate:true,maxAttempts:5});
+    await db.user.update({where:{id:userId},data:{adminBlocked:true}});
+    expect((await retry()).statusCode).toBe(409);
+    await db.user.update({where:{id:userId},data:{adminBlocked:false}});
+    await db.backendUser.update({where:{id:entry.id},data:{version:1}});
+    expect((await retry()).statusCode).toBe(409);
+    await db.backendUser.update({where:{id:entry.id},data:{version:entry.version}});
+    expect((await Promise.all([retry(),retry()])).map(r=>r.statusCode).sort()).toEqual([200,409]);
+    expect(await list()).toMatchObject({retryCandidate:false,attempts:5});
+    expect(await db.syncJob.count({where:{...where,status:"PENDING",attempts:0,action:"resync"}})).toBe(1);
+    expect(await db.auditEvent.count({where:{action:"admin.job.retry",targetId:String(source.id)}})).toBe(1);
+    await db.syncJob.updateMany({where:{...where,status:"PENDING"},data:{status:"UNSUPPORTED"}});
+    expect((await retry()).statusCode).toBe(409);
+  } finally { await local.close(); }
+});
+
+it("managed xui login assigns once and never issues a client until a device is reserved", async () => {
   const { local, config, calls, admin, payload, auth, url } =
     await xuiLab("branch");
   try {
@@ -1281,7 +1477,8 @@ it("managed xui login assigns once; strict never grants, leaks, or rotates a cre
     expect(await db.backendUser.count({ where })).toBe(1);
     const { runManagedOnce } = await import("../../src/workers/managed-xui.js");
     const tick = () => runManagedOnce(db, config, backendId);
-    expect(await tick()).toBe("UNSUPPORTED");
+    // Assignment no longer enqueues a provision job (ADR-0008: per device).
+    expect(await tick()).toBe("IDLE");
     expect(await tick()).toBe("IDLE");
     const devices = "/api/me/xui-devices";
     const create = (title: string) =>
@@ -1324,7 +1521,9 @@ it("managed xui login assigns once; strict never grants, leaks, or rotates a cre
         })
       ).statusCode,
     ).toBe(200);
-    expect(await tick()).toBe("UNSUPPORTED");
+    // ADR-0008: with no issued device, block supersedes the pending provision
+    // and enqueues no suspend job, so the worker has nothing to claim.
+    expect(await tick()).toBe("IDLE");
     expect((await create("Blocked")).statusCode).toBe(401);
     expect(
       await db.syncJob.count({ where: { ...where, status: "DONE" } }),
@@ -1360,6 +1559,40 @@ it("managed xui worker polls only opted-in instances and stops on abort", async 
   }
 });
 
+it('C3 security caps only new sessions and serializes policy changes', async () => {
+  const url = '/api/admin/security';
+  const {userId, sessionId} = await seedUser('security-admin','ADMIN');
+  const cookies = {[cfg.cookieName]: sessionId};
+  const headers = {'x-csrf-token': (await app.inject({url:'/api/me',cookies})).json().csrfToken};
+  const read = () => app.inject({url,cookies});
+  const post = (payload:object) => app.inject({method:'POST',url,cookies,headers,payload});
+  expect((await read()).statusCode).toBe(200);
+  expect((await read()).json()).toMatchObject({revision:0,limitSeconds:null,serverSeconds:3600,effectiveSeconds:3600});
+  expect((await app.inject({url})).statusCode).toBe(401);
+  for (const role of ['OPERATOR','USER'] as const) {
+    const other = {[cfg.cookieName]:(await seedUser('security-'+role,role)).sessionId};
+    expect((await app.inject({url,cookies:other})).statusCode).toBe(403);
+    expect((await app.inject({url,method:'POST',cookies:other,payload:{revision:0,limitSeconds:900}})).statusCode).toBe(403);
+  }
+  const payload = {revision:0,limitSeconds:900};
+  expect((await app.inject({method:'POST',url,cookies,payload})).statusCode).toBe(403);
+  for (const limitSeconds of [0,899,900.5,3601,'900']) expect((await post({revision:0,limitSeconds})).statusCode).toBe(400);
+  expect((await post({...payload,cookieSecure:false})).statusCode).toBe(400);
+  const expiry = async () => (await db.session.findUniqueOrThrow({where:{id:sessionId}})).expiresAt;
+  const original = await expiry();
+  const writes = await Promise.all([post(payload),post(payload)]);
+  expect(writes.map(x=>x.statusCode).sort()).toEqual([200,409]);
+  expect((await read()).json()).toMatchObject({revision:1,effectiveSeconds:900});
+  expect(await expiry()).toEqual(original);
+  const remaining = async (ttl:number) => +(await createSession(db,userId,ttl)).expiresAt - Date.now();
+  expect(await remaining(3600)).toBeLessThanOrEqual(900000);
+  expect(await remaining(300)).toBeLessThanOrEqual(300000);
+  expect((await post({revision:1,limitSeconds:null})).statusCode).toBe(200);
+  expect(await remaining(3600)).toBeGreaterThan(3500000);
+  expect((await post(payload)).statusCode).toBe(409);
+  expect(await db.auditEvent.count({where:{action:'security.update'}})).toBe(2);
+});
+
 it('C3 branding publication serializes competing admins, rejects unsafe input and resets without ABA',async()=>{
  const url='/api/admin/branding';
  const read=()=>app.inject({url:'/api/branding'});
@@ -1386,4 +1619,23 @@ it('C3 branding publication serializes competing admins, rejects unsafe input an
  expect((await read()).json()).toEqual({revision:2,settings:null});
  const events=await db.auditEvent.findMany({where:{action:{startsWith:'branding.'}}});
  expect(events).toHaveLength(2);expect(JSON.stringify(events)).not.toContain('Demo Office');
+});
+
+it('C3 accepts bounded RGBA assets atomically and never logs pixels', async()=>{
+  const cookies = {[cfg.cookieName]:(await seedUser('art-admin','ADMIN')).sessionId};
+  const headers = {'x-csrf-token':(await app.inject({url:'/api/me',cookies})).json().csrfToken};
+  const read = async()=> (await app.inject({url:'/api/branding'})).json();
+  const {revision} = await read();
+  const settings = {productName:'Demo',organizationName:'',light:'#006e61',dark:'#69ddc2',setupNotes:{ru:'',en:''},supportUrl:'',instructionsUrl:'',
+    logoRgba:Buffer.alloc(128*128*4,127).toString('base64'),iconRgba:Buffer.alloc(32*32*4,55).toString('base64')};
+  const post = (value:object|null,rev=revision)=>app.inject({method:'POST',url:'/api/admin/branding',cookies,headers,payload:{revision:rev,settings:value}});
+  for(const logoRgba of ['data:image/svg+xml,<svg/>','https://bad.invalid/logo.png',settings.iconRgba,settings.logoRgba+'=', '!' + settings.logoRgba.slice(1)])
+    expect((await post({...settings,logoRgba})).statusCode).toBe(400);
+  expect((await post(settings)).statusCode).toBe(200);
+  expect(await read()).toEqual({revision:revision+1,settings});
+  expect((await post(null)).statusCode).toBe(409);
+  const audit=await db.auditEvent.findMany({where:{action:'branding.publish'}});
+  expect(JSON.stringify(audit)).not.toContain(settings.logoRgba.slice(0,40));
+  expect((await post(null,revision+1)).statusCode).toBe(200);
+  expect((await read()).settings).toBeNull();
 });

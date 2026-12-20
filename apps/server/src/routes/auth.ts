@@ -1,3 +1,4 @@
+import { requireLogin } from "../services/provider-preferences.js";
 import { createOidcRegistry } from "../providers/oidc/registry.js";
 import { policyRevision, policyRevisions } from "../services/policy.js";
 import type { FastifyInstance } from "fastify";
@@ -41,6 +42,7 @@ export async function authRoutes(
       const { provider = "default" } = req.query as {provider?: unknown};
       const selected = entries.find(p => p.id === provider);
       if (!selected) throw new ApiError("INVALID_REQUEST", "Unknown identity provider", 400);
+      await requireLogin(db, selected);
       const { authorizationUrl, flow } = await service(selected.id).beginLogin();
       reply.cookie(FLOW_COOKIE, await storeFlow(db, selected, flow), {
         httpOnly: true,
@@ -63,6 +65,7 @@ export async function authRoutes(
       if (!flow) {
         throw new ApiError("AUTH_FAILED", "Login flow expired or missing", 403);
       }
+      if (!flow.link) await requireLogin(db, selected);
       const params: Record<string, string> = Object.create(null);
       for (const [key, value] of Object.entries(req.query as Record<string, unknown>)) {
         if (typeof value !== "string") throw new ApiError("AUTH_FAILED", "Invalid callback", 403);
@@ -118,7 +121,7 @@ export async function authRoutes(
       }
 
       const session = await createSession(db, outcome.userId, config.sessionTtlSeconds, {
-        config, revision, sourceRevision: secondary ? policyRevision(selected) : undefined,
+        config, provider: selected, revision, sourceRevision: secondary ? policyRevision(selected) : undefined,
         alternate:secondary?.alternate, created: outcome.created, matchedGroup: outcome.decision.matchedGroup,
       });
       reply.cookie(config.cookieName, session.id, {

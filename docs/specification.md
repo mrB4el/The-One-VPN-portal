@@ -36,6 +36,8 @@ OIDC ──→ Identity + Sessions ←── Directory (SCIM, события, с
 - [ADR-0004. Независимый веб-интерфейс](adr/0004-frontend-architecture.md)
 - [ADR-0005. Темы, брендинг и макеты](adr/0005-theming-and-branding.md)
 - [ADR-0006. Локализация интерфейса](adr/0006-localization.md)
+- [ADR-0007. Статус связанных идентичностей](adr/0007-linked-identity-status.md)
+- [ADR-0008. Отзыв управляемого 3X-UI удалением клиента](adr/0008-managed-xui-delete-revocation.md)
 
 См. также [стек](adr/0001-stack.md), [семейства панелей](adr/0002-panel-adapters.md), [текущие переменные окружения](environment.md) и [журнал](development/PROGRESS.md).
 

@@ -66,7 +66,7 @@ export function deviceRoutes(
       },
       include: { backend: true },
     });
-    return rows.flatMap(({ backend, backendId }) => {
+    return rows.flatMap(({ backend, backendId, id: assignmentId, version }) => {
       const entry = resolvePanel(config, backend);
       if (!entry || !assignedGroup(entry.policy.provider, entry.policy.group))
         return [];
@@ -88,6 +88,9 @@ export function deviceRoutes(
           devices,
           used: all.length,
           limit: entry.policy.limit,
+          assignmentId,
+          version,
+          revision: entry.policy.revision,
         },
       ];
     });
@@ -121,6 +124,22 @@ export function deviceRoutes(
           protocol: "VLESS",
           policy: `xui-slot:${randomUUID()}`,
           desiredStatus: "requested",
+        },
+      });
+      // Issue the client for this device (ADR-0008). The worker creates the
+      // client and seals the subscription; readback decides success.
+      await tx.syncJob.create({
+        data: {
+          userId,
+          backendId,
+          action: "provision",
+          idempotencyKey: `provision:${panel.assignmentId}:${panel.version}:${id}`,
+          payloadJson: {
+            assignmentId: panel.assignmentId,
+            version: panel.version,
+            revision: panel.revision,
+            deviceId: id,
+          },
         },
       });
       await recordAudit(tx, {

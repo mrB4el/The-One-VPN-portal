@@ -33,7 +33,7 @@ let idp: FakeIdp;
  * the scenario; `setNonce` feeds the flow nonce into the signed ID token so
  * happy-path exchanges validate successfully.
  */
-async function startFakeIdp(): Promise<FakeIdp> {
+async function startFakeIdp(withKeys = true): Promise<FakeIdp> {
   const pair = await jose.generateKeyPair("ES256");
   const badPair = await jose.generateKeyPair("ES256");
   const jwk = await jose.exportJWK(pair.publicKey);
@@ -58,7 +58,7 @@ async function startFakeIdp(): Promise<FakeIdp> {
           issuer: issuerUrl,
           authorization_endpoint: `${issuerUrl}/authorize`,
           token_endpoint: `${issuerUrl}/token`,
-          jwks_uri: `${issuerUrl}/jwks`,
+          jwks_uri: withKeys ? `${issuerUrl}/jwks` : undefined,
           response_types_supported: ["code"],
           subject_types_supported: ["public"],
           id_token_signing_alg_values_supported: ["ES256"],
@@ -167,6 +167,16 @@ async function startFakeIdp(): Promise<FakeIdp> {
   };
 }
 
+it("C3 IdP rejects discovery without a JWKS endpoint before redirect", async () => {
+  const broken = await startFakeIdp(false);
+  try {
+    const cfg = loadConfig({DATABASE_URL:testDatabaseUrl(process.env), OIDC_ALLOW_INSECURE:"true",
+      OIDC_ISSUER_URL:broken.issuerUrl, OIDC_CLIENT_ID:CLIENT_ID});
+    const service = createOidcService(cfg,pino({level:"silent"}));
+    await expect(service.beginLogin()).rejects.toThrow();
+  } finally { broken.srv.close(); }
+});
+
 it("isolates two signed issuers, callback paths, sessions and roles", async () => {
   const second = await startFakeIdp();
   const db = new PrismaClient({datasourceUrl:testDatabaseUrl(process.env)});
@@ -187,7 +197,8 @@ it("isolates two signed issuers, callback paths, sessions and roles", async () =
       expect(target.origin).toBe(server.issuerUrl);
       expect(target.searchParams.get("redirect_uri")).toBe(config.publicUrl + callback);
       server.setNonce(target.searchParams.get("nonce")!);
-      const headers = {cookie:`portal_flow=${res.cookies.find(c => c.name === "portal_flow")!.value}`};
+      const handle = res.cookies.find(c => c.name === "portal_flow")!.value;
+      const headers = { cookie: `portal_flow=${handle}` };
       return (path = callback) => app.inject({url:`${path}?code=allow&state=${target.searchParams.get("state")}`,headers});
     };
     const primary = "/auth/callback", office = primary + "/office";
@@ -211,6 +222,33 @@ it("isolates two signed issuers, callback paths, sessions and roles", async () =
     expect(m1.id).not.toBe(m2.id);
     expect((await me(other,"/api/me/access")).json().matchedGroup).toBe("devs");
     expect((await me(other,"/api/admin/jobs")).statusCode).toBe(403);
+    const path = "/api/admin/idp";
+    const csrf = (await me(first)).json().csrfToken;
+    const write = (payload:object) => app.inject({url:path,method:"POST",payload,headers:{...first,"x-csrf-token":csrf}});
+    const inventory = await me(first,path);
+    expect(inventory.statusCode).toBe(200);
+    expect(inventory.body).not.toContain(CLIENT_ID);
+    expect((await me(other,path)).statusCode).toBe(403);
+    const [main, extra] = inventory.json().providers;
+    expect(main).toMatchObject({id:"default",canPause:false,paused:false});
+    expect(extra).toMatchObject({id:"office",canPause:true,paused:false,callback:config.publicUrl+office});
+    const change = {id:"office",revision:extra.revision,label:"Office SSO",paused:true};
+    expect((await app.inject({url:path,method:"POST",headers:first,payload:change})).statusCode).toBe(403);
+    expect((await write({...change,id:"default",revision:main.revision})).statusCode).toBe(403);
+    expect((await write({...change,issuer:"https://other.invalid"})).statusCode).toBe(400);
+    expect((await write({...change,label:"<svg>"})).statusCode).toBe(400);
+    const inFlight = await begin(second,"?provider=office",office);
+    const saved = await Promise.all([write(change),write(change)]);
+    expect(saved.map(r=>r.statusCode).sort()).toEqual([200,409]);
+    expect((await app.inject("/api/providers")).json()).toEqual({providers:[{id:"default",name:"default"}]});
+    expect((await app.inject("/auth/login?provider=office")).statusCode).toBe(403);
+    expect((await inFlight()).statusCode).toBe(403);
+    expect((await me(other)).statusCode).toBe(200);
+    const revision = saved.find(r=>r.statusCode===200)!.json().revision;
+    expect((await write({...change,revision,paused:false})).statusCode).toBe(200);
+    expect((await app.inject("/api/providers")).json().providers[1]).toEqual({id:"office",name:"Office SSO"});
+    expect((await (await begin(second,"?provider=office",office))()).statusCode).toBe(302);
+    expect(await db.auditEvent.count({where:{action:"idp.update",targetId:"office"}})).toBe(2);
     await refreshPolicies(db,config);
     expect((await me(other)).statusCode).toBe(200);
     await refreshPolicies(db,loadConfig({...env,OIDC_EXTRA_PROVIDERS:"[]"}));

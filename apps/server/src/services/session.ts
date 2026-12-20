@@ -1,3 +1,4 @@
+import { requireLogin } from "./provider-preferences.js";
 import { directoryFields, directoryVeto } from "./directory-status.js";
 import { planXui } from "./xui-policy.js";
 import { recordAudit } from "./audit.js";
@@ -34,11 +35,11 @@ export async function createSession(
   db: PrismaClient,
   userId: number,
   ttlSeconds: number,
-  login?: { config?:import("../config.js").AppConfig; revision: string; sourceRevision?: string; created: boolean; matchedGroup: string | null; alternate?: {issuer:string;subject:string;directoryObjectId:string} },
+  login?: { provider?: import("../config.js").ProviderConfig; config?:import("../config.js").AppConfig; revision: string; sourceRevision?: string; created: boolean; matchedGroup: string | null; alternate?: {issuer:string;subject:string;directoryObjectId:string} },
 ): Promise<CreatedSession> {
   const id = randomUUID();
   const csrfToken = randomBytes(32).toString("hex");
-  let expiresAt = new Date(Date.now() + ttlSeconds * 1000);
+  let expiresAt = new Date();
 
   const issued = await db.$transaction(async (tx) => {
     // Lock the user row so concurrent admin policy writes cannot race the check.
@@ -46,12 +47,19 @@ export async function createSession(
       (EligibilityFields & {policyRevision: string | null;issuer: string;lastSeenAt: Date | null})[]
     >`SELECT "lastSeenAt", "policyRevision", "issuer", "enabledByPolicy", "adminBlocked", "status" FROM "User" WHERE id = ${userId} FOR UPDATE`;
 
+    if (login?.provider) await requireLogin(tx, login.provider, true);
+    // Serialize issuance with policy changes, including logins already in flight.
+    const [policy] = await tx.$queryRaw<{ limitSeconds: number | null }[]>`
+      SELECT "limitSeconds" FROM "SessionPolicy" WHERE id = 1 FOR SHARE`;
+    if (!policy) throw new Error("Missing session policy");
+    const lifetime = Math.min(ttlSeconds, policy.limitSeconds ?? ttlSeconds);
+    expiresAt = new Date(Date.now() + lifetime * 1000);
     const user = locked[0];
     const alternate = login?.alternate;
     // A stale primary confirmation denies through the common audit path (#7).
     let confirmed = true;
     if (alternate) {
-      const limit = Number(user?.lastSeenAt ?? 0) + ttlSeconds * 1000;
+      const limit = Number(user?.lastSeenAt ?? 0) + lifetime * 1000;
       if (!user?.lastSeenAt || limit <= Date.now()) confirmed = false;
       else expiresAt = new Date(Math.min(+expiresAt,limit));
     }

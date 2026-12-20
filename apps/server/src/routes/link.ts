@@ -6,6 +6,7 @@ import { makeCsrfGuard, makeSessionGuard } from "../plugins/session-guard.js";
 import { policyRevision, policyRevisions } from "../services/policy.js";
 import { changeLink, deny, fresh, validateContext } from "../services/link.js";
 import { recordAudit } from "../services/audit.js";
+import { preferences } from "../services/provider-preferences.js";
 import { directoryLogin } from "../services/directory-poll.js";
 import { parseCsvList, parseRoleMap } from "../config.js";
 import type { ClaimsView } from "../types.js";
@@ -24,9 +25,11 @@ export function linkRoutes(app:FastifyInstance, deps:AppDeps, service:(id:string
     if (!p || !dirs?.clients.has(main.oidcIssuerUrl) || !dirs.clients.has(p.oidcIssuerUrl)) deny();
     return p;
   }
-  app.get('/api/providers', async () => ({
-    providers: entries.filter(p => !p.linkOnly || monitored(p)).map(({id}) => ({id,name:id})),
-  }));
+  app.get('/api/providers', async () => {
+    const visible = entries.filter(p => !p.linkOnly || monitored(p));
+    const rows = await preferences(db, visible);
+    return { providers: rows.filter(p => !p.paused).map(({id,label}) => ({id, name: label || id})) };
+  });
   app.get('/api/me/identities',{preHandler:guard},async req => {
     const user = await db.user.findUniqueOrThrow({where:{id:req.user!.id},select:{
       externalId:true,issuer:true,role:true,identities:{where:{detachedAt:null},select:{issuer:true}},

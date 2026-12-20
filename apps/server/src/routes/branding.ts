@@ -19,7 +19,16 @@ function luminance(value:string){
  return 0.2126*r!+0.7152*g!+0.0722*b!+0.05;
 }
 const hex=z.string().regex(/^#[a-f0-9]{6}$/i);
-const appearance=z.object({productName:name.min(1),organizationName:name,supportUrl:link,instructionsUrl:link,
+// Only fixed-size raw pixels. Never accept a file, MIME type, URL or encoded markup.
+function pixels(edge:number) {
+ const bytes=edge*edge*4;
+ return z.string().length(Math.ceil(bytes/3)*4).refine(raw=>{
+  if(raw.length!==Math.ceil(bytes/3)*4)return false;
+  const data=Buffer.from(raw,'base64');
+  return data.length===bytes && data.toString('base64')===raw;
+ }).optional();
+}
+const appearance=z.object({logoRgba:pixels(128),iconRgba:pixels(32),productName:name.min(1),organizationName:name,supportUrl:link,instructionsUrl:link,
  light:hex.refine(v=>luminance('#f3f6f6')/luminance(v)>=4.5),dark:hex.refine(v=>luminance(v)/luminance('#142528')>=4.5),
  setupNotes:z.object({ru:note,en:note}).strict()}).strict().nullable();
 const command=z.object({revision:z.number().int().min(0).max(2147483646),settings:appearance}).strict();

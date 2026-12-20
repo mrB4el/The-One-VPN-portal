@@ -59,7 +59,17 @@ export function createOidcService(cfg: OidcConfig, logger: Logger): OidcService 
       undefined,
       clientAuthentication,
       discoveryOptions,
-    );
+    ).then(configuration => {
+      // Validate before sharing the discovery promise with concurrent login starts.
+      const metadata = configuration.serverMetadata();
+      const keys = metadata.jwks_uri && URL.parse(metadata.jwks_uri);
+      if (!keys || keys.username || keys.password || keys.hash ||
+          (keys.protocol !== "https:" && !(cfg.oidcAllowInsecure && keys.protocol === "http:" && keys.origin === new URL(cfg.oidcIssuerUrl).origin))) {
+        logger.error("OIDC discovery has no usable jwks_uri");
+        throw new Error("Invalid OIDC metadata");
+      }
+      return configuration;
+    });
 
     configurationPromise = promise;
 

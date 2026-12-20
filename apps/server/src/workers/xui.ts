@@ -36,8 +36,8 @@ export async function runLocalXui(db: PrismaClient, config: AppConfig, env: Node
   const suspension = await runSuspension(db, backend, panels);
   if (suspension !== "IDLE") return suspension;
   const client = new XuiClient(backend.baseUrl, opts.XUI_TOKEN);
-  return runXuiRefresh(db, backend, config, ({assignmentId, ...binding}) => client.sealSubscription({
-    panelGuid:opts.XUI_PANEL_GUID, inboundId:opts.XUI_INBOUND_ID, assignmentId,
+  return runXuiRefresh(db, backend, config, (binding) => client.sealSubscription({
+    panelGuid:opts.XUI_PANEL_GUID, inboundId:opts.XUI_INBOUND_ID, deviceId: binding.deviceId,
   },opts.XUI_DERIVATION_KEY_HEX,{...binding,base:opts.XUI_SUB_BASE,encryptionKey}));
 }
 

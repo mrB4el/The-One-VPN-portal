@@ -1,0 +1,138 @@
+import type { Backend, PrismaClient } from "@prisma/client";
+import { z } from "zod";
+import type { AppConfig } from "../config.js";
+import { ApiError } from "../errors.js";
+import { XuiClient } from "../providers/panels/xui.js";
+import { resolvePanel } from "../services/xui-policy.js";
+import { subscriptionAccess } from "../services/subscription-access.js";
+import { storeVlessSubscription } from "../services/subscription.js";
+import { claim, lockLease, finishJob, MAX_ATTEMPTS, type Result } from "./lease.js";
+
+const plan = z.object({
+  assignmentId: z.number().int().positive(),
+  version: z.number().int().nonnegative(),
+  revision: z.string().uuid(),
+  deviceId: z.number().int().positive(),
+}).strict();
+const retry = (code: string): Result => ({ status: "PENDING", code });
+
+function mapError(e: unknown): Result {
+  if (e instanceof ApiError && e.code === "BACKEND_UNSUPPORTED")
+    return { status: "UNSUPPORTED", code: e.code };
+  if (e instanceof ApiError && !e.retryable)
+    return { status: "FAILED", code: e.code };
+  return retry("PROVISION_PENDING");
+}
+
+// Issue one device's client (ADR-0008: one client per device). Creates the client
+// with ensureVless, records the identity, seals the subscription and stores the
+// ciphertext. Readback and decrypt validation are the success proofs.
+export async function runXuiProvision(
+  db: PrismaClient,
+  backend: Backend,
+  config: AppConfig,
+  fetchImpl: typeof fetch = fetch,
+) {
+  const entry = resolvePanel(config, backend);
+  const claimed = await claim(db, backend.id, "provision");
+  if (!claimed) return "IDLE";
+  const job = claimed;
+  const { userId, backendId, id, attempts, idempotencyKey } = job;
+  const parsed = plan.safeParse(job.payloadJson);
+  const intent = parsed.success ? parsed.data : null;
+  const encryptionKey = config.subscriptionKeyHex;
+
+  async function checkpoint(
+    result?: Result,
+    issued?: { externalResourceId: string },
+    sealed?: string,
+  ) {
+    return db.$transaction(async (tx) => {
+      if (!(await lockLease(tx, job))) return { status: "LOST" as const };
+      const finish = (r: Result) => finishJob(tx, job, r);
+      if (
+        !intent ||
+        idempotencyKey !== `provision:${intent.assignmentId}:${intent.version}:${intent.deviceId}`
+      )
+        return finish({ status: "FAILED", code: "INVALID_INTENT" });
+      const assignment = await tx.backendUser.findUnique({
+        where: { userId_backendId: { userId, backendId } },
+        include: { backend: true },
+      });
+      const resolved = assignment && resolvePanel(config, assignment.backend);
+      const { granted, assignedGroup } = await subscriptionAccess(config, tx, userId);
+      const device = await tx.vpnDevice.findUnique({ where: { id: intent.deviceId } });
+      const valid =
+        assignment && resolved && granted && device &&
+        assignment.id === intent.assignmentId &&
+        assignment.version === intent.version &&
+        assignment.desiredStatus === "enabled" &&
+        assignment.backendId === backend.id &&
+        resolved.policy.revision === intent.revision &&
+        device.userId === userId &&
+        device.backendId === backendId &&
+        device.protocol === "VLESS" &&
+        assignedGroup(resolved.policy.provider, resolved.policy.group);
+      if (!valid)
+        return finish({ status: "SUPERSEDED", code: "STALE_INTENT" });
+      if (attempts > MAX_ATTEMPTS)
+        return finish({ status: "FAILED", code: "LEASE_EXHAUSTED" });
+      if (!assignment.backend.enabled)
+        return finish(retry("BACKEND_DISABLED"));
+      if (sealed !== undefined) {
+        await storeVlessSubscription(
+          tx,
+          { userId, backendId, deviceId: device.id, assignmentId: assignment.id, version: assignment.version, externalResourceId: device.backendResourceId! },
+          sealed,
+          encryptionKey!,
+        );
+        return finish({ status: "DONE" });
+      }
+      if (issued) {
+        await tx.vpnDevice.update({
+          where: { id: device.id },
+          data: { backendResourceId: issued.externalResourceId, policy: "default-employee", desiredStatus: "enabled", confirmedStatus: "enabled" },
+        });
+        await tx.backendUser.update({
+          where: { id: assignment.id },
+          data: { confirmedStatus: "enabled", lastSyncedAt: new Date(), lastError: null },
+        });
+        return { status: "SEAL" as const };
+      }
+      if (result) return finish(result);
+      return { status: "READY" as const };
+    });
+  }
+
+  const start = await checkpoint();
+  if (start.status !== "READY") return start.status;
+  if (!entry || !intent || !encryptionKey) return "WORKER_ERROR";
+  const client = new XuiClient(entry.target.base, entry.target.token, fetchImpl);
+  const target = {
+    panelGuid: entry.target.guid,
+    deviceId: intent.deviceId,
+    inboundId: entry.policy.inboundId,
+  };
+  const key = entry.target.key;
+
+  let issued: { externalResourceId: string };
+  try {
+    issued = await client.ensureVless(target, key);
+  } catch (e) {
+    return (await checkpoint(mapError(e))).status;
+  }
+  const phase2 = await checkpoint(undefined, issued);
+  if (phase2.status !== "SEAL") return phase2.status;
+
+  let sealed: string;
+  try {
+    sealed = await client.sealSubscription(target, key, {
+      base: entry.target.subBase, encryptionKey: encryptionKey!,
+      userId, backendId, deviceId: intent.deviceId, assignmentId: intent.assignmentId,
+      version: intent.version, externalResourceId: issued.externalResourceId,
+    }, fetchImpl);
+  } catch (e) {
+    return (await checkpoint(mapError(e))).status;
+  }
+  return (await checkpoint(undefined, undefined, sealed)).status;
+}

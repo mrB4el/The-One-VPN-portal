@@ -3,7 +3,7 @@ import { XuiClient } from "../../src/providers/panels/xui.js";
 
 const base = "https://panel.invalid/prefix";
 const target = {
-  panelGuid: "ad5b09cb-b961-4313-a0a5-b359f9ee487a", inboundId: 7, assignmentId: 12,
+  panelGuid: "ad5b09cb-b961-4313-a0a5-b359f9ee487a", inboundId: 7, deviceId: 12,
 };
 const key = "ab".repeat(32);
 const row = { id: 7, enable: true, port: 443, protocol: "vless" };
@@ -109,17 +109,17 @@ it("pins the original assignment even when the caller edits the input during I/O
   expect(writes).toHaveLength(1);
 });
 
-it("uses distinct credentials per assignment and reproduces them after an uncertain write", async () => {
+it("uses distinct credentials per device and reproduces them after an uncertain write", async () => {
   const { connect, writes } = panel("noop");
-  for (const assignmentId of [12, 12, 13]) {
-    await expect(connect().ensureVless({ ...target, assignmentId }, key)).rejects.toThrow("XUI_UNCONFIRMED");
+  for (const deviceId of [12, 12, 13]) {
+    await expect(connect().ensureVless({ ...target, deviceId }, key)).rejects.toThrow("XUI_UNCONFIRMED");
   }
   expect(writes[0]).toEqual(writes[1]);
   for (const field of ["id", "email", "subId"] as const) expect(writes[0]![field]).not.toBe(writes[2]![field]);
 });
 const options = {
   base: "https://sub.invalid/links/", encryptionKey: "fe".repeat(32),
-  userId: 14, backendId: 3, deviceId: 17, version: 1,
+  userId: 14, backendId: 3, deviceId: 17, assignmentId: 99, version: 1,
 };
 
 it("verifies a single VLESS link without forwarding panel credentials and returns only ciphertext", async () => {

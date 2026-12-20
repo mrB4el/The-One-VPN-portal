@@ -6,14 +6,14 @@ import type { vlessIdentity } from "./xui-identity.js";
 const positive = z.number().int().safe().positive();
 const options = z.object({
   base: z.string().max(1900), encryptionKey: z.string().regex(/^[a-f0-9]{64}$/i),
-  userId: positive, backendId: positive, deviceId: positive,
+  userId: positive, backendId: positive, deviceId: positive, assignmentId: positive,
   version: z.number().int().safe().nonnegative(), externalResourceId: z.string(),
 });
 export type SubscriptionOptions = z.infer<typeof options>;
 
 // Only a trusted operator may set this base. Never use a URL from panel JSON.
 export async function fetchAndSeal(
-  input: SubscriptionOptions, assignmentId: number, client: ReturnType<typeof vlessIdentity>,
+  input: SubscriptionOptions, client: ReturnType<typeof vlessIdentity>,
   fetchLink: typeof fetch,
 ) {
   const parsed = options.safeParse(input);
@@ -51,7 +51,7 @@ export async function fetchAndSeal(
     const config = URL.parse(raw);
     if (/\s/.test(raw) || !config || config.protocol !== "vless:" || !config.hostname || !config.port ||
         config.username !== client.id || config.password) throw new Error();
-    return encryptVlessUrl(input.encryptionKey, link, { ...parsed.data, assignmentId });
+    return encryptVlessUrl(input.encryptionKey, link, { ...parsed.data });
   } catch {
     throw new ApiError("BACKEND_UNAVAILABLE", "XUI_SUB_UNVERIFIED", 502);
   }

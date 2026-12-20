@@ -118,15 +118,19 @@ export async function planXui(
           where: { id: existing.id },
           data: { desiredStatus: "disabled", version: { increment: 1 } },
         });
-        await tx.syncJob.create({
-          data: {
-            userId,
-            backendId,
-            action: "suspend",
-            idempotencyKey: `suspend:${row.id}:${row.version}`,
-            payloadJson: { assignmentId: row.id, version: row.version },
-          },
+        const issued = await tx.vpnDevice.findMany({
+          where: { userId, backendId, backendResourceId: { not: null } },
+          orderBy: { id: "asc" },
         });
+        for (const device of issued) {
+          await tx.syncJob.create({
+            data: {
+              userId, backendId, action: "suspend",
+              idempotencyKey: `suspend:${row.id}:${row.version}:${device.id}`,
+              payloadJson: { assignmentId: row.id, version: row.version, deviceId: device.id },
+            },
+          });
+        }
       }
       continue;
     }
@@ -142,15 +146,9 @@ async function enqueueAssignment(
   const row = await tx.backendUser.create({
     data: { userId, backendId, desiredStatus: "enabled" },
   });
-  await tx.syncJob.create({
-    data: {
-      userId,
-      backendId,
-      action: "provision",
-      idempotencyKey: `provision:${row.id}:${row.version}`,
-      payloadJson: { assignmentId: row.id, version: row.version, revision },
-    },
-  });
+  // No provision here: the client is issued per device when the user reserves
+  // one (ADR-0008), carrying the panel revision at that point.
+  void revision;
   await recordAudit(tx, {
     actorType: adminId === undefined ? "system" : "admin",
     actorId: adminId === undefined ? undefined : String(adminId),

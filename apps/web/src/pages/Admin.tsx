@@ -1,11 +1,14 @@
 import React, { useCallback, useState } from "react";
 import {
   getAdminUsers,
+  request,
+  type SyncJobRow,
   getAdminJobs,
   getAdminPanels,
   getAdminAudit,
   getAdminUser,
   blockUser,
+  changeHold,
   unblockUser,
   resyncUser,
   type ActionResponse,
@@ -15,9 +18,13 @@ import {
 import { getAdminSummary } from "../api";
 import { useResource } from "../features/useResource";
 import { useUI } from "../ui";
+import { SecurityEditor } from "../features/SecurityEditor";
+import { IdpEditor } from "../features/IdpEditor";
 import { AssignPanel } from "../features/AssignPanel";
 import { BrandEditor } from "../features/BrandEditor";
 import {
+  ShieldCheck,
+  KeyRound,
   Palette,
   Server,
   ScrollText,
@@ -70,8 +77,10 @@ const icons = {
   jobs: ListChecks,
   audit: ScrollText,
   brand: Palette,
+  security: ShieldCheck,
+  idp: KeyRound,
 };
-const tabs = ["users", "panels", "jobs", "audit", "brand"] as const;
+const tabs = ["users", "panels", "jobs", "audit", "idp", "security", "brand"] as const;
 import { XuiEditor } from "../features/XuiEditor";
 export function AdminPage({
   manage,
@@ -95,7 +104,7 @@ export function AdminPage({
         <nav className="rail" aria-label={t("adminArea")}>
           <p className="eyebrow">{t("c_workspace")}</p>
           {tabs
-            .filter((key) => manage || key !== "brand")
+            .filter((key) => manage || (key !== "brand" && key !== "idp" && key !== "security"))
             .map((key) => (
               <button
                 key={key}
@@ -116,7 +125,11 @@ export function AdminPage({
         <div className="workbody">
           <Summary revision={revision} />
           <h2>{t(tab === "brand" ? "c_brand" : "adm_" + tab)}</h2>
-          {tab === "brand" && manage ? (
+          {tab === "security" && manage ? (
+            <SecurityEditor key={revision} {...{busy, lock}} />
+          ) : tab === "idp" && manage ? (
+            <IdpEditor key={revision} {...{busy, lock}} />
+          ) : tab === "brand" && manage ? (
             <BrandEditor />
           ) : tab === "users" ? (
             <UsersTab {...{ revision, refresh, busy, lock, manage }} />
@@ -126,7 +139,7 @@ export function AdminPage({
               {manage && <XuiEditor key={revision} refresh={refresh} />}
             </>
           ) : tab === "jobs" ? (
-            <Jobs revision={revision} />
+            <Jobs {...{revision, manage, busy, lock, refresh}} />
           ) : (
             <Audit revision={revision} />
           )}
@@ -362,9 +375,13 @@ function UserRows({ rows, detail, open, lock, refresh }: {
 }) {
   const { t, date, error } = useUI();
   const [picked, setPicked] = useState<number[]>([]);
-  const [review, setReview] = useState(false);
+  const [action, choose] = useState<Action>();
   const [results, setResults] = useState<Record<number, Outcome>>();
+  const review = !!action && !results;
+  const titles = { sync: "c_bulk", block: "c_block", unblock: "c_unblock" };
   const selected = rows.filter(row => picked.includes(row.id));
+  const canHold = selected.every(row => row.role === "USER" && row.updatedAt && row.adminBlocked === selected[0]?.adminBlocked);
+  const hold = selected[0]?.adminBlocked ? "unblock" : "block";
   const running = React.useRef(false);
   const mounted = React.useRef(true);
   React.useEffect(() => {
@@ -377,16 +394,23 @@ function UserRows({ rows, detail, open, lock, refresh }: {
   }
 
   async function submit() {
-    if (running.current) return;
+    if (running.current || !action) return;
     running.current = true;
     lock(true);
-    setReview(false);
+    setResults(results ?? {});
     const next = { ...results };
     try {
-      for (const { id } of selected) {
+      for (const row of selected) {
+        const { id } = row;
         if (!mounted.current) break;
         if (results && !results[id]?.retry) continue;
         try {
+          if (action !== "sync") {
+            const response = await changeHold(row, action);
+            next[id] = { label: `${t("status_" + response.status)} · ${t("adm_added")}: ${response.jobsEnqueued}` };
+            setResults({ ...next });
+            continue;
+          }
           const response = await resyncUser(id);
           const label = response.replayed ? t("c_received") : response.jobsEnqueued === 0
             ? t("adm_noEnabled") : `${t("adm_added")}: ${response.jobsEnqueued}`;
@@ -394,7 +418,7 @@ function UserRows({ rows, detail, open, lock, refresh }: {
         } catch (e) {
           const api = e instanceof ApiClientError ? e : undefined;
           const denied = api?.httpStatus === 401 || api?.httpStatus === 403;
-          next[id] = { label: error(e), retry: !denied && (!api || api.retryable || api.httpStatus >= 500 || api.httpStatus === 429) };
+          next[id] = { label: action === "sync" ? error(e) : `${error(e)} ${t("c_verifyHold")}`, retry: action === "sync" && !denied && (!api || api.retryable || api.httpStatus >= 500 || api.httpStatus === 429) };
           if (denied || api?.httpStatus === 429) break;
         }
         setResults({ ...next });
@@ -407,10 +431,11 @@ function UserRows({ rows, detail, open, lock, refresh }: {
   }
 
   return <>
-    {selected.length > 0 && <div className="notice" role={review ? "alertdialog" : "region"} aria-label={t("c_bulk")}>
+    {selected.length > 0 && <div className="notice" role={review ? "alertdialog" : "region"} aria-label={t(action ? titles[action] : "c_selected")}>
       <strong>{t("c_selected")}: {selected.length}</strong>
       {(review || results) && <>
-        <p>{t("c_scope")} {t("adm_warning")}</p>
+        <h3>{t(titles[action!])}</h3>
+        <p>{t(action === "sync" ? "c_scope" : action === "block" ? "c_localHold" : "adm_reauth")} {t("adm_warning")}</p>
         <ul aria-live="polite">{selected.map(row => <li key={row.id}>
           #{row.id} · {row.displayName}
           {results && ` — ${results[row.id]?.label ?? (running.current ? t("loading") : t("c_skipped"))}`}
@@ -422,10 +447,11 @@ function UserRows({ rows, detail, open, lock, refresh }: {
             <button className="btn" onClick={submit}>{t("c_retryBulk")}</button>}
           <button className="btn" onClick={refresh}>{t("c_dismiss")}</button>
         </> : <>
-          <button className="btn primary" onClick={review ? submit : () => setReview(true)}>
-            {t(review ? "adm_confirm" : "c_bulk")}
-          </button>
-          <button className="btn" onClick={() => { setReview(false); setPicked([]); }}>{t("cancel")}</button>
+          {review ? <button className="btn primary" onClick={submit}>{t("adm_confirm")}</button> : <>
+            <button className="btn primary" onClick={() => choose("sync")}>{t("c_bulk")}</button>
+            {canHold && <button className="btn" onClick={() => choose(hold)}>{t(titles[hold])}</button>}
+          </>}
+          <button className="btn" onClick={() => { choose(undefined); setPicked([]); }}>{t("cancel")}</button>
         </>}
       </div>
     </div>}
@@ -678,8 +704,30 @@ function Panels({ revision }: { revision: number }) {
   );
 }
 
-function Jobs({ revision }: { revision: number }) {
-  const { t, date } = useUI();
+function Jobs({ revision, manage, busy, lock, refresh }: {
+  revision: number; manage?: boolean; busy: boolean;
+  lock: (busy: boolean) => void; refresh: () => void;
+}) {
+  const { t, date, error } = useUI();
+  const [pending, review] = useState<SyncJobRow>();
+  const [created, report] = useState<number>();
+  const [failureText, fail] = useState<string>();
+  React.useEffect(() => review(undefined), [revision]);
+  async function retry() {
+    if (!pending || !manage || busy) return;
+    lock(true);
+    try {
+      const result = await request(`/api/admin/jobs/${pending.id}/retry`, {method: "POST"}, true) as {sourceId:number; jobId:number};
+      if (result?.sourceId !== pending.id || !Number.isSafeInteger(result.jobId) || result.jobId <= 0) throw new Error();
+      report(result.jobId);
+    } catch (e) {
+      fail(error(e));
+    } finally {
+      review(undefined);
+      lock(false);
+      refresh();
+    }
+  }
   const [status, set] = useState("");
   const load = useCallback(() => getAdminJobs(status || undefined), [status]);
   const { data, failure } = useResource(load, revision);
@@ -689,7 +737,8 @@ function Jobs({ revision }: { revision: number }) {
         <select
           aria-label={t("adm_status")}
           value={status}
-          onChange={(e) => set(e.target.value)}
+          disabled={busy}
+          onChange={(e) => { review(undefined); set(e.target.value); }}
         >
           <option value="">{t("adm_all")}</option>
           {jobStates.map((s) => (
@@ -700,6 +749,15 @@ function Jobs({ revision }: { revision: number }) {
         </select>
         <span className="muted">{t("adm_queue")}</span>
       </div>
+      <p className="muted">{t("c_retryPolicy")}</p>
+      {created && <p role="status">{t("c_queued")} #{created}</p>}
+      {failureText && <p role="alert">{failureText} {t("c_verifyHold")}</p>}
+      {pending && manage && <div role="alertdialog" className="notice" aria-label={t("adm_retryJob")}>
+        <strong>#{pending.id} · {t("adm_user")} #{pending.userId} · {t("adm_server")} #{pending.backendId}</strong>
+        <p>{t("c_retryScope")}</p>
+        <button className="btn primary" disabled={busy} onClick={retry}>{t("adm_confirm")}</button>
+        <button className="btn" disabled={busy} onClick={() => review(undefined)}>{t("cancel")}</button>
+      </div>}
       {!data ? (
         <State failure={failure} />
       ) : (
@@ -714,6 +772,8 @@ function Jobs({ revision }: { revision: number }) {
             "createdAt",
             "finished",
             "error",
+            "nextAttempt",
+            "retryJob",
           ]}
           rows={data.jobs.map((j) => [
             j.id,
@@ -721,10 +781,16 @@ function Jobs({ revision }: { revision: number }) {
             j.backendId,
             j.action,
             t("adm_" + j.status),
-            j.attempts,
+            `${j.attempts} / ${j.maxAttempts}`,
             date(j.createdAt),
             date(j.completedAt),
-            j.lastError ? t("adm_yes") : "—",
+            j.lastError === "XUI_SUB_UNVERIFIED" ? t("c_unverified") :
+              j.lastError === "XUI_REVOCATION_UNVERIFIED" ? t("c_strictRefusal") : j.lastError ? t("adm_yes") : "—",
+            j.status === "PENDING" && j.attempts > 0 ? date(j.availableAt) : "—",
+            manage && j.retryCandidate && j.action === "resync" && j.status === "FAILED" ?
+              <button className="btn" disabled={busy || !!pending} onClick={() => {
+                report(undefined); fail(undefined); review(j);
+              }}>{t("adm_retryJob")}</button> : "—",
           ])}
         />
       )}

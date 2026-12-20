@@ -107,6 +107,77 @@ it("normalizes the omitted nodeId seen on local 3X-UI 3.12.0 inbounds", async ()
   expect(await inventory([withoutNode]).client.listInbounds()).toEqual([local]);
 });
 
+import { vlessIdentity } from "../../src/providers/panels/xui-identity.js";
+
+function deleteHarness(withClient: boolean) {
+  const key = "ab".repeat(32);
+  const target = { panelGuid: crypto.randomUUID(), deviceId: 7, inboundId: 3 };
+  const identity = vlessIdentity(target, key);
+  let clients = withClient ? [{ ...identity }] : [];
+  const status = { success: true, msg: "", obj: { panelVersion: "3.12.0", panelGuid: target.panelGuid } };
+  const send = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    if (u.endsWith("server/status")) return Response.json(status);
+    if (u.endsWith("clients/bulkDel")) { clients = []; return Response.json({ success: true, msg: "", obj: { deleted: 1 } }); }
+    if (u.endsWith("inbounds/list")) return Response.json({ success: true, obj: [{ id: 3, nodeId: null, enable: true, protocol: "vless", port: 443, settings: { clients } }] });
+    return Response.json({ success: false });
+  });
+  return { key, target, identity, client: new XuiClient(endpoint, "test-token", send), send };
+}
+
+it("deletes a client and confirms absence by readback", async () => {
+  const { target, identity, client, send } = deleteHarness(true);
+  await expect(client.deleteClient(target, "ab".repeat(32), identity.email)).resolves.toEqual({ removed: true });
+  const del = send.mock.calls.find(([url]) => String(url).endsWith("clients/bulkDel"));
+  expect(String(del?.[0])).toBe(endpoint + "panel/api/clients/bulkDel");
+  expect(JSON.parse(String((del?.[1] as RequestInit)?.body))).toEqual({ emails: [identity.email], keepTraffic: false });
+});
+
+it("delete is idempotent when the client is already gone", async () => {
+  const { target, identity, client, send } = deleteHarness(false);
+  await expect(client.deleteClient(target, "ab".repeat(32), identity.email)).resolves.toEqual({ removed: true });
+  expect(send.mock.calls.some(([url]) => String(url).endsWith("clients/bulkDel"))).toBe(false);
+});
+
+it("delete rejects a mismatched external id before any panel call", async () => {
+  const { target, client, send } = deleteHarness(true);
+  await expect(client.deleteClient(target, "ab".repeat(32), "other@portal")).rejects.toMatchObject({ code: "CONFLICT", message: "XUI_CONFLICT" });
+  expect(send.mock.calls.some(([url]) => String(url).endsWith("clients/bulkDel"))).toBe(false);
+});
+
+it("delete keeps the result unconfirmed when the client survives readback", async () => {
+  const key = "ab".repeat(32);
+  const target = { panelGuid: crypto.randomUUID(), deviceId: 7, inboundId: 3 };
+  const identity = vlessIdentity(target, key);
+  const status = { success: true, msg: "", obj: { panelVersion: "3.12.0", panelGuid: target.panelGuid } };
+  const send = vi.fn(async (url: string | URL | Request) => {
+    const u = String(url);
+    if (u.endsWith("server/status")) return Response.json(status);
+    if (u.endsWith("clients/bulkDel")) return Response.json({ success: true, msg: "", obj: { deleted: 1 } });
+    if (u.endsWith("inbounds/list")) return Response.json({ success: true, obj: [{ id: 3, nodeId: null, enable: true, protocol: "vless", port: 443, settings: { clients: [{ ...identity }] } }] });
+    return Response.json({ success: false });
+  });
+  const client = new XuiClient(endpoint, "test-token", send);
+  await expect(client.deleteClient(target, key, identity.email)).rejects.toMatchObject({ message: "XUI_UNCONFIRMED", retryable: true });
+});
+
+it("delete resolves a lost response by readback instead of blind retry", async () => {
+  const key = "ab".repeat(32);
+  const target = { panelGuid: crypto.randomUUID(), deviceId: 7, inboundId: 3 };
+  const identity = vlessIdentity(target, key);
+  const status = { success: true, msg: "", obj: { panelVersion: "3.12.0", panelGuid: target.panelGuid } };
+  let gone = false;
+  const send = vi.fn(async (url: string | URL | Request) => {
+    const u = String(url);
+    if (u.endsWith("server/status")) return Response.json(status);
+    if (u.endsWith("clients/bulkDel")) { gone = true; throw new Error("private"); }
+    if (u.endsWith("inbounds/list")) return Response.json({ success: true, obj: [{ id: 3, nodeId: null, enable: true, protocol: "vless", port: 443, settings: { clients: gone ? [] : [{ ...identity }] } }] });
+    return Response.json({ success: false });
+  });
+  const client = new XuiClient(endpoint, "test-token", send);
+  await expect(client.deleteClient(target, key, identity.email)).resolves.toEqual({ removed: true });
+});
+
 it("does not enumerate inbounds on a different panel", async () => {
   const send = vi.fn(async () => Response.json(ok));
   await expect(

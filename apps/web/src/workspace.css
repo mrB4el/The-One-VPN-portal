@@ -160,6 +160,18 @@
 .workbody {
   min-width: 0;
 }
+.idp-editor dl {display:grid; grid-template-columns:minmax(8rem, 26%) 1fr; gap:8px; margin:16px 0}
+.idp-editor dt {color:var(--muted)}
+.idp-editor dd {margin:0; overflow-wrap:anywhere}
+.idp-editor fieldset {border:0; padding:0; margin:0; min-width:0; display:grid; gap:14px; justify-items:start}
+.idp-editor label {display:flex; align-items:center; gap:10px; flex-wrap:wrap; max-width:100%}
+.idp-editor input[name="label"] {width:clamp(12rem, 32vw, 26rem); max-width:100%; min-width:0}
+.idp-editor input[type="checkbox"] {width:18px; height:18px; margin:0}
+.idp-editor .notice {margin-top:14px}
+@media (max-width:620px) {
+  .idp-editor dl {grid-template-columns:1fr; gap:4px}
+  .idp-editor dd {margin-bottom:8px}
+}
 .workbody > h2 {
   margin: 0 0 16px;
 }
@@ -251,6 +263,12 @@
   }
 }
 
+.studio fieldset {border:0; margin:0; padding:0; min-width:0}
+.brand-asset {min-width:0; padding:12px; background:var(--tint); border-radius:12px}
+.asset-picker {position:relative; overflow:hidden; margin-block:6px; justify-self:start}
+.asset-picker:focus-within {outline:2px solid var(--accent); outline-offset:3px}
+.asset-picker input {position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer}
+.studio .toolbar {display:flex; flex-wrap:wrap; gap:10px; align-items:center}
 .studio form,
 .studio output {
   display: grid;

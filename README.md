@@ -70,6 +70,12 @@ Implementation order is defined in the updated specification. Original phase lab
 
 In Users, select rows on one page, review the names and IDs, then confirm. Results are per user, not atomic. A queued job is not proof of VPN access. Only enabled, existing assignments are targeted. Retry unconfirmed requests before reloading or signing out: keys are held in memory only. After an interruption check Jobs and Audit before starting a new request. Users marked “Not sent” need a new selection.
 
+For batch holds select employees with the same manual block state. Check individual results; unblocking requires a new sign-in, not automatic VPN resume. See [C2 queue and retry rules](docs/outbox.md) for administrator retries.
+
+## C2 browser acceptance (Windows)
+
+Start a fresh local demo as below. After `DEMO READY`, **before logging in**, use a second Git Bash terminal at the repo root: `PYTHONUTF8=1 uv run --with playwright python scripts/smoke-c2.py` (Microsoft Edge required). Set `C2_SCREENSHOTS` to an optional output directory. The script requires exactly one disposable demo PostgreSQL container and an empty user table. It adds a second employee and an exhausted resync fixture to that sandbox only. It tests the built UI against the local API, not a live VPN panel. Stop the demo with Ctrl+C and restart before a repeat run.
+
 ## Local UI demo (Git Bash + WSL)
 
 With Docker Desktop, WSL Node 22 via nvm, pnpm dependencies and the Prisma client installed, run `bash scripts/demo-wsl.sh` in the repository root. Open http://127.0.0.1:5188/auth/login after `DEMO READY`. Choose employee or administrator. The script builds the workspace, starts a new disposable PostgreSQL container on loopback and uses test-only identity and panel providers. No real tunnel or VPN credentials. No separate IdP required.

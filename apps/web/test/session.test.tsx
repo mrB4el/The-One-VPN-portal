@@ -144,7 +144,7 @@ it('explicit assignment requires ADMIN review and sends the selected revision', 
     if (url.endsWith('/xui/assignments/71')) {
       if(init?.method !== 'POST') return Response.json({panels:[panel]});
       writes.push(JSON.parse(String(init.body)));
-      return Response.json({userId:71,backendId:8,jobsEnqueued:1});
+      return Response.json({userId:71,backendId:8,jobsEnqueued:0});
     }
     if(url.endsWith('/71')) return Response.json(row);
     return Response.json({users:[row],total:1});
@@ -167,6 +167,130 @@ it('explicit assignment requires ADMIN review and sends the selected revision', 
   await click('Подтвердить');
   expect(writes).toEqual([{backendId:8,revision:panel.revision}]);
   expect(host.textContent).toContain('Заявка на назначение создана');
+});
+
+it('bulk holds require uniform employee state, review and fresh versions', async () => {
+  const updatedAt = '2026-01-01T00:00:00.000Z';
+  const users = [301,302,303].map(id=>({id,displayName:`Staff ${id}`,role:id===303?'ADMIN':'USER',status:'ACTIVE',adminBlocked:false,updatedAt,groups:[]}));
+  const writes:string[] = [];
+  vi.stubGlobal('fetch',async(url:string,init?:RequestInit)=>{
+    if(init?.method!=='POST') return Response.json({users,total:3});
+    const [,id,action] = url.match(/users\/(\d+)\/(block|unblock)$/)!;
+    writes.push(`${action}:${id}:${JSON.parse(String(init.body)).expectedUpdatedAt}`);
+    users.find(u=>u.id===Number(id))!.adminBlocked=action==='block';
+    return Response.json({userId:Number(id),status:action==='block'?'BLOCKED':'DISABLED',jobsEnqueued:0});
+  });
+  await act(async()=>root.render(<AdminPage onSignOut={async()=>{}}/>));
+  const pick = async(i:number)=>act(async()=>host.querySelectorAll<HTMLInputElement>('tbody input[type=checkbox]')[i]!.click());
+  await pick(0); await pick(1); await pick(2);
+  expect(host.textContent).not.toContain('Заблокировать выбранных');
+  await pick(2);
+  expect(host.textContent).toContain('Заблокировать выбранных');
+  await click('Заблокировать выбранных');
+  expect(writes).toEqual([]);
+  expect(host.querySelector('[role=alertdialog]')?.textContent).toContain('Staff 302');
+  await click('Подтвердить');
+  expect(writes).toEqual([`block:301:${updatedAt}`,`block:302:${updatedAt}`]);
+  await click('Закрыть результаты');
+  await pick(0); await pick(1);
+  await click('Снять блок с выбранных');
+  expect(host.querySelector('[role=alertdialog]')?.textContent).toContain('новый вход');
+  await click('Подтвердить');
+  expect(writes.slice(2)).toEqual([`unblock:301:${updatedAt}`,`unblock:302:${updatedAt}`]);
+});
+
+it('job retry shows schedule, confirms only eligible failures and refreshes once', async()=>{
+  const writes:string[]=[];
+  const jobs = ['FAILED','UNSUPPORTED','PENDING'].map((status,i)=>({id:91+i,status,userId:2,backendId:3,action:'resync',attempts:i===2?1:5,maxAttempts:5,retryCandidate:i===0,availableAt:'2026-01-01T10:00:00Z',lastError:'private SQL'}));
+  vi.stubGlobal('fetch',async(url:string,init?:RequestInit)=>{
+    if(init?.method==='POST') {writes.push(new URL(url,location.origin).pathname);return Response.json({sourceId:91,jobId:94});}
+    return Response.json({jobs:writes.length?[]:jobs,users:[],total:0});
+  });
+  await act(async()=>root.render(<AdminPage manage onSignOut={async()=>{}}/>));
+  await click('Задачи');
+  expect(host.textContent).toContain('1 / 5');
+  expect(host.textContent).not.toContain('private SQL');
+  expect([...host.querySelectorAll('button')].filter(b=>b.textContent==='Повторить задачу')).toHaveLength(1);
+  await click('Повторить задачу');
+  expect(host.querySelector('[role=alertdialog]')?.textContent).toContain('#91');
+  expect(writes).toEqual([]);
+  await click('Подтвердить');
+  expect(writes).toEqual(['/api/admin/jobs/91/retry']);
+  expect(host.textContent).toContain('#94');
+  expect(host.textContent).not.toContain('Повторить задачу');
+});
+
+it('C3 requires a loaded revision for writes and rejects renamed SVG before preview',async()=>{
+  await openAdmin();
+  await act(async()=>root.render(<AdminPage manage onSignOut={async()=>{}}/>));
+  await click('Оформление портала');
+  const form=host.querySelector('form')!;
+  await act(async()=>form.requestSubmit());
+  expect(host.querySelector('output')).toBeTruthy();
+  expect([...host.querySelectorAll('button')].find(b=>b.textContent==='Опубликовать')?.disabled).toBe(true);
+  const input=host.querySelector<HTMLInputElement>('input[name=logoRgba]')!;
+  Object.defineProperty(input,'files',{value:[new File(['<svg/>'],'unsafe.png',{type:'image/png'})]});
+  await act(async()=>input.dispatchEvent(new Event('change',{bubbles:true})));
+  expect(host.querySelector('output')).toBeNull();
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('PNG');
+});
+
+it('C3 security requires admin confirmation before changing session lifetime', async()=>{
+  const writes:unknown[]=[];
+  vi.stubGlobal('fetch',async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/admin/security') && init?.method==='POST'){
+      writes.push(JSON.parse(String(init.body)));
+      return Response.json({error:{code:'CONFLICT'}},{status:409});
+    }
+    return Response.json({revision:2,serverSeconds:3600,limitSeconds:null,effectiveSeconds:3600,users:[],total:0});
+  });
+  const render = async(manage:boolean)=>act(async()=>root.render(<AdminPage manage={manage} onSignOut={async()=>{}}/>));
+  await render(false);
+  expect(host.querySelector('nav')?.textContent).not.toContain('Безопасность');
+  await render(true);
+  await click('Безопасность');
+  const field = host.querySelector<HTMLInputElement>('input[name=limitSeconds]')!;
+  expect(field.max).toBe('3600');
+  field.value='900';
+  // Native submit activation requires a connected form in jsdom.
+  document.body.append(host);
+  try { await click('Проверить изменения'); } finally { host.remove(); }
+  expect(writes).toEqual([]);
+  expect(host.querySelector('[role=alertdialog]')?.textContent).toContain('900');
+  await click('Подтвердить');
+  expect(writes).toEqual([{revision:2,limitSeconds:900}]);
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('Версия изменилась');
+});
+
+it('C3 IdP hides controls from operators and confirms an exact provider revision', async()=>{
+  const writes:unknown[]=[];
+  const providers = ['default','office'].map((id,i)=>({id,label:id,revision:`rev${i}`,canPause:i===1,paused:false,
+    issuer:`https://${id}.invalid`,callback:`https://vpn.invalid/auth/callback/${id}`,groupCount:2}));
+  vi.stubGlobal('fetch',async(url:string,init?:RequestInit)=>{
+    if(url.endsWith('/admin/idp') && init?.method==='POST'){
+      writes.push(JSON.parse(String(init.body)));
+      return Response.json({error:{code:'CONFLICT',message:'private'}},{status:409});
+    }
+    return Response.json({providers,users:[],total:0});
+  });
+  const render = async(manage:boolean)=>act(async()=>root.render(<AdminPage manage={manage} onSignOut={async()=>{}}/>));
+  await render(false);
+  expect(host.textContent).not.toContain('Провайдеры входа');
+  await render(true);
+  expect(host.textContent).toContain('Провайдеры входа');
+  await click('Провайдеры входа');
+  const toggles=host.querySelectorAll<HTMLInputElement>('input[name=paused]');
+  expect(toggles).toHaveLength(2);
+  expect(toggles[0]!.disabled).toBe(true);
+  await act(async()=>toggles[1]!.click());
+  const form=host.querySelectorAll('form')[1]!;
+  (form.elements.namedItem('label') as HTMLInputElement).value='Staff';
+  await act(async()=>form.requestSubmit());
+  expect(writes).toEqual([]);
+  expect(host.querySelector('[role=alertdialog]')?.textContent).toContain('office');
+  await click('Подтвердить');
+  expect(writes).toEqual([{id:'office',label:'Staff',revision:'rev1',paused:true}]);
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('Версия изменилась');
 });
 
 it('includes all terminal job states', async () => {
@@ -402,18 +526,21 @@ it('C3 publishes after preview, shows conflict alert and keeps draft',async()=>{
  const calls:RequestInit[]=[];
  vi.stubGlobal('fetch',async(url:string,init:RequestInit)=>{
  if(url.endsWith('/admin/branding')&&init.method==='POST'){calls.push(init);return Response.json({error:{code:'CONFLICT',message:'stale'}},{status:409})}
- if(url.endsWith('/admin/branding'))return Response.json({revision:7,settings:null});
+ if(url.endsWith('/admin/branding'))return Response.json({revision:8,settings:null});
  return Response.json({users:[],total:0,pending:0,failed:0,blocked:0})});
  await act(async()=>root.render(<Shell area="admin" brand={{...defaultBrand,revision:7,published:true}} signOut={async()=>{}}><AdminPage manage onSignOut={async()=>{}}/></Shell>));
  await click('Оформление портала');
  expect(host.textContent).not.toContain('Опубликовать');
  const form3=host.querySelector('form')!;
+ (form3.elements.namedItem('supportUrl') as HTMLInputElement).value='https://help.example.org/';
+ (form3.elements.namedItem('instructionsUrl') as HTMLInputElement).value='https://docs.example.org/';
+ (form3.elements.namedItem('light') as HTMLInputElement).value='#003322';
  await act(async()=>form3.requestSubmit());
  expect(host.querySelector('output')).toBeTruthy();
  expect(host.textContent).toContain('Опубликовать');
  expect(calls).toHaveLength(0);
  await click('Опубликовать');expect(calls).toHaveLength(1);
- expect(JSON.parse(String(calls[0].body))).toMatchObject({revision:7,settings:{productName:'The One VPN'}});
+ expect(JSON.parse(String(calls[0].body))).toMatchObject({revision:7,settings:{productName:'The One VPN',supportUrl:'https://help.example.org/',instructionsUrl:'https://docs.example.org/',light:'#003322'}});
  expect(host.querySelector('[role=alert]')?.textContent).toContain('Версия изменилась');
  expect(host.querySelector('output')).toBeTruthy();
 });

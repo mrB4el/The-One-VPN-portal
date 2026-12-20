@@ -28,7 +28,7 @@ export function AssignPanel({ id, name, busy, lock, cancel, done }: {
       const result = await request(path, {
         method: "POST", body: JSON.stringify({ backendId, revision }),
       }, true) as ActionResponse & { backendId: number };
-      if (result?.userId !== id || result.backendId !== backendId || result.jobsEnqueued !== 1)
+      if (result?.userId !== id || result.backendId !== backendId || result.jobsEnqueued !== 0)
         throw new Error();
       done(result);
     } catch (e) {

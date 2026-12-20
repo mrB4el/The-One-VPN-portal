@@ -104,6 +104,7 @@ const html = (rep, s) =>
     )
     .type("text/html; charset=utf-8")
     .send(s);
+app.get("/favicon.ico", async (_req, rep) => rep.code(204).send());
 app.get("/choose", async (req, rep) => {
   let state = req.query.state;
   if (!/^[a-f0-9-]{36}$/.test(state)) return rep.redirect("/auth/login");

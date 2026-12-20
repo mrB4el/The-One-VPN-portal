@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-20 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `develop` at `481067c` — B2.9–13 committed; C through C2.2 in working tree; user owns commits.
+- **Commit status:** `develop` at `d330505` — C through C2.2 committed; C2.3–5 and C3.1–3 in working tree; user owns commits.
 
 ---
 
@@ -45,13 +45,13 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
 | Managed 3X-UI | [B2.9 ADMIN editor](../environment.md#managed-3x-ui-profiles-strict) with pinned server profiles, C2.2 explicit ADMIN assignment requests, B2.10 group assignment + opt-in watcher, B2.11 local reservations only, B2.12 Strict refusal, B2.13 split tests. No active device rotation, provisioning or selective termination. |
-| 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8 [selective revocation](#8-3x-ui-adapter-research) **FAILED** on 3.12.0. No production dispatch. |
-| `oidc.test.ts` | ✅ **16/16 pass** — two signed issuers; bad-signature case now rejected (§4.1 resolved) |
-| Full Vitest | Server **260/260** (23 files, disposable PostgreSQL, 2026-12-20); web **35/35** (4 files, 2026-12-20) |
+| 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8 [selective revocation](#8-3x-ui-adapter-research) **FAILED** via `enable:false`; B2.14 [delete measured](#8-3x-ui-adapter-research): delete kills the target stream ~1 s and denies reconnect, add does not restart Xray, but delete still triggers one delayed global restart and requires an admin-scope token (node-sync cannot delete). No production dispatch. |
+| `oidc.test.ts` | ✅ two signed issuers, missing JWKS, pause/resume; bad-signature case now rejected (§4.1 resolved) |
+| Full Vitest | Server **265/265** (23 files, disposable PostgreSQL, 2026-12-20); web **40/40** (4 files, 2026-12-20) |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
-| `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-16: **SMOKE OK**, migrations **7/7**, legacy data preserved, runtime link/unlink + veto, api uid 1000, restart stable |
-| Web SPA | Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
-| Git | `develop` at `481067c`; B2.9–13 committed; C including C2.2 API/UI unstaged |
+| `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-20: **SMOKE OK**, migrations **10/10**, legacy data preserved, runtime session policy, branding, IdP, link/unlink + veto, api uid 1000, restart stable |
+| Web SPA | C2 complete locally: Edge 1360/375, [browser acceptance](../../README.md#c2-browser-acceptance-windows), real API, disposable PG, simulated issuer and panel. Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
+| Git | `develop` at `d330505`; C through C2.2 committed; C2.3–5 and C3.1–3 unstaged |
 
 ---
 
@@ -167,9 +167,9 @@ is green (suite 7/7; full suite 69/69). The assertion was **not** weakened.
 
 ## 5. Next steps (suggested order)
 
-C first slice: [UI demo](../../README.md#local-ui-demo-git-bash--wsl), employee quotas/OS guides, admin navigation and filtering of recent events, [validated config export](../web-branding.md), C3 server-side branding publication with optimistic writes and versioned reset. Remaining: C1 real per-device keys and rotation (blocked by B2.8), C2.3 bulk block/unblock, C2.4 worker retry policy and C2.5 end-to-end verification, C3 assets, IdP and security settings. Do not equate public branding export with server configuration.
+C first slice: [UI demo](../../README.md#local-ui-demo-git-bash--wsl), employee quotas/OS guides, admin navigation and filtering of recent events, [validated config export](../web-branding.md), C3 server-side branding publication with optimistic writes, versioned reset and [PNG logo + favicon](../web-branding.md#c31--изображения-в-редакторе). [C3.2 IdP controls](../multi-oidc.md) and [C3.3 web session limits](../environment.md#web-session-limit-c33) verified locally, including combined C3 smoke. Next: staging verification with real IdPs. C1 real per-device keys and rotation remain blocked by B2.8. Do not equate public branding export with server configuration.
 
-B2.8 blocked: require a per-client session termination mechanism and rerun §8 with a surviving control stream before enabling production dispatch. No automatic provisioning or resume. SWG: see [source review](../swg-panel.md); agree on a scoped panel extension and isolated test deployment. No real endpoint assumed. A/admin local integration passed. Connected: `GET /api/admin/summary`, `GET /api/admin/users?q=...&status=ACTIVE&sort=displayName&dir=asc&limit=20&offset=0`. Verify two real IdPs on staging; use linkOnly for overlapping populations. See [specification](../specification.md) for worker, CSQTT issuance and live tunnel revocation. No fresh Compose smoke for A.
+B2.8 blocked: require a per-client session termination mechanism and rerun §8 with a surviving control stream before enabling production dispatch. No automatic provisioning or resume. SWG: see [source review](../swg-panel.md); agree on a scoped panel extension and isolated test deployment. No real endpoint assumed. A/admin local integration passed. Connected: `GET /api/admin/summary`, `GET /api/admin/users?q=...&status=ACTIVE&sort=displayName&dir=asc&limit=20&offset=0`. Verify two real IdPs on staging; use linkOnly for overlapping populations. See [specification](../specification.md) for worker, CSQTT issuance and live tunnel revocation.
 
 ---
 
@@ -216,6 +216,54 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-20 — C1 account UI**: fixed the per-device reveal path — `subscriptions.ts` snapshot no longer requires `BackendUser.externalResourceId` (the client email now lives on `VpnDevice.backendResourceId`), and `runXuiProvision` marks the issued device with `policy: default-employee` so it leaves the slot state. Provision integration test now also asserts `/api/me/subscriptions` lists the device as available and `/api/me/subscriptions/:id/reveal` returns the link. Server 272/272, web 40/40, build passed.
+
+- **2026-12-20 — C1 issue half**: `runXuiProvision` issues a device client (`ensureVless` → store `VpnDevice.backendResourceId`+`confirmedStatus=enabled` → `sealSubscription` → `storeVlessSubscription`). `enqueueAssignment` no longer enqueues `provision`; `POST /api/me/xui-devices` enqueues a per-device `provision`. `storeVlessSubscription` no longer requires `BackendUser.externalResourceId`. Server 272/272, web 40/40, typecheck + workspace build passed. Device listing UI and key fetch for the employee remain.
+
+- **2026-12-20 — C1 revocation half**: client identity moved to the device (`vlessIdentity` anchored on `VpnDevice.id`; `VlessAssignment.assignmentId`→`deviceId`; `SubscriptionOptions` gained `assignmentId`). `enqueueSuspensions` and `planXui` now enqueue per-device suspend for 3X-UI (one client per device) while swgPanel keeps per-assignment. `runXuiRemoval` deletes the device client and marks `VpnDevice.confirmedStatus=disabled`. Provision/issue remains gated (`checkProvision` UNSUPPORTED). Full server 271/271, workspace build passed.
+
+- **2026-12-20 — ADR-0008 wiring**: `runXuiRemoval` worker (managed 3X-UI) revokes by deleting the client via `XuiClient.deleteClient`, verifying absence by readback; a missing `externalResourceId` (Strict never provisioned) is idempotent DONE, not FAILED. `runManagedOnce` now routes suspend through deletion instead of `UNSUPPORTED`; `checkProvision` stays gated. Integration test drives a stateful panel mock and asserts the `clients/bulkDel` payload and `confirmedStatus=disabled`. Full server 271/271, workspace build passed.
+
+- **2026-12-20 — B2.14/A (ADR-0008)**: Decision recorded — managed 3X-UI revokes by client deletion with an admin-scope token (fork out of scope). Added `XuiClient.deleteClient` (`clients/bulkDel` + readback-verified absence, idempotent, resolves lost responses by re-read) and 5 unit tests. Unit suite 133/133, server typecheck clean. Worker wiring (suspend→delete, drop the `XUI_REVOCATION_UNVERIFIED` gate for the delete path) and C1 device lifecycle are the next slices.
+
+- **2026-12-20 — B2.14**: New `infra/xui-local/smoke-delete.py` measured add/delete on 3.12.0. Add does not restart Xray; `clients/bulkDel` terminates the removed client's active stream ~1 s and denies reconnect, old subscription dies; the panel still fires one delayed `pending_restart` (~25 s) that briefly drops others (auto-reconnect). node-sync scope cannot delete (`del/:email` 404, `bulkDel` 403) — deletion needs admin scope.
+
+- **2026-12-20 — C3.3**: connected jsdom host restored native submit; focused test and full web 40/40 passed. Edge index-BTxOmasz.js on disposable local demo, real API, 1360/375: C3.1–3 passed, including mobile limit confirmation, reload and reset, no console/page errors. Updated operator docs. No staging access or live DB changes.
+
+- **2026-12-20 — C3.3**: full server 265/265; Compose --upgrade SMOKE OK, 10/10 migrations and runtime SessionPolicy permissions verified. Workspace build passed. Testing submit with a connected DOM host and Edge.
+
+- **2026-12-20 — C3.3**: focused PostgreSQL test GREEN and server typecheck passed. SessionPolicy singleton, serialized issuance, ADMIN/CSRF, revision conflict, reset and audit. Migration 20261220125447_session_policy.
+
+- **2026-12-20 — C3.3**: RED /api/admin/security returns 404, security tab absent. Scope: optional cap for new web sessions, never extend server TTL or alter existing sessions.
+
+- **2026-12-20 — C3.2**: GREEN after explicit runtime grants and ownership updates. Compose --upgrade SMOKE OK (9/9 migrations, branding and IdP writes, permission denials, legacy data, restart). Server 264/264, web 39/39, typecheck and workspace build passed. Edge index-DboqbUvM.js (1360/375, disposable demo): branding regression, mobile protected default, label change and login after logout verified without console errors. Updated operator docs. Real Authentik/Entra staging pending. Next: C3.3 security settings.
+
+- **2026-12-20 — C3.2**: API 264/264, web 39/39; upgrade smoke RED HTTP 500 on /api/providers under portal_runtime. Explicit grants omitted ProviderPreference and PortalBrand.
+
+- **2026-12-20 — C3.2**: Focused API 2/2 on two signed loopback issuers, typecheck clean. Added migration 20261220123507_provider_preference. Missing JWKS rejects discovery before redirect, protected logins stay open, existing sessions unchanged.
+
+- **2026-12-20 — C3.2**: RED: discovery without jwks_uri still began a flow, ADMIN IdP route 404, missing provider tab. Scope: labels and pause of new secondary-provider logins only; no runtime trust edits.
+
+- **2026-12-20 — C3.1**: Final Edge smoke [script](../../scripts/smoke-c3.py) on index-D1QzVcRB.js (1360/375, demo issuer, real local API, disposable PG): localized PNG pickers, preview, publication, reload, independent removal, reset confirmation and file fallback passed. No page/console errors. Full server 263/263, web 38/38, workspace build passed. No migration, runtime dependencies or new settings. Next C3.2: isolate IdP configuration from public branding and keep secrets server-side.
+
+- **2026-12-20 — C3.1**: GREEN: ADMIN can preview bounded PNG logo and favicon, publish canonical RGBA with text and colors in one CAS. Draft uses loaded revision only; confirmation before reset. Focused API 2/2, UI 3/3, workspace build passed.
+
+- **2026-12-20 — C3.1**: RED: server rejects bounded assets, editor accepts writes without a loaded revision and submits the latest revision over stale drafts, losing edited links.
+
+- **2026-12-20 — C2 complete**: [Queue policy](../outbox.md), [assignment](../environment.md#managed-3x-ui-profiles-strict), [Edge smoke](../../scripts/smoke-c2.py). Final demo build index-Bw5ehmIv.js; 1360/375 passed assignment, two-user sync, retry, block, unblock and audit, no console/page errors. Old cookie 401 after both operations, two suspend jobs, zero resumes. Disposable DB fixtures supply second employee and failed resync; actual worker exhaustion tested separately in HTTP integration. Full server 262/262, web 37/37, workspace build passed. No migrations or runtime settings for C2. No live IdP/panel test. B2.8 remains blocked. Next independent work: C3 assets.
+
+- **2026-12-20 — C2.5**: Edge 1360/375 smoke passed on fresh demo DB after ACTIVE fixture, external fonts and demo favicon. Screenshot review caught split words in desktop status and action cells.
+
+- **2026-12-20 — C2.5**: Full server 262/262 and web 37/37. Edge RED: fixture remained PROVISIONING (correct retry refusal), Vite inlined small font blocked by CSP, missing demo favicon.
+
+- **2026-12-20 — C2.4**: GREEN: verified five transient worker failures, one concurrent successor, no counter reset. ADMIN confirmation + sanitized queue hints. Focused API/UI and build passed.
+
+- **2026-12-20 — C2.4**: RED: job retry returned 404; queue missing attempt limit. Restrict explicit retry to exhausted transient managed 3X-UI refresh failures.
+
+- **2026-12-20 — C2.3**: GREEN: versioned employee-only hold changes, session revocation, no automatic retry/resume. Self-block rejected. Focused server 1/1, web bulk 5/5, workspace build passed.
+
+- **2026-12-20 — C2.3**: RED: self-block returned 200 and batch hold controls absent. Require employee targets and revision checks for bulk writes.
 
 - **2026-12-20 — C2.2**: ADMIN-only GET/POST `/api/admin/xui/assignments/:userId` and RU/EN user detail picker. Revalidate primary policy, group, enabled pinned profile, revision and absence of any assignment. Reuse login intent + audit transaction. Concurrent requests: 200/409, one job and one admin audit. Strict worker UNSUPPORTED, no panel calls after setup. Focused server and web GREEN; full server 260/260 on disposable PG, web 35/35 jsdom, `pnpm -r build` passed. No live IdP or browser E2E. No migration or env change. Next: C2.3 bulk block/unblock with safeguards against self-lockout and duplicate side effects.
 
@@ -640,6 +688,32 @@ No panel I/O under locks. The local refresh worker rechecks policy, lease and ba
 See [encryption contract](../environment.md). PostgreSQL tests covered storage and reveal
 separately from live retrieval. Metadata is not a decryption check: a stale revision can
 appear available but returns 503 on reveal until re-sealed. No production dispatch yet.
+
+### B2.14 — deletion, not disable, is the revocation primitive (measured 3.12.0)
+
+New disposable stand `infra/xui-local/smoke-delete.py` (admin-scope token, same
+echo-harness, `--network none`, tmpfs). Run:
+`docker run --rm -i --network none --tmpfs /etc/x-ui -e XUI_INIT_WEB_BASE_PATH=/ --entrypoint python3 ghcr.io/mhsanaei/3x-ui:v3.12.0 - < infra/xui-local/smoke-delete.py`
+
+Measured on 3.12.0 (`panelVersion` checked):
+
+- **Add** (`clients/add`) does **not** restart Xray: 0 `xray_lifecycle` restarts within 33 s.
+- **Delete** (`clients/bulkDel {emails:[…], keepTraffic:false}`) removes the client from
+  every attached inbound and terminates the removed user's active stream in ~1 s — unlike
+  `enable:false`, which left the stream up until the delayed restart. Reconnect is denied
+  immediately and the old subscription stops returning the UUID.
+- The delete still schedules the panel's `pending_restart` (`reason=clients_removed`,
+  PID change) ~25 s later; that restart briefly drops unrelated streams, but they
+  reconnect automatically with unchanged credentials. This is a brief, self-healing
+  disruption on removal, not targeted kill of others.
+- Replacement client with a fresh UUID connects immediately.
+
+**Scope finding (adapter constraint):** the restricted `node-sync` token **cannot**
+delete clients on 3.12.0 — `clients/del/:email` returns 404 (route absent from the image
+despite being in the v3.12.0 source) and `clients/bulkDel` returns 403 (not in the
+node-sync allowlist). Deletion requires an **admin** token. Before shipping
+device-removal the worker needs either an admin-scope token (wider blast radius) or a
+scoped panel extension allowing node-sync to `clients/bulkDel`.
 
 ### B2.5 — client state, not revocation proof
 
