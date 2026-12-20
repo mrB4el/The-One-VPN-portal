@@ -12,6 +12,10 @@ permissions:
 
 env:
   TEST_DATABASE_URL: postgresql://portal_test:testportal123@127.0.0.1:5432/portal_test
+  # This repository uses Git's SHA-256 object format (extensions.objectformat=sha256).
+  # actions/checkout inits the workspace as sha1 otherwise and fails to resolve the
+  # 64-hex commit OID. GIT_DEFAULT_HASH makes the checkout init a sha256 repo.
+  GIT_DEFAULT_HASH: sha256
 
 jobs:
   test:
