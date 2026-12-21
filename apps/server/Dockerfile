@@ -30,6 +30,7 @@ WORKDIR /app/apps/server
 COPY --from=build /app/apps/server/package.json ./
 COPY --from=build /app/apps/server/dist ./dist
 COPY --from=build /app/apps/server/prisma ./prisma
+COPY scripts/postgres-grants.sql scripts/postgres-xui-grants.sql /opt/portal/
 USER node
 EXPOSE 8080
 CMD ["node", "dist/index.js"]

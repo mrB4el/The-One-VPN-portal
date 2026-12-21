@@ -4,11 +4,12 @@ import os
 import re
 import secrets
 import subprocess
+import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 name = 'portalcheck' + secrets.token_hex(6)
-images = ['ghcr.io/mrb4el/the-one-vpn-portal' + suffix + ':' + name for suffix in ('', '-web')]
+images = ['ghcr.io/mrb4el/the-one-vpn-portal' + suffix + ':' + name for suffix in ('', '-web', '-db-init')]
 env = {k: v for k, v in os.environ.items() if k in ('PATH','HOME','USERPROFILE','SystemRoot','LOCALAPPDATA','APPDATA','TEMP','TMP','ProgramFiles')}
 env.update(COMPOSE_PROFILES='xui', IMAGE_TAG=name, PUBLIC_URL='https://portal.invalid', OIDC_ISSUER_URL='https://issuer.invalid',
            OIDC_CLIENT_ID='smoke', XUI_PROFILES=json.dumps([dict(id='primary', base='https://panel.invalid',
@@ -27,8 +28,13 @@ def docker(*args, data=None, check=True):
         raise SystemExit(text[-1200:])
     return p.stdout.strip()
 
+# Deploy only the Compose file, as on a host without a Git checkout.
+work = tempfile.TemporaryDirectory(prefix=name)
+compose = Path(work.name) / 'docker-compose.coolify.yml'
+compose.write_bytes((root / compose.name).read_bytes())
+
 def dc(*args, **kw):
-    return docker('compose','--env-file',os.devnull,'-p',name,'-f','docker-compose.coolify.yml',*args,**kw)
+    return docker('compose','--env-file',os.devnull,'-p',name,'-f',str(compose),*args,**kw)
 
 env.update(OIDC_GROUPS_CLAIM='teams', OIDC_SCOPES='openid profile groups')
 env['SERVICE_URL_WEB_8080'] = 'https://coolify.invalid'
@@ -45,10 +51,13 @@ env.pop('SERVICE_URL_WEB_8080')
 print('Coolify URL fallback and explicit override OK', flush=True)
 for key in ('OIDC_GROUPS_CLAIM','OIDC_SCOPES','VPN_ALLOWED_GROUPS','GROUP_ROLE_MAP'):
     assert config['api']['environment'][key] == config['worker']['environment'][key], key
+for service in ('db-init', 'migrate'):
+    assert not config[service].get('volumes'), f'{service} requires host files'
+    assert config[service].get('restart') == 'no', f'{service} must be one-shot'
 services = dc('config','--services').splitlines()
 assert {'web','worker','api','postgres','migrate','db-init'} <= set(services), services
 try:
-    for app, tag in zip(('server','web'), images):
+    for app, tag in zip(('server','web','db-init'), images, strict=True):
         docker('build','-f',f'apps/{app}/Dockerfile','-t',tag,'.')
         print(app, 'built', flush=True)
     dc('up','--pull','never','-d','--wait','--wait-timeout','100')
@@ -105,3 +114,4 @@ finally:
     env['COMPOSE_PROFILES'] = 'xui'
     dc('down','-v','--timeout','5')
     docker('image','rm',*images,check=False)
+    work.cleanup()

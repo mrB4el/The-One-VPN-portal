@@ -1,12 +1,14 @@
 # Coolify: one public origin
 
-Use a **Git-backed Docker Compose** resource, repo root, file `docker-compose.coolify.yml`.
-Keep the checked-out SQL files available as relative bind mounts. Use a dedicated
-PostgreSQL volume. Never attach a shared cluster. Back up the DB and keys before upgrades.
+Use `docker-compose.coolify.yml` from the repository root or paste it into a Compose resource.
+SQL is embedded in the images. No repository preservation or host SQL mounts are needed.
+Use a dedicated PostgreSQL volume. Never attach a shared cluster. Back up the DB and keys before upgrades.
 
-1. Wait for both GHCR packages to publish from the same commit. Give Coolify pull
-   access to both if private. Set `IMAGE_TAG` to their common short SHA or version.
-   Old server-only releases do not include the web image. Use matching SQL from Git.
+1. Set `IMAGE_TAG=1.0.2` or a newer matching release of all three GHCR images
+   (`the-one-vpn-portal`, `the-one-vpn-portal-web`, `the-one-vpn-portal-db-init`).
+   Grant Coolify pull access to any private packages. When upgrading, keep the same
+   resource, `pgdata` and credentials. Remove obsolete custom mounts at `/init.sql`,
+   `/grants.sql` and `/managed.sql` if manually configured. Do not delete the database.
 2. Assign the HTTPS domain to **web, internal port 8080**. Remove the old API
    domain. Do not publish database/API ports. Leave `PUBLIC_URL` unset or empty for
    Coolify to supply `SERVICE_URL_WEB_8080` to API, CORS and worker. Remove any

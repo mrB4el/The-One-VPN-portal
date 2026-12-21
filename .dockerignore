@@ -14,5 +14,8 @@
 !apps/server/prisma/migrations/
 !apps/server/prisma/migrations/**/*.sql
 !apps/server/prisma/migrations/migration_lock.toml
+!scripts/
+!scripts/postgres-grants.sql
+!scripts/postgres-xui-grants.sql
 **/.env*
 **/node_modules

@@ -54,15 +54,17 @@ Coolify: a pull-based compose (no build) is in
 GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, server unit tests, web
 tests and the server integration suite against a disposable PostgreSQL on every
 push and pull request. On push to `main`, `develop` or a `v*` tag it builds the
-server and web images and publishes them to GitHub Container Registry after the stack smoke test:
+server, web and db-init images and publishes them to GitHub Container Registry after the stack smoke test:
 
 ```text
 ghcr.io/mrb4el/the-one-vpn-portal:latest       # main
 ghcr.io/mrb4el/the-one-vpn-portal:<branch|version|sha>
 ghcr.io/mrb4el/the-one-vpn-portal-web:<branch|version|sha>
+ghcr.io/mrb4el/the-one-vpn-portal-db-init:<branch|version|sha>
 ```
 
-The server image contains the API, migration tools and worker. The separate
+For Coolify 1.0.2+, db-init includes the role bootstrap SQL. The server image
+contains the grants, API, migration tools and worker. The separate
 web image serves the SPA and proxies API and OIDC requests. To run a published tag instead of `docker compose up -d
 --build`, set `image: ghcr.io/mrb4el/the-one-vpn-portal:<tag>` on the `api` and
 `migrate` services (they share one build). Publishing requires no secret — the

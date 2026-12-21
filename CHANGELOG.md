@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-21
+
+### Fixed
+- Coolify no longer mounts SQL from the host. The new `the-one-vpn-portal-db-init` image ships the bootstrap script; the server image ships both grant scripts. This fixes `psql: /init.sql: Is a directory`.
+- CI exercises initialization, migrations and redeployment from a directory containing only the Compose file.
+
+### Upgrade
+- Use [the 1.0.2 Compose file](https://github.com/mrB4el/The-One-VPN-portal/blob/v1.0.2/docker-compose.coolify.yml) with `IMAGE_TAG=1.0.2`. Allow pulls of all three GHCR packages. Keep the existing database volume and credentials.
+
 ### Changed
 - Coolify uses `SERVICE_URL_WEB_8080` for API, CORS and worker unless `PUBLIC_URL` is set.
 

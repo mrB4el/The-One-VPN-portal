@@ -1,5 +1,5 @@
 # Coolify Git resource: route HTTPS to web:8080 only. See docs/coolify.md.
-# Set IMAGE_TAG to a published pair. Enable the xui profile for managed panels.
+# Set IMAGE_TAG to a matching server/web/db-init release (1.0.2+). Enable the xui profile for managed panels.
 services:
   postgres:
     image: postgres:16-alpine
@@ -17,7 +17,8 @@ services:
     restart: unless-stopped
 
   db-init:
-    image: postgres:16-alpine
+    image: ghcr.io/mrb4el/the-one-vpn-portal-db-init:${IMAGE_TAG:?Set IMAGE_TAG}
+    restart: "no"
     depends_on:
       postgres:
         condition: service_healthy
@@ -28,8 +29,6 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       MIGRATOR_PASSWORD: ${MIGRATOR_PASSWORD:?Set MIGRATOR_PASSWORD}
       RUNTIME_PASSWORD: ${RUNTIME_PASSWORD:?Set RUNTIME_PASSWORD}
-    volumes:
-      - ./scripts/postgres-init.sql:/init.sql:ro
     command:
       - sh
       - -ec
@@ -40,7 +39,7 @@ services:
         if [ "$$PGPASSWORD" = "$$MIGRATOR_PASSWORD" ] || [ "$$PGPASSWORD" = "$$RUNTIME_PASSWORD" ] || [ "$$MIGRATOR_PASSWORD" = "$$RUNTIME_PASSWORD" ]; then
           echo 'Use distinct database passwords' >&2; exit 1
         fi
-        exec psql -X -v ON_ERROR_STOP=1 -f /init.sql
+        exec psql -X -v ON_ERROR_STOP=1 -f /opt/portal/init.sql
 
   migrate:
     image: &server ghcr.io/mrb4el/the-one-vpn-portal:${IMAGE_TAG:?Set IMAGE_TAG}
@@ -50,17 +49,15 @@ services:
     environment:
       XUI_PROFILES: ${XUI_PROFILES:-[]}
       DATABASE_URL: "postgresql://portal_migrator:${MIGRATOR_PASSWORD:?Set MIGRATOR_PASSWORD}@postgres:5432/${POSTGRES_DB:-portal}?schema=public"
-    volumes:
-      - ./scripts/postgres-grants.sql:/grants.sql:ro
-      - ./scripts/postgres-xui-grants.sql:/managed.sql:ro
+    restart: "no"
     command:
       - sh
       - -ec
       - |
         ../../node_modules/.bin/prisma migrate deploy
-        ../../node_modules/.bin/prisma db execute --schema prisma/schema.prisma --file /grants.sql
+        ../../node_modules/.bin/prisma db execute --schema prisma/schema.prisma --file /opt/portal/postgres-grants.sql
         if [ "$${XUI_PROFILES}" != '[]' ]; then
-          ../../node_modules/.bin/prisma db execute --schema prisma/schema.prisma --file /managed.sql
+          ../../node_modules/.bin/prisma db execute --schema prisma/schema.prisma --file /opt/portal/postgres-xui-grants.sql
         fi
 
   api:

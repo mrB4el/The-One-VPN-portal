@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-21 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `v1.0.1` published at `f0bb5a8`; Coolify URL fallback is a post-release Compose change.
+- **Commit status:** 1.0.2 candidate based on `cb83e56`; verify release and all three manifests in CI.
 
 ---
 
@@ -219,6 +219,8 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-21 — 1.0.2**: Coolify SQL bind-mount regression reproduced by the no-host-files assertion. Dedicated db-init image and packaged server grants; same-volume redeploy and permission checks passed from a Compose-only directory, server 276/276, web 41/41, typecheck and build passed. Keep pgdata. Live Coolify not exercised.
 
 - **2026-12-21 — Coolify origin**: API, CORS and worker default to `SERVICE_URL_WEB_8080`. Compose smoke failed before the change, then passed with absent, empty and explicit `PUBLIC_URL` plus full disposable stack. No live Coolify deployment.
 
