@@ -1138,7 +1138,7 @@ async function xuiLab(slot = "office") {
 // bulkDel removes it, and readback confirms absence.
 function xuiDeleteLab(slot = "removal") {
   const guid = crypto.randomUUID();
-  const profile = { id: slot, base: "https://panel.invalid", guid, subBase: "https://sub.invalid/links/" };
+  const profile = { id: slot, base: `https://${slot}.invalid`, guid, subBase: "https://sub.invalid/links/" };
   const config = loadConfig({
     DATABASE_URL,
     OIDC_ISSUER_URL: ISSUER,
@@ -1202,40 +1202,32 @@ it("managed xui removal deletes the client, confirms absence, and records disabl
   } finally { await local.close(); }
 });
 
-it("managed xui provision issues a client and a sealed key for a reserved device", async () => {
-  const guid = crypto.randomUUID();
-  const profile = { id: "issue", base: "https://panel.invalid", guid, subBase: "https://sub.invalid/links/" };
-  const config = loadConfig({
-    DATABASE_URL, OIDC_ISSUER_URL: ISSUER, OIDC_CLIENT_ID: "portal-client",
-    VPN_ALLOWED_GROUPS: "vpn-users", XUI_PROFILES: JSON.stringify([profile]),
-    XUI_ISSUE_TOKEN: "sensitive-token", XUI_ISSUE_KEY: "ab".repeat(32),
-    SUBSCRIPTION_KEY_HEX: "ef".repeat(32),
-  });
-  const clients: { email: string; id: string; subId: string; enable: boolean }[] = [];
+it.each(["block", "race", "rotate", "remove", "failed"])("managed xui provision lifecycle: %s", async (scenario) => {
+  const { config, clients, bulkDel, send: panel } = xuiDeleteLab(`issue_${scenario}`);
   const send = async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url);
-    if (u.endsWith("server/status")) return Response.json({ success: true, obj: { panelGuid: guid, panelVersion: "3.12.0" } });
-    if (u.endsWith("clients/add")) { clients.push(JSON.parse(String(init?.body)).client); return Response.json({ success: true, obj: null }); }
-    if (u.endsWith("inbounds/list")) return Response.json({ success: true, obj: [{ id: 9, nodeId: null, enable: true, protocol: "vless", port: 443, settings: { clients } }] });
+    if (u.endsWith("clients/add")) {
+      clients.push(JSON.parse(String(init?.body)).client);
+      return Response.json({ success: true, obj: null });
+    }
     if (u.includes("sub.invalid/links/")) {
-      const subId = u.split("/").pop();
-      const client = clients.find((c) => c.subId === subId)!;
+      const client = clients.find((c) => c.subId === u.split("/").pop())!;
       return new Response(Buffer.from(`vless://${client.id}@vpn.invalid:443?security=tls#dev`).toString("base64"));
     }
-    return Response.json({ success: false });
+    return panel(url, init);
   };
   const local = await buildApp({ config, db, logger: pino({ level: "silent" }), oidc: fakeOidc(), xuiFetch: send });
   try {
-    const adminSession = (await seedUser("issue-admin", "ADMIN")).sessionId;
+    const adminSession = (await seedUser(`issue-admin-${scenario}`, "ADMIN")).sessionId;
     const cookies = { [config.cookieName]: adminSession };
     const csrf = (await local.inject({ url: "/api/me", cookies })).json().csrfToken;
     const saved = await local.inject({
       url: "/api/admin/xui", method: "POST", cookies, headers: { "x-csrf-token": csrf },
-      payload: { name: crypto.randomUUID(), profile: "issue", inboundId: 9, provider: "default", group: "vpn-users", limit: 2, enabled: true },
+      payload: { name: crypto.randomUUID(), profile: `issue_${scenario}`, inboundId: 9, provider: "default", group: "vpn-users", limit: 2, enabled: true },
     });
     expect(saved.statusCode).toBe(200);
     const { id: backendId, revision } = saved.json();
-    const { userId, sessionId } = await seedUser("issue-target", "USER");
+    const { userId, sessionId } = await seedUser(`issue-target-${scenario}`, "USER");
     await db.userGroup.create({ data: { userId, groupId: (await db.group.upsert({ where: { providerId_name: { providerId: ISSUER, name: "vpn-users" } }, create: { providerId: ISSUER, name: "vpn-users" }, update: {} })).id } });
     const assignment = await db.backendUser.create({ data: { userId, backendId, desiredStatus: "enabled" } });
     const device = await db.vpnDevice.create({ data: { userId, backendId, protocol: "VLESS", policy: "xui-slot:dev", title: "Laptop", desiredStatus: "requested" } });
@@ -1255,6 +1247,102 @@ it("managed xui provision issues a client and a sealed key for a reserved device
     const reveal = await local.inject({ url: `/api/me/subscriptions/${device.id}/reveal`, method: "POST", cookies: ownerCookies, headers: { "x-csrf-token": ownerCsrf } });
     expect(reveal.statusCode).toBe(200);
     expect(reveal.json().url).toMatch(/^https:\/\/sub\.invalid\/links\//);
+    const url = "/api/me/xui-devices";
+    const owner = { cookies: ownerCookies, headers: { "x-csrf-token": ownerCsrf } };
+    const reserve = (title: string) => local.inject({
+      url, method: "POST", ...owner, payload: { backendId, title },
+    });
+    const second = await reserve("Phone");
+    expect(second.statusCode).toBe(201);
+    const phone = second.json().id;
+    expect((await reserve("Tablet")).statusCode).toBe(409);
+    let cancellation: number | undefined;
+    const duringAdd: typeof send = async (target, init) => {
+      if (String(target).endsWith("clients/add")) {
+        cancellation = (await local.inject({
+          url: `${url}/${phone}`, method: "DELETE", ...owner,
+        })).statusCode;
+      }
+      return send(target, init);
+    };
+    const tick = () => runManagedOnce(db, config, backendId, send);
+    if (scenario === "failed") {
+      const failed = await runManagedOnce(db, config, backendId, async (target, init) => {
+        const response = await send(target, init);
+        return String(target).endsWith("clients/add") ? new Response(null, { status: 403 }) : response;
+      });
+      expect(failed).toBe("FAILED");
+      expect(clients).toHaveLength(2);
+      expect((await local.inject({ url: `${url}/${phone}/remove`, method: "POST", ...owner })).statusCode).toBe(202);
+      expect(await tick()).toBe("DONE");
+      expect(clients).toHaveLength(1);
+      expect((await reserve("Tablet")).statusCode).toBe(201);
+      return;
+    }
+    if (scenario === "race") {
+      let concurrent = "";
+      const result = await runManagedOnce(db, config, backendId, async (target, init) => {
+        if (String(target).endsWith("clients/add")) {
+          const block = await local.inject({ url: `/api/admin/users/${userId}/block`, method: "POST",
+            cookies, headers: { "x-csrf-token": csrf } });
+          expect(block.statusCode).toBe(200);
+          expect(await tick()).toBe("DONE"); // existing laptop
+          concurrent = await tick(); // cannot confirm absence before add returns
+        }
+        return send(target, init);
+      });
+      expect(concurrent).toBe("IDLE");
+      expect(result).toBe("SUPERSEDED");
+      expect(clients).toHaveLength(1);
+      expect(await tick()).toBe("DONE");
+      expect(clients).toHaveLength(0);
+      return;
+    }
+    const outcome = await runManagedOnce(db, config, backendId, duringAdd);
+    expect(cancellation).toBe(409);
+    expect(outcome).toBe("DONE");
+    expect(clients).toHaveLength(2);
+    expect(clients[1]!.id).not.toBe(clients[0]!.id);
+    const subscriptions = await local.inject({ url: "/api/me/subscriptions", cookies: ownerCookies });
+    expect(subscriptions.json().devices).toHaveLength(2);
+    for (const [index, id] of [device.id, phone].entries()) {
+      const link = await local.inject({ url: `/api/me/subscriptions/${id}/reveal`, method: "POST", ...owner });
+      expect(link.statusCode).toBe(200);
+      expect(link.json().url).toBe("https://sub.invalid/links/" + clients[index]!.subId);
+    }
+    const emails = clients.map((c) => c.email);
+    expect(await tick()).toBe("IDLE");
+    if (scenario !== "block") {
+      const action = `${url}/${phone}/${scenario}`;
+      const submit = () => local.inject({ url: action, method: "POST", ...owner });
+      expect((await local.inject({ url: action, method: "POST", cookies: ownerCookies })).statusCode).toBe(403);
+      const old = clients[1]!.id;
+      expect((await submit()).statusCode).toBe(202);
+      expect((await submit()).statusCode).not.toBe(202);
+      expect((await local.inject({ url: `/api/me/subscriptions/${phone}/reveal`, method: "POST", ...owner })).statusCode).not.toBe(200);
+      expect(await tick()).toBe("DONE");
+      expect(clients.map(c => c.email)).toEqual([emails[0]]);
+      if (scenario === "rotate") {
+        expect(await tick()).toBe("DONE");
+        expect(clients).toHaveLength(2);
+        expect(clients[1]!.id).not.toBe(old);
+        const list = (await local.inject({ url: "/api/me/subscriptions", cookies: ownerCookies })).json();
+        expect(list.devices.find((d: {title:string}) => d.title === "Phone")).toMatchObject({available:true});
+      } else expect((await reserve("Tablet")).statusCode).toBe(201);
+      return;
+    }
+    const blocked = await local.inject({
+      url: `/api/admin/users/${userId}/block`, method: "POST", cookies,
+      headers: { "x-csrf-token": csrf },
+    });
+    expect(blocked.statusCode).toBe(200);
+    expect(await tick()).toBe("DONE");
+    expect(clients).toHaveLength(1);
+    expect(await tick()).toBe("DONE");
+    expect(await tick()).toBe("IDLE");
+    expect(clients).toHaveLength(0);
+    expect(bulkDel).toEqual(emails.map((email) => ({ emails: [email], keepTraffic: false })));
+    expect(await db.vpnDevice.count({ where: { userId, backendId, confirmedStatus: "disabled" } })).toBe(2);
   } finally { await local.close(); }
 });
 
@@ -1511,6 +1599,16 @@ it("managed xui login assigns once and never issues a client until a device is r
       (await local.inject({ ...remove, ...(await login()) })).statusCode,
     ).toBe(404);
     expect((await local.inject({ ...remove, ...owner })).statusCode).toBe(204);
+    expect(await db.syncJob.count({ where: {
+      ...where, action: "provision", status: "SUPERSEDED", attempts: 0,
+      payloadJson: { path: ["deviceId"], equals: id },
+    } })).toBe(1);
+    // A previous attempt may have reached the panel despite a lost response.
+    const other = contenders.find((r) => r.statusCode === 201)!.json().id;
+    await db.syncJob.updateMany({
+      where: { ...where, action: "provision", status: "PENDING" }, data: { attempts: 1 },
+    });
+    expect((await local.inject({ ...remove, url: `${devices}/${other}`, ...owner })).statusCode).toBe(409);
     expect(await db.vpnDevice.count({ where })).toBe(1);
     expect(
       (

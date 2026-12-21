@@ -4,9 +4,9 @@
 > can pick up the work cold, without re-deriving context. Keep the "Current state"
 > snapshot at the top accurate; move finished items from *Open issues* into *Done*.
 
-- **Last updated:** 2026-12-20 (UTC+7)
+- **Last updated:** 2026-12-21 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `develop` at `d330505` — C through C2.2 committed; C2.3–5 and C3.1–3 in working tree; user owns commits.
+- **Commit status:** 1.0.1 release candidate on `develop`, based on `9210dbd`. Verify publication against the tag workflow.
 
 ---
 
@@ -41,6 +41,9 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 
 | Item | Status |
 |---|---|
+| Managed XUI devices | Distinct policies and claim-safe cancellation; two-device issue/reveal and account block tested with a panel mock. Real tunnel isolation remains unverified. |
+| Coolify | Disposable Docker stack passed with managed profile and baseline redeploy. Paired server/web image publication gated on CI. Check live IdP/panel separately. |
+| Account refresh | Pending devices: bounded metadata polling; explicit reveal only. Web 41/41, server 272/272, workspace built. Real panel E2E pending. |
 | Toolchain | node **v22.24.0**, pnpm **9.15.9** (nvm, WSL). `node-linker=hoisted` → `node_modules` at repo root |
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
@@ -216,6 +219,16 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-21 — Release review**: reproduced a terminal issue leaving a reserved slot with a possible remote client. Allow owner cleanup via verified removal, not local deletion. Regression now passes. Final local checks: server 276/276, web 41/41, typecheck, build and Coolify smoke passed.
+
+- **2026-12-21 — 1.0.1**: persist the revocation handle before add, defer removal while its provision lease is live. Owner POST `/api/me/xui-devices/:id/{remove,rotate}` invalidates disclosure immediately; release capacity or enqueue a new device only after confirmed absence. RU/EN confirmation, metadata polling. Disposable PostgreSQL + simulated panel: 275 server tests, 41 web tests, workspace typecheck/build, Compose upgrade and Coolify smoke passed. Separate isolated real 3X-UI 3.12.0 `smoke-delete.py`: old credential denied, replacement connected; control stream lost after 25.02 s, one restart. Isolation gate FAILED. Real IdP and full portal-to-panel staging still pending. Test expiry/recovery of a stalled external write beyond the 60 s lease before relying on that failure mode.
+
+- **2026-12-20 — Per-device issuance**: reproduced the second-device uniqueness failure and cancellation during `clients/add`. New issues use `xui-device:<id>`; no migration of existing rows. Cancellation supersedes unclaimed jobs atomically and returns 409 once attempted. Tested two distinct subscriptions and both deletions after block (mock 3X-UI, disposable PostgreSQL). Server 272/272; typecheck, workspace build and Coolify smoke passed. Next: handle admin block while remote add is in flight, then individual issued-device removal and rotation. No real tunnel test in this step.
+
+- **2026-12-20 — Coolify stack**: web:8080 is the public nginx gateway. CI builds web/server after stack smoke. Local smoke reproduced PostgreSQL 42501 then passed with optional managed grants, tested runtime Prisma writes, protected privileges, routing, worker startup and baseline restoration. No real IdP or panel contacted. Multi-device collision and user cancellation addressed above; live revocation still needs verification. See `docs/coolify.md`.
+
+- **2026-12-20 — Account**: refresh access and devices when a requested subscription becomes available. Check metadata every 5 s, up to 12 attempts per watch; manual refresh on timeout/error. jsdom regression reproduced then passed with simulated responses; server suite ran against disposable PostgreSQL. Next: verify separate XUI worker and runtime DB grants on the deployment stack.
 
 - **2026-12-20 — SHA-256 + release docs**: added `GIT_DEFAULT_HASH: sha256` to the CI workflow so `actions/checkout` resolves 64-hex OIDs (the repo uses SHA-256 object format); documented it in README and added `CHANGELOG.md` (Keep a Changelog) with the `[1.0.0]` entry.
 

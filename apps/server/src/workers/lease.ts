@@ -12,6 +12,13 @@ export async function claim(db: PrismaClient, backendId: number, action: "suspen
  WHERE id=(SELECT id FROM "SyncJob" WHERE "backendId"=${backendId} AND action=${action}
  AND ((status='PENDING' AND "availableAt"<=clock_timestamp()) OR
  (status='RUNNING' AND "startedAt" < clock_timestamp()-interval '60 seconds'))
+ -- Do not accept absence while a provision for this device can still write.
+ AND (action <> 'suspend' OR NOT EXISTS (
+   SELECT 1 FROM "SyncJob" AS issuing
+   WHERE issuing."backendId"="SyncJob"."backendId" AND issuing."userId"="SyncJob"."userId"
+     AND issuing.action='provision' AND issuing.status='RUNNING'
+     AND issuing."startedAt">clock_timestamp()-interval '60 seconds'
+     AND issuing."payloadJson"->>'deviceId'="SyncJob"."payloadJson"->>'deviceId'))
  ORDER BY "availableAt",id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`;
   return job;
 }

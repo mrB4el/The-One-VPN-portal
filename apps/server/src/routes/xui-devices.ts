@@ -26,7 +26,7 @@ const input = z
   })
   .strict();
 const missing = () => new ApiError("NOT_FOUND", "Device unavailable", 404);
-// Slots are local intentions only. Never delete or rotate a live credential via this API.
+// DELETE cancels an unclaimed slot. Issued clients require confirmed worker removal.
 export function deviceRoutes(
   app: FastifyInstance,
   { db, config }: AppDeps,
@@ -77,7 +77,7 @@ export function deviceRoutes(
             d.policy.startsWith("xui-slot:") &&
             d.protocol === "VLESS" &&
             d.confirmedStatus === null &&
-            d.backendResourceId === null &&
+            d.desiredStatus === "requested" &&
             d.subscriptionCiphertext === null,
         )
         .map(({ id, title }) => ({ id, title }));
@@ -86,6 +86,11 @@ export function deviceRoutes(
           backendId,
           name: backend.name,
           devices,
+          issued: all.filter(d => d.protocol === "VLESS" && d.backendResourceId && (
+            (d.policy.startsWith("xui-slot:") && ["issue_failed", "remove"].includes(d.desiredStatus)) ||
+            (d.confirmedStatus === "enabled" && (d.policy === "default-employee" || d.policy === `xui-device:${d.id}`))))
+            .map(({ id, title, desiredStatus }) => ({ id, title, failed: desiredStatus === "issue_failed",
+              pending: !["enabled", "issue_failed"].includes(desiredStatus) })),
           used: all.length,
           limit: entry.policy.limit,
           assignmentId,
@@ -113,7 +118,7 @@ export function deviceRoutes(
       if (!panel) throw missing();
       if (
         panel.used >= panel.limit ||
-        panel.devices.some((d) => d.title.toLowerCase() === title.toLowerCase())
+        [...panel.devices, ...panel.issued].some((d) => d.title.toLowerCase() === title.toLowerCase())
       )
         throw new ApiError("CONFLICT", "Device limit or duplicate", 409);
       const { id } = await tx.vpnDevice.create({
@@ -155,6 +160,30 @@ export function deviceRoutes(
     });
     return reply.code(201).send(result);
   });
+  for (const operation of ["rotate", "remove"] as const) {
+    app.post(`${path}/:id/${operation}`, write, async (req, reply) => {
+      reject(req);
+      const userId = req.user!.id;
+      const { id } = req.params as { id: string };
+      await db.$transaction(async (tx) => {
+        const panel = (await catalog(tx, userId, req.sessionId!)).find(p =>
+          p.issued.some(d => String(d.id) === id && !d.pending && (!d.failed || operation === "remove")));
+        if (!panel) throw missing();
+        const { assignmentId, version, backendId, revision } = panel;
+        const deviceId = Number(id);
+        await tx.vpnDevice.update({ where: { id: deviceId, userId, backendId },
+          data: { desiredStatus: operation, subscriptionCiphertext: null } });
+        await tx.syncJob.create({ data: {
+          userId, backendId, action: "suspend",
+          idempotencyKey: `suspend:${assignmentId}:${version}:${deviceId}`,
+          payloadJson: { assignmentId, version, revision, deviceId, operation },
+        } });
+        await recordAudit(tx, { actorType: "user", actorId: String(userId), backendId,
+          targetType: "device", targetId: id, action: `device.${operation}`, success: true });
+      });
+      return reply.code(202).send({ accepted: true });
+    });
+  }
   app.delete(path + "/:id", write, async (req, reply) => {
     reject(req);
     const userId = req.user!.id;
@@ -164,6 +193,19 @@ export function deviceRoutes(
         p.devices.some((d) => String(d.id) === id),
       );
       if (!p) throw missing();
+      // Serialize cancellation with claim(). A retry may already have created a
+      // remote client even if the first response never reached the worker.
+      const intent = {
+        userId, backendId: p.backendId, action: "provision",
+        payloadJson: { path: ["deviceId"], equals: Number(id) },
+      };
+      const cancelled = await tx.syncJob.updateMany({
+        where: { ...intent, status: "PENDING", attempts: 0 },
+        data: { status: "SUPERSEDED", completedAt: new Date() },
+      });
+      // Slots created before per-device issuance have no job.
+      if (cancelled.count !== await tx.syncJob.count({ where: intent }))
+        throw new ApiError("CONFLICT", "Provision already started", 409);
       const removed = await tx.vpnDevice.deleteMany({
         where: {
           id: Number(id),

@@ -6,9 +6,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-21
+
+### Deployment
+- Set `IMAGE_TAG=1.0.1` and route HTTPS to `web:8080`. Use the matching SQL files and [Coolify setup](https://github.com/mrB4el/The-One-VPN-portal/blob/v1.0.1/docs/coolify.md).
+- Images: `ghcr.io/mrb4el/the-one-vpn-portal:1.0.1` and `ghcr.io/mrb4el/the-one-vpn-portal-web:1.0.1`.
+
+### Known limitation
+- 3X-UI 3.12.0 can restart Xray about 25 seconds after client deletion. Removing or rotating a key may briefly disconnect other users. Test on staging before rollout.
+
+### Fixed
+- Issuing a second managed VLESS device no longer conflicts with the first.
+- Cancelling an unstarted request also cancels its job. A started request can no
+  longer be discarded while the panel may be creating its client.
+
 ### Added
-- Device key rotation in the account UI (delete + re-issue with a fresh UUID;
-  the backend mechanism already exists).
+- Owner-confirmed removal and key rotation after panel readback. Blocking during issuance queues cleanup for the in-flight device.
+- Same-origin web image, Coolify Compose stack, optional managed XUI worker,
+  deployment smoke test and runtime grants for managed panels.
+- Employee accounts refresh pending device subscriptions without auto-revealing secrets.
 
 ## [1.0.0] - 2026-12-20
 

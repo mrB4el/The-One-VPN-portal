@@ -1,0 +1,96 @@
+"""Local Docker only. Build disposable images; never load the checkout's .env."""
+import json
+import os
+import re
+import secrets
+import subprocess
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+name = 'portalcheck' + secrets.token_hex(6)
+images = ['ghcr.io/mrb4el/the-one-vpn-portal' + suffix + ':' + name for suffix in ('', '-web')]
+env = {k: v for k, v in os.environ.items() if k in ('PATH','HOME','USERPROFILE','SystemRoot','LOCALAPPDATA','APPDATA','TEMP','TMP','ProgramFiles')}
+env.update(COMPOSE_PROFILES='xui', IMAGE_TAG=name, PUBLIC_URL='https://portal.invalid', OIDC_ISSUER_URL='https://issuer.invalid',
+           OIDC_CLIENT_ID='smoke', XUI_PROFILES=json.dumps([dict(id='primary', base='https://panel.invalid',
+           subBase='https://sub.invalid/links/', guid='11111111-1111-4111-8111-111111111111')]))
+for key in ('POSTGRES_PASSWORD','RUNTIME_PASSWORD','MIGRATOR_PASSWORD','SUBSCRIPTION_KEY_HEX','XUI_PRIMARY_KEY','XUI_PRIMARY_TOKEN'):
+    env[key] = secrets.token_hex(32)
+
+def docker(*args, data=None, check=True):
+    p = subprocess.run(['docker', *args], cwd=root, env=env, input=data, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if check and p.returncode:
+        text = p.stdout
+        for k, v in env.items():
+            if k.endswith(('PASSWORD','KEY','HEX','TOKEN')):
+                text = text.replace(v, '[redacted]')
+        print('\n'.join(line for line in text.splitlines() if line.startswith('INSERT INTO'))[-900:])
+        raise SystemExit(text[-1200:])
+    return p.stdout.strip()
+
+def dc(*args, **kw):
+    return docker('compose','--env-file',os.devnull,'-p',name,'-f','docker-compose.coolify.yml',*args,**kw)
+
+env.update(OIDC_GROUPS_CLAIM='teams', OIDC_SCOPES='openid profile groups')
+config = json.loads(dc('config','--format','json'))['services']
+for key in ('OIDC_GROUPS_CLAIM','OIDC_SCOPES','VPN_ALLOWED_GROUPS','GROUP_ROLE_MAP'):
+    assert config['api']['environment'][key] == config['worker']['environment'][key], key
+services = dc('config','--services').splitlines()
+assert {'web','worker','api','postgres','migrate','db-init'} <= set(services), services
+try:
+    for app, tag in zip(('server','web'), images):
+        docker('build','-f',f'apps/{app}/Dockerfile','-t',tag,'.')
+        print(app, 'built', flush=True)
+    dc('up','--pull','never','-d','--wait','--wait-timeout','100')
+    assert 'worker' in dc('ps','--services','--status','running').splitlines()
+    def fetch(path):
+        return dc('exec','-T','web','wget','-qO-','http://127.0.0.1:8080'+path)
+    html = fetch('/me')
+    assert '<div id="root">' in html and fetch('/') == html
+    assert fetch(re.search(r'src="(/assets/[^" ]+.js)"', html)[1])
+    assert 'providers' in json.loads(fetch('/api/providers'))
+    assert 'ok' in fetch('/healthz').lower()
+    for path, code in [('/api/me',401),('/auth/callback',403),('/assets/missing.js',404)]:
+        result = dc('exec','-T','web','wget','-SO-','http://127.0.0.1:8080'+path,check=False)
+        assert str(code) in result.split('HTTP/')[-1][:12], (path,result[:100])
+    print('SPA, assets, API and auth routing OK', flush=True)
+    dc('exec','-T','api','node','--input-type=module',data="""
+import { PrismaClient } from '@prisma/client';
+const db = new PrismaClient({log:[{emit:'event',level:'query'}]});
+db.$on('query', e => console.log(e.query));
+const [row] = await db.$queryRaw`SELECT current_user AS role`;
+if (row.role !== 'portal_runtime') throw Error('wrong role');
+const u = await db.user.create({data:{issuer:'https://issuer.invalid',subject:'test',displayName:'test'}});
+const b = await db.backend.create({data:{kind:'3xui',name:'test',baseUrl:'https://panel.invalid',credentialsRef:'xui:primary',enabled:false}});
+await db.backend.update({where:{id:b.id},data:{name:'renamed'}});
+const pair = {userId:u.id,backendId:b.id};
+const a = await db.backendUser.create({data:pair});
+const d = await db.vpnDevice.create({data:{...pair,title:'test',protocol:'VLESS',policy:'xui-slot:test',desiredStatus:'requested'}});
+await db.backendUser.update({where:{id:a.id},data:{confirmedStatus:'enabled',lastSyncedAt:new Date(),lastError:null}});
+await db.vpnDevice.update({where:{id:d.id},data:{confirmedStatus:'enabled',backendResourceId:'fixture',desiredStatus:'enabled',policy:'test',subscriptionCiphertext:'fixture'}});
+await db.vpnDevice.update({where:{id:d.id},data:{confirmedStatus:'disabled'}});
+await db.vpnDevice.delete({where:{id:d.id}});
+const [rights] = await db.$queryRaw`SELECT
+  has_table_privilege(current_user, '"Backend"','DELETE') OR
+  has_table_privilege(current_user, '"AuditEvent"','UPDATE') OR
+  has_table_privilege(current_user, '_prisma_migrations','SELECT') OR
+  has_column_privilege(current_user, '"VpnDevice"','userId','UPDATE') OR
+  has_schema_privilege(current_user, 'public','CREATE') AS denied`;
+if (rights.denied) throw Error('excess runtime privileges');
+await db.$disconnect();
+""")
+    worker = dc('ps','-q','worker')
+    assert docker('inspect','--format','{{.State.Running}}:{{.RestartCount}}',worker) == 'true:0'
+    print('Runtime DML and permission checks OK; worker running, no restarts', flush=True)
+    dc('down','--timeout','5')
+    env.pop('COMPOSE_PROFILES')
+    env.pop('XUI_PROFILES')
+    dc('up','--pull','never','-d','--wait','--wait-timeout','100')
+    assert 'worker' not in dc('ps','--services').splitlines()
+    assert 'ok' in fetch('/healthz').lower()
+    assert dc('exec','-T','postgres','psql','-U','portal','-Atc',
+              """SELECT has_any_column_privilege('portal_runtime','"Backend"','INSERT')""") == 'f'
+    print('Redeploy without XUI: baseline permissions restored')
+finally:
+    env['COMPOSE_PROFILES'] = 'xui'
+    dc('down','-v','--timeout','5')
+    docker('image','rm',*images,check=False)

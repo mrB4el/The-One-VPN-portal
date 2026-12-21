@@ -47,22 +47,23 @@ bash scripts/smoke-compose.sh
 Configuration reference: [docs/environment.md](docs/environment.md).
 Queue migration and required `Idempotency-Key` for resync: [docs/outbox.md](docs/outbox.md).
 Coolify: a pull-based compose (no build) is in
-[`docker-compose.coolify.yml`](docker-compose.coolify.yml).
+[`docker-compose.coolify.yml`](docker-compose.coolify.yml). Route the domain to `web:8080`; see [setup and migration](docs/coolify.md).
 
 ## CI and container image
 
 GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, server unit tests, web
 tests and the server integration suite against a disposable PostgreSQL on every
 push and pull request. On push to `main`, `develop` or a `v*` tag it builds the
-server image and publishes it to GitHub Container Registry:
+server and web images and publishes them to GitHub Container Registry after the stack smoke test:
 
 ```text
 ghcr.io/mrb4el/the-one-vpn-portal:latest       # main
-ghcr.io/mrb4el/the-one-vpn-portal:<branch|tag|sha>
+ghcr.io/mrb4el/the-one-vpn-portal:<branch|version|sha>
+ghcr.io/mrb4el/the-one-vpn-portal-web:<branch|version|sha>
 ```
 
-The image is the API server only (`apps/server/Dockerfile`); the web SPA is
-served separately. To run a published tag instead of `docker compose up -d
+The server image contains the API, migration tools and worker. The separate
+web image serves the SPA and proxies API and OIDC requests. To run a published tag instead of `docker compose up -d
 --build`, set `image: ghcr.io/mrb4el/the-one-vpn-portal:<tag>` on the `api` and
 `migrate` services (they share one build). Publishing requires no secret — the
 workflow authenticates to GHCR with the built-in `GITHUB_TOKEN` and

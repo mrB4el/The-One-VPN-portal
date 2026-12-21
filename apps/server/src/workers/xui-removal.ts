@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Backend, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
@@ -12,6 +12,8 @@ const payloadSchema = z.object({
   version: z.number().int().nonnegative(),
   deviceId: z.number().int().positive(),
   binding: z.string().optional(),
+  operation: z.enum(["rotate", "remove"]).optional(),
+  revision: z.string().uuid().optional(),
 });
 const retry = (code: string): Result => ({ status: "PENDING", code });
 
@@ -68,7 +70,7 @@ export async function runXuiRemoval(
         !assignment ||
         assignment.id !== payload.assignmentId ||
         assignment.version !== payload.version ||
-        assignment.desiredStatus !== "disabled" ||
+        assignment.desiredStatus !== (payload.operation ? "enabled" : "disabled") ||
         assignment.backendId !== backend.id
       )
         return finish({ status: "SUPERSEDED", code: "STALE_INTENT" });
@@ -80,7 +82,7 @@ export async function runXuiRemoval(
         return finish({ status: "FAILED", code: "CONFIG_CHANGED" });
       const device = await tx.vpnDevice.findUnique({
         where: { id: payload.deviceId },
-        select: { id: true, userId: true, backendId: true, backendResourceId: true },
+        select: { id: true, userId: true, backendId: true, backendResourceId: true, title: true, desiredStatus: true },
       });
       const externalId = device?.backendResourceId;
       if (!device || device.userId !== userId || device.backendId !== backendId || !externalId?.trim()) {
@@ -88,6 +90,9 @@ export async function runXuiRemoval(
         // device was already removed). Idempotent success, not a failure.
         return finish({ status: "DONE" });
       }
+      if (payload.operation && (device.desiredStatus !== payload.operation ||
+          payload.revision !== entry.policy.revision))
+        return finish({ status: "FAILED", code: "CONFIG_CHANGED" });
       const binding = createHash("sha256")
         .update(JSON.stringify([userId, backendId, "3xui", backend.baseUrl, backend.credentialsRef, payload.deviceId, externalId]))
         .digest("hex");
@@ -111,6 +116,24 @@ export async function runXuiRemoval(
           token: entry.target.token,
           key: entry.target.key,
         };
+      if (result.status === "DONE" && payload.operation) {
+        // Free capacity only on panel readback. A fresh row means a new UUID;
+        // the replacement passes the normal provision policy checkpoint.
+        await tx.vpnDevice.delete({ where: { id: device.id } });
+        if (payload.operation === "rotate") {
+          const replacement = await tx.vpnDevice.create({ data: {
+            userId, backendId, title: device.title, protocol: "VLESS",
+            policy: `xui-slot:${randomUUID()}`, desiredStatus: "requested",
+          } });
+          const { assignmentId, version } = payload;
+          await tx.syncJob.create({ data: {
+            userId, backendId, action: "provision",
+            idempotencyKey: `provision:${assignmentId}:${version}:${replacement.id}`,
+            payloadJson: { assignmentId, version, revision: entry.policy.revision, deviceId: replacement.id },
+          } });
+        }
+        return finish(result);
+      }
       if (result.status === "DONE")
         await tx.vpnDevice.update({
           where: { id: payload.deviceId },

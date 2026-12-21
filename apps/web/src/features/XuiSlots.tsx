@@ -1,5 +1,6 @@
 import { Server, Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { subscriptions } from "./portal";
 import { useUI } from "../ui";
 import { request } from "../api";
 import { useResource } from "./useResource";
@@ -10,23 +11,96 @@ type SlotPanel = {
   limit: number;
   used: number;
   devices: { id: number; title: string }[];
+  issued?: { id: number; title: string; pending: boolean; failed?: boolean }[];
 };
 const endpoint = "/api/me/xui-devices";
 const load = () => request(endpoint) as Promise<{ panels: SlotPanel[] }>;
-export function XuiSlots() {
+export function XuiSlots({ onIssued }: { onIssued: () => void }) {
   const { t, error } = useUI();
   const [version, refresh] = useState(0);
   const { data, failure } = useResource(load, version);
   const [busy, lock] = useState(false);
   const [feedback, report] = useState("");
   const [problem, notify] = useState("");
+  const [watch, setWatch] = useState<number[]>([]);
+  useEffect(() => {
+    if (!data?.panels?.length) return;
+    const pending = data.panels.flatMap((p) => p.devices.map((d) => d.id));
+    if (pending.length) setWatch((ids) => [...new Set([...ids, ...pending])]);
+  }, [data]);
+  useEffect(() => {
+    if (!watch.length) return;
+    let live = true;
+    let attempts = 0;
+    let timer = setTimeout(check, 5000);
+    async function check() {
+      try {
+        // Metadata only. A reserved slot disappearing does not prove issuance.
+        const { devices } = await subscriptions();
+        if (!live) return;
+        if (devices.some((d) => watch.includes(d.id) && d.available === true)) {
+          onIssued();
+          return;
+        }
+      } catch {
+        if (live) report("x_refreshLater");
+        return;
+      }
+      if (++attempts < 12) timer = setTimeout(check, 5000);
+      else report("x_refreshLater");
+    }
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [watch, onIssued]);
+  useEffect(() => {
+    const pending = data?.panels?.flatMap(p => p.issued?.filter(d => d.pending) ?? []) ?? [];
+    if (!pending.length) return;
+    let live = true;
+    let attempts = 0;
+    let timer = setTimeout(check, 5000);
+    async function check() {
+      try {
+        const { panels } = await load();
+        if (!live) return;
+        if (pending.some(d => !panels.some(p => p.issued?.some(item => item.id === d.id && item.pending)))) {
+          onIssued();
+          return;
+        }
+        if (++attempts < 12) timer = setTimeout(check, 5000);
+        else report("x_refreshLater");
+      } catch {
+        if (live) report("x_refreshLater");
+      }
+    }
+    return () => { live = false; clearTimeout(timer); };
+  }, [data, onIssued]);
+  async function change(id: number, title: string, operation: "rotate" | "remove") {
+    const label = operation === "rotate" ? "x_rotate" : "x_remove";
+    if (busy || !window.confirm(`${t(label)}: ${title}?\n${t("x_irreversible")}`)) return;
+    lock(true);
+    notify("");
+    try {
+      await request(`${endpoint}/${id}/${operation}`, { method: "POST" }, true);
+      onIssued();
+    } catch (e) {
+      notify(error(e));
+    } finally { lock(false); }
+  }
   async function submit(path: string, options: RequestInit) {
     if (busy) return;
     lock(true);
     notify("");
     report("");
     try {
-      await request(path, options, true);
+      const result = await request(path, options, true) as { id?: number } | null;
+      if (options.method === "POST") {
+        const id = result?.id;
+        if (id && Number.isSafeInteger(id) && id > 0) setWatch((ids) => [...ids, id]);
+      } else {
+        setWatch((ids) => ids.filter((id) => path !== `${endpoint}/${id}`));
+      }
       report(options.method === "POST" ? "c_reserved" : "c_removed");
       refresh((v) => v + 1);
     } catch (e) {
@@ -58,6 +132,16 @@ export function XuiSlots() {
             aria-label={`${p.name}: ${t("c_quota")}`}
           />
           {p.used >= p.limit && <small>{t("c_full")}</small>}
+          {p.issued?.map(d => (
+            <div className="device" key={d.id}>
+              <strong>{d.title}</strong>
+              {d.pending ? <small role="status">{t("x_revoking")}</small> : <>
+                {d.failed ? <small>{t("x_issueFailed")}</small> :
+                  <button className="btn" disabled={busy} onClick={() => void change(d.id, d.title, "rotate")}>{t("x_rotate")}</button>}
+                <button className="btn" disabled={busy} onClick={() => void change(d.id, d.title, "remove")}>{t("x_remove")}</button>
+              </>}
+            </div>
+          ))}
           {p.devices.map((d) => (
             <div key={d.id} className="device">
               <strong>{d.title}</strong>

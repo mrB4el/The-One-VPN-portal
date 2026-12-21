@@ -2,6 +2,7 @@ import type { Backend, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import { ApiError } from "../errors.js";
+import { vlessIdentity } from "../providers/panels/xui-identity.js";
 import { XuiClient } from "../providers/panels/xui.js";
 import { resolvePanel } from "../services/xui-policy.js";
 import { subscriptionAccess } from "../services/subscription-access.js";
@@ -49,7 +50,19 @@ export async function runXuiProvision(
   ) {
     return db.$transaction(async (tx) => {
       if (!(await lockLease(tx, job))) return { status: "LOST" as const };
-      const finish = (r: Result) => finishJob(tx, job, r);
+      const finish = async (r: Result) => {
+        const final = await finishJob(tx, job, r);
+        if (intent && (final.status === "FAILED" || final.status === "UNSUPPORTED")) {
+          // A lost response can leave a real client. Offer verified cleanup,
+          // never local cancellation, once this job has exhausted its retries.
+          await tx.vpnDevice.updateMany({
+            where: { id: intent.deviceId, userId, backendId, desiredStatus: "requested",
+              backendResourceId: { not: null }, policy: { startsWith: "xui-slot:" } },
+            data: { desiredStatus: "issue_failed" },
+          });
+        }
+        return final;
+      };
       if (
         !intent ||
         idempotencyKey !== `provision:${intent.assignmentId}:${intent.version}:${intent.deviceId}`
@@ -91,7 +104,14 @@ export async function runXuiProvision(
       if (issued) {
         await tx.vpnDevice.update({
           where: { id: device.id },
-          data: { backendResourceId: issued.externalResourceId, policy: "default-employee", desiredStatus: "enabled", confirmedStatus: "enabled" },
+          data: {
+            backendResourceId: issued.externalResourceId,
+            // Issued devices leave the slot catalog but must remain distinct
+            // under the user/backend/protocol/policy unique constraint.
+            policy: `xui-device:${device.id}`,
+            desiredStatus: "enabled",
+            confirmedStatus: "enabled",
+          },
         });
         await tx.backendUser.update({
           where: { id: assignment.id },
@@ -100,6 +120,17 @@ export async function runXuiProvision(
         return { status: "SEAL" as const };
       }
       if (result) return finish(result);
+      if (!entry || entry.policy.revision !== intent.revision ||
+          !["requested", "enabled"].includes(device.desiredStatus))
+        return finish({ status: "SUPERSEDED", code: "STALE_INTENT" });
+      // Persist the deterministic revocation handle before any remote write.
+      // This is not issuance: no confirmed state or ciphertext is granted here.
+      const { email } = vlessIdentity({ panelGuid: entry.target.guid,
+        deviceId: device.id, inboundId: entry.policy.inboundId }, entry.target.key);
+      if (device.backendResourceId && device.backendResourceId !== email)
+        return finish({ status: "FAILED", code: "BINDING_CHANGED" });
+      if (!device.backendResourceId)
+        await tx.vpnDevice.update({ where: { id: device.id }, data: { backendResourceId: email } });
       return { status: "READY" as const };
     });
   }

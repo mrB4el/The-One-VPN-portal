@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 env:
   TEST_DATABASE_URL: postgresql://portal_test:testportal123@127.0.0.1:5432/portal_test
@@ -67,6 +66,19 @@ jobs:
         env:
           TEST_DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
 
+  stack:
+    name: Coolify stack smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker pull postgres:16-alpine
+      - run: python3 scripts/smoke-coolify.py
+
   changelog:
     name: Changelog gate
     runs-on: ubuntu-latest
@@ -77,8 +89,18 @@ jobs:
 
   publish:
     name: Build & publish image
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
-    needs: [test, changelog]
+    needs: [test, changelog, stack]
+    strategy:
+      matrix:
+        include:
+          - app: server
+            image: the-one-vpn-portal
+          - app: web
+            image: the-one-vpn-portal-web
     if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v4
@@ -94,7 +116,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/mrb4el/the-one-vpn-portal
+          images: ghcr.io/mrb4el/${{ matrix.image }}
           tags: |
             type=ref,event=branch
             type=semver,pattern={{version}}
@@ -107,7 +129,33 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: apps/server/Dockerfile
+          file: apps/${{ matrix.app }}/Dockerfile
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+      - name: Verify published release manifest
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: docker buildx imagetools inspect "ghcr.io/mrb4el/${{ matrix.image }}:${GITHUB_REF_NAME#v}"
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/tags/v1.0.1'
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish verified 1.0.1 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          notes = Path('CHANGELOG.md').read_text().split('## [1.0.1] - ', 1)[1].split('\n## [', 1)[0].split('\n', 1)[1].strip()
+          assert notes
+          Path('notes.md').write_text(notes)
+          PY
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "The One VPN Portal 1.0.1" --notes-file notes.md --latest
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json url,tagName,isDraft

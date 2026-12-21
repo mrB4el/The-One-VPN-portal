@@ -418,7 +418,60 @@ it("lets only an administrator probe a registered 3X-UI profile", async () => {
   expect(host.textContent).toContain("VLESS #9");
 });
 
-it("labels local device slots and never offers a credential on a strict refusal", async () => {
+it("refreshes a reserved device after issue without revealing its secret", async () => {
+  vi.useFakeTimers();
+  try {
+    document.body.append(host);
+    const device = { id: 8, title: "Laptop" };
+    let reserved = false, issued = false, reveals = 0, polls = 0;
+    const actions: string[] = [];
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    vi.stubGlobal("confirm", confirm);
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/access")) return Response.json({ allowed: true, status: issued ? "ACTIVE" : "PROVISIONING" });
+      if (url.endsWith("/xui-devices")) {
+        if (init?.method === "POST") {
+          reserved = true;
+          return Response.json(device, { status: 201 });
+        }
+        return Response.json({ panels: [{ backendId: 7, name: "Office", limit: 1,
+          used: Number(reserved), issued: issued ? [device] : [], devices: reserved && !issued ? [device] : [] }] });
+      }
+      if (url.endsWith("/subscriptions")) {
+        polls++;
+        return Response.json({ devices: issued ? [{ ...device, available: true, protocol: "VLESS" }] : [] });
+      }
+      if (url.endsWith("/8/rotate") || url.endsWith("/8/remove")) {
+        actions.push(`${init?.method} ${url.split("/").pop()}`);
+        return Response.json({ accepted: true }, { status: 202 });
+      }
+      if (url.endsWith("/reveal")) reveals++;
+      return Response.json({ identities: [] });
+    });
+    await click("Обновить");
+    host.querySelector<HTMLInputElement>(".slots input")!.value = device.title;
+    await act(async () => host.querySelector<HTMLButtonElement>(".slots form button")!.click());
+    expect(host.querySelector(".slots")?.textContent).toContain(device.title);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(host.textContent).not.toContain("Показать QR и ссылку");
+    issued = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(host.textContent).toContain("Показать QR и ссылку");
+    expect(host.querySelector(".slots")?.textContent).not.toContain("Снять заявку");
+    const done = polls;
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(polls).toBe(done);
+    await click("Удалить устройство");
+    expect(actions).toEqual([]);
+    await click("Перевыпустить ключ");
+    expect(actions).toEqual(["POST rotate"]);
+    await click("Удалить устройство");
+    expect(actions).toEqual(["POST rotate", "POST remove"]);
+    expect(reveals).toBe(0);
+  } finally { host.remove(); vi.useRealTimers(); }
+});
+
+it("explains pending device setup without offering a credential", async () => {
   vi.stubGlobal("fetch", async (url: string) =>
     Response.json(
       url.endsWith("/access")
@@ -447,7 +500,7 @@ it("labels local device slots and never offers a credential on a strict refusal"
   );
   await click("Обновить");
   expect(host.textContent).toContain("Phone");
-  expect(host.textContent).toContain("Доступ не выдан");
+  expect(host.textContent).toContain("После выдачи подписка появится");
   expect(host.querySelector(".secret")).toBeNull();
 });
 

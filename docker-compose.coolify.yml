@@ -1,16 +1,5 @@
-# Coolify deployment for the VPN portal API.
-#
-# Uses the pre-built image from GitHub Container Registry (no `build:`), so a
-# deploy only pulls. Deploy as a Coolify "Docker Compose" resource pointing at
-# this repository (Coolify clones it, so the ./scripts/*.sql mounts resolve).
-#
-# Coolify specifics:
-#   - Point a domain at the `api` service; expose port 8080 ("Ports Exposes").
-#   - Define every `${...}` below in the resource's Environment Variables.
-#   - Generate the three database passwords separately, e.g. `openssl rand -hex 24`.
-#   - The web SPA is served separately (no container image yet); set CORS_ORIGIN
-#     to its origin and build it with VITE_API_BASE = PUBLIC_URL.
-
+# Coolify Git resource: route HTTPS to web:8080 only. See docs/coolify.md.
+# Set IMAGE_TAG to a published pair. Enable the xui profile for managed panels.
 services:
   postgres:
     image: postgres:16-alpine
@@ -41,26 +30,41 @@ services:
       RUNTIME_PASSWORD: ${RUNTIME_PASSWORD:?Set RUNTIME_PASSWORD}
     volumes:
       - ./scripts/postgres-init.sql:/init.sql:ro
-    command: ["sh", "-ec", "psql -X -v ON_ERROR_STOP=1 -f /init.sql"]
+    command:
+      - sh
+      - -ec
+      - |
+        case "$${MIGRATOR_PASSWORD}$${RUNTIME_PASSWORD}" in
+          *[!a-zA-Z0-9]*) echo 'Use alphanumeric role passwords' >&2; exit 1 ;;
+        esac
+        if [ "$$PGPASSWORD" = "$$MIGRATOR_PASSWORD" ] || [ "$$PGPASSWORD" = "$$RUNTIME_PASSWORD" ] || [ "$$MIGRATOR_PASSWORD" = "$$RUNTIME_PASSWORD" ]; then
+          echo 'Use distinct database passwords' >&2; exit 1
+        fi
+        exec psql -X -v ON_ERROR_STOP=1 -f /init.sql
 
   migrate:
-    image: ghcr.io/mrb4el/the-one-vpn-portal:${IMAGE_TAG:-1.0.0}
+    image: &server ghcr.io/mrb4el/the-one-vpn-portal:${IMAGE_TAG:?Set IMAGE_TAG}
     depends_on:
       db-init:
         condition: service_completed_successfully
     environment:
+      XUI_PROFILES: ${XUI_PROFILES:-[]}
       DATABASE_URL: "postgresql://portal_migrator:${MIGRATOR_PASSWORD:?Set MIGRATOR_PASSWORD}@postgres:5432/${POSTGRES_DB:-portal}?schema=public"
     volumes:
       - ./scripts/postgres-grants.sql:/grants.sql:ro
+      - ./scripts/postgres-xui-grants.sql:/managed.sql:ro
     command:
       - sh
       - -ec
       - |
         ../../node_modules/.bin/prisma migrate deploy
         ../../node_modules/.bin/prisma db execute --schema prisma/schema.prisma --file /grants.sql
+        if [ "$${XUI_PROFILES}" != '[]' ]; then
+          ../../node_modules/.bin/prisma db execute --schema prisma/schema.prisma --file /managed.sql
+        fi
 
   api:
-    image: ghcr.io/mrb4el/the-one-vpn-portal:${IMAGE_TAG:-1.0.0}
+    image: *server
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -77,7 +81,7 @@ services:
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_SCOPES: ${OIDC_SCOPES:-openid profile email}
       OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-groups}
-      POST_LOGIN_REDIRECT: ${POST_LOGIN_REDIRECT:-/me}
+      POST_LOGIN_REDIRECT: "/#/me"
       VPN_ALLOWED_GROUPS: ${VPN_ALLOWED_GROUPS:-}
       GROUP_ROLE_MAP: ${GROUP_ROLE_MAP:-}
       # Optional secondary IdPs (JSON). See docs/multi-oidc.md for the shape and
@@ -91,17 +95,14 @@ services:
       SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-86400}
       COOKIE_NAME: ${COOKIE_NAME:-portal_session}
       COOKIE_SECURE: "${COOKIE_SECURE:-true}"
-      # Origin of the separately-hosted web SPA.
-      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      CORS_ORIGIN: ${PUBLIC_URL:?Set PUBLIC_URL}
       RATE_LIMIT_GLOBAL_MAX: ${RATE_LIMIT_GLOBAL_MAX:-100}
       RATE_LIMIT_STRICT_MAX: ${RATE_LIMIT_STRICT_MAX:-20}
       BODY_LIMIT_BYTES: ${BODY_LIMIT_BYTES:-262144}
-      # Subscription encryption key (64 hex). Required only when XUI_PROFILES
-      # is non-empty; never reuse it for a panel key.
-      SUBSCRIPTION_KEY_HEX: ${SUBSCRIPTION_KEY_HEX:-}
-      # 3X-UI panel profiles (JSON array of {id,guid,base,subBase}) plus one
-      # XUI_<ID>_TOKEN and XUI_<ID>_KEY per profile. See docs/xui-panel.md.
+      SUBSCRIPTION_KEY_HEX: ${SUBSCRIPTION_KEY_HEX:?Set persistent 64 hex key}
       XUI_PROFILES: ${XUI_PROFILES:-[]}
+      XUI_PRIMARY_TOKEN: ${XUI_PRIMARY_TOKEN:-}
+      XUI_PRIMARY_KEY: ${XUI_PRIMARY_KEY:-}
     expose:
       - "8080"
     healthcheck:
@@ -110,6 +111,44 @@ services:
       timeout: 3s
       retries: 12
       start_period: 15s
+    restart: unless-stopped
+
+  worker:
+    profiles: [xui]
+    image: *server
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ["node", "dist/cli/xui-worker.js", "--watch-managed"]
+    stop_grace_period: 60s
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: "postgresql://portal_runtime:${RUNTIME_PASSWORD:?Set RUNTIME_PASSWORD}@postgres:5432/${POSTGRES_DB:-portal}?schema=public"
+      PUBLIC_URL: ${PUBLIC_URL:?Set PUBLIC_URL}
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:?Set OIDC_ISSUER_URL}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?Set OIDC_CLIENT_ID}
+      OIDC_SCOPES: ${OIDC_SCOPES:-openid profile email}
+      OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-groups}
+      VPN_ALLOWED_GROUPS: ${VPN_ALLOWED_GROUPS:-}
+      GROUP_ROLE_MAP: ${GROUP_ROLE_MAP:-}
+      OIDC_EXTRA_PROVIDERS: ${OIDC_EXTRA_PROVIDERS:-[]}
+      SUBSCRIPTION_KEY_HEX: ${SUBSCRIPTION_KEY_HEX:?Set persistent 64 hex key}
+      XUI_PROFILES: ${XUI_PROFILES:-[]}
+      XUI_PRIMARY_TOKEN: ${XUI_PRIMARY_TOKEN:-}
+      XUI_PRIMARY_KEY: ${XUI_PRIMARY_KEY:-}
+
+  web:
+    image: ghcr.io/mrb4el/the-one-vpn-portal-web:${IMAGE_TAG:?Set IMAGE_TAG}
+    depends_on:
+      api:
+        condition: service_healthy
+    expose: ["8080"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/index.html"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
     restart: unless-stopped
 
 volumes:

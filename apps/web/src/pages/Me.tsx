@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import {
   CircleCheck,
   Clock3,
@@ -18,6 +18,7 @@ import { useResource } from "../features/useResource";
 export function MePage({ user }: { user: MeUser }) {
   const { t, date, error } = useUI();
   const [revision, reload] = useState(0);
+  const refresh = useCallback(() => reload((v) => v + 1), []);
   const { data: access, failure } = useResource(getAccess, revision);
   const { data: list, failure: missing } = useResource(subscriptions, revision);
   const active = access?.allowed === true && access.status === "ACTIVE";
@@ -44,7 +45,7 @@ export function MePage({ user }: { user: MeUser }) {
     <main className="page personal">
       <div className="page-header">
         <h1>{t("account")}</h1>
-        <button className="btn" onClick={() => reload((v) => v + 1)}>
+        <button className="btn" onClick={refresh}>
           <RefreshCw size={16} />
           {t("refresh")}
         </button>
@@ -98,7 +99,7 @@ export function MePage({ user }: { user: MeUser }) {
             </dl>
           </section>
           {user.role === "USER" && (active || pending) && (
-            <XuiSlots key={revision} />
+            <XuiSlots key={revision} onIssued={refresh} />
           )}
           <section className="card">
             <h2>
