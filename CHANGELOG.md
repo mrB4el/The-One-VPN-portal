@@ -6,6 +6,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- Coolify uses `SERVICE_URL_WEB_8080` for API, CORS and worker unless `PUBLIC_URL` is set.
+
 ## [1.0.1] - 2026-12-21
 
 ### Deployment

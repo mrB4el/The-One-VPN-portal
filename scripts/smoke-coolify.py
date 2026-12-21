@@ -31,7 +31,18 @@ def dc(*args, **kw):
     return docker('compose','--env-file',os.devnull,'-p',name,'-f','docker-compose.coolify.yml',*args,**kw)
 
 env.update(OIDC_GROUPS_CLAIM='teams', OIDC_SCOPES='openid profile groups')
-config = json.loads(dc('config','--format','json'))['services']
+env['SERVICE_URL_WEB_8080'] = 'https://coolify.invalid'
+override = env.pop('PUBLIC_URL')
+for value in (None, '', override):
+    if value is not None:
+        env['PUBLIC_URL'] = value
+    expected = value or env['SERVICE_URL_WEB_8080']
+    config = json.loads(dc('config','--format','json'))['services']
+    assert config['api']['environment']['PUBLIC_URL'] == expected
+    assert config['api']['environment']['CORS_ORIGIN'] == expected
+    assert config['worker']['environment']['PUBLIC_URL'] == expected
+env.pop('SERVICE_URL_WEB_8080')
+print('Coolify URL fallback and explicit override OK', flush=True)
 for key in ('OIDC_GROUPS_CLAIM','OIDC_SCOPES','VPN_ALLOWED_GROUPS','GROUP_ROLE_MAP'):
     assert config['api']['environment'][key] == config['worker']['environment'][key], key
 services = dc('config','--services').splitlines()

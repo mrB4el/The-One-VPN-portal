@@ -75,7 +75,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       DATABASE_URL: "postgresql://portal_runtime:${RUNTIME_PASSWORD:?Set RUNTIME_PASSWORD}@postgres:5432/${POSTGRES_DB:-portal}?schema=public"
       # Public URL under which this portal is reachable (OIDC redirect_uri).
-      PUBLIC_URL: ${PUBLIC_URL:?Set PUBLIC_URL}
+      PUBLIC_URL: ${PUBLIC_URL:-${SERVICE_URL_WEB_8080}}
       OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:?Set OIDC_ISSUER_URL}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?Set OIDC_CLIENT_ID}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
@@ -95,7 +95,7 @@ services:
       SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-86400}
       COOKIE_NAME: ${COOKIE_NAME:-portal_session}
       COOKIE_SECURE: "${COOKIE_SECURE:-true}"
-      CORS_ORIGIN: ${PUBLIC_URL:?Set PUBLIC_URL}
+      CORS_ORIGIN: ${PUBLIC_URL:-${SERVICE_URL_WEB_8080}}
       RATE_LIMIT_GLOBAL_MAX: ${RATE_LIMIT_GLOBAL_MAX:-100}
       RATE_LIMIT_STRICT_MAX: ${RATE_LIMIT_STRICT_MAX:-20}
       BODY_LIMIT_BYTES: ${BODY_LIMIT_BYTES:-262144}
@@ -125,7 +125,7 @@ services:
     environment:
       NODE_ENV: production
       DATABASE_URL: "postgresql://portal_runtime:${RUNTIME_PASSWORD:?Set RUNTIME_PASSWORD}@postgres:5432/${POSTGRES_DB:-portal}?schema=public"
-      PUBLIC_URL: ${PUBLIC_URL:?Set PUBLIC_URL}
+      PUBLIC_URL: ${PUBLIC_URL:-${SERVICE_URL_WEB_8080}}
       OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:?Set OIDC_ISSUER_URL}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?Set OIDC_CLIENT_ID}
       OIDC_SCOPES: ${OIDC_SCOPES:-openid profile email}

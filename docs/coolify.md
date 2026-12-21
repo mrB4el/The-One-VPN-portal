@@ -8,8 +8,10 @@ PostgreSQL volume. Never attach a shared cluster. Back up the DB and keys before
    access to both if private. Set `IMAGE_TAG` to their common short SHA or version.
    Old server-only releases do not include the web image. Use matching SQL from Git.
 2. Assign the HTTPS domain to **web, internal port 8080**. Remove the old API
-   domain. Do not publish database/API ports. Set `PUBLIC_URL=https://vpn.example.com`
-   (origin only, no trailing slash). nginx proxies `/api`, `/auth` and `/healthz`;
+   domain. Do not publish database/API ports. Leave `PUBLIC_URL` unset or empty for
+   Coolify to supply `SERVICE_URL_WEB_8080` to API, CORS and worker. Remove any
+   old `Set PUBLIC_URL` placeholder. For a manual override or plain Docker Compose,
+   set `PUBLIC_URL=https://vpn.example.com` (origin only, no trailing slash). nginx proxies `/api`, `/auth` and `/healthz`;
    browser requests are same-origin. No VITE secrets or build-time domain required.
 3. Set `POSTGRES_PASSWORD`, `MIGRATOR_PASSWORD`, `RUNTIME_PASSWORD` independently
    (`openssl rand -hex 24` each). Keep existing bootstrap credentials on upgrades.

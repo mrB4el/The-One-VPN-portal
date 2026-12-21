@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-21 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** 1.0.1 release candidate on `develop`, based on `9210dbd`. Verify publication against the tag workflow.
+- **Commit status:** `v1.0.1` published at `f0bb5a8`; Coolify URL fallback is a post-release Compose change.
 
 ---
 
@@ -219,6 +219,8 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-21 — Coolify origin**: API, CORS and worker default to `SERVICE_URL_WEB_8080`. Compose smoke failed before the change, then passed with absent, empty and explicit `PUBLIC_URL` plus full disposable stack. No live Coolify deployment.
 
 - **2026-12-21 — Tag CI**: run 50727312229 exposed a concurrent OIDC confirmation assertion. A loser after session revocation returns 401 SESSION_EXPIRED; after guard but without proof it returns 403 FORBIDDEN. Test verifies one success, one link, one audit, consumed proof, revoked sessions and rejected replay. No production changes. Local server 276/276, focused 2/2 and typecheck passed.
 
