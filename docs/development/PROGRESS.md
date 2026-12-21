@@ -220,6 +220,8 @@ docker compose up -d --build
 
 ## 7. Change log
 
+- **2026-12-21 — Tag CI**: run 50727312229 exposed a concurrent OIDC confirmation assertion. A loser after session revocation returns 401 SESSION_EXPIRED; after guard but without proof it returns 403 FORBIDDEN. Test verifies one success, one link, one audit, consumed proof, revoked sessions and rejected replay. No production changes. Local server 276/276, focused 2/2 and typecheck passed.
+
 - **2026-12-21 — Release review**: reproduced a terminal issue leaving a reserved slot with a possible remote client. Allow owner cleanup via verified removal, not local deletion. Regression now passes. Final local checks: server 276/276, web 41/41, typecheck, build and Coolify smoke passed.
 
 - **2026-12-21 — 1.0.1**: persist the revocation handle before add, defer removal while its provision lease is live. Owner POST `/api/me/xui-devices/:id/{remove,rotate}` invalidates disclosure immediately; release capacity or enqueue a new device only after confirmed absence. RU/EN confirmation, metadata polling. Disposable PostgreSQL + simulated panel: 275 server tests, 41 web tests, workspace typecheck/build, Compose upgrade and Coolify smoke passed. Separate isolated real 3X-UI 3.12.0 `smoke-delete.py`: old credential denied, replacement connected; control stream lost after 25.02 s, one restart. Isolation gate FAILED. Real IdP and full portal-to-panel staging still pending. Test expiry/recovery of a stalled external write beyond the 60 s lease before relying on that failure mode.

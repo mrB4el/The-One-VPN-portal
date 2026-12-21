@@ -338,7 +338,20 @@ it.each([false,true])("requires dual fresh proof and confirmation before seconda
     confirmation = preview.json().confirmation;
     expect(confirmation).toMatch(/^[a-f0-9]{64}$/);
     const results = await Promise.all([post("confirm",proof),post("confirm",proof)]);
-    expect(results.map(r=>r.statusCode).sort()).toEqual([204,403]);
+    // Both requests can pass the guard before the winner consumes the proof
+    // (403), or the loser may arrive after the winner revoked all sessions (401).
+    expect(results.filter(r => r.statusCode === 204)).toHaveLength(1);
+    const rejected = results.find(r => r.statusCode !== 204)!;
+    expect([[403, "FORBIDDEN"], [401, "SESSION_EXPIRED"]]).toContainEqual([
+      rejected.statusCode, rejected.json().error.code,
+    ]);
+    expect(await db.externalIdentity.count({where:{userId:owner.id,issuer:b.issuerUrl}})).toBe(1);
+    expect(await db.auditEvent.count({where:{actorId:String(owner.id),action:"identity.link",success:true}})).toBe(1);
+    expect(await db.session.count({where:{userId:owner.id}})).toBe(0);
+    expect(await db.authFlow.count({where:{id:confirmation}})).toBe(0);
+    const replay = await post("confirm",proof);
+    expect(replay.statusCode).toBe(401);
+    expect(replay.json().error.code).toBe("SESSION_EXPIRED");
     const old = sid;
     expect(await authorize(b)).toMatchObject({id:owner.id,role:"USER"});
     expect(await db.user.count({where:{issuer:b.issuerUrl}})).toBe(0);
