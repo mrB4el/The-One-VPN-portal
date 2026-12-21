@@ -33,7 +33,7 @@
   "sec_reset": "Use server maximum",
   "sec_saved": "Session limit saved",
   "adm_idp": "Sign-in providers",
-  "idp_scope": "Manage login labels and availability. Endpoints, credentials and access rules are configured on the server. A visible button does not verify provider availability.",
+  "idp_scope": "Active providers are listed below. A sign-in button does not verify connectivity.",
   "idp_saved": "Sign-in settings saved",
   "idp_paused": "Sign-in paused",
   "idp_unlisted": "Button hidden",

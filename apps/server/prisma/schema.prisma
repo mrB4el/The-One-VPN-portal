@@ -272,3 +272,11 @@ model SessionPolicy {
   revision Int @default(0)
   limitSeconds Int?
 }
+
+model PortalSetup {
+  id           Int @id
+  passwordHash String?
+  revision     Int @default(0)
+  settings     Json?
+  secret       String?
+}

@@ -4,15 +4,18 @@ import { expireDirectoryAccess } from "./services/directory-status.js";
 import { refreshPolicies } from "./services/policy-refresh.js";
 import { purgeExpiredSessions } from "./services/session.js";
 import { PrismaClient } from "@prisma/client";
-import { loadConfig } from "./config.js";
+import { runtimeConfig, setupAdmin } from "./services/setup.js";
 import { createLogger } from "./logger.js";
 import { buildApp } from "./app.js";
 
 
 async function main(): Promise<void> {
-  const config = loadConfig();
+  const db = new PrismaClient();
+  const config = await runtimeConfig(db);
   const logger = createLogger(config.logLevel);
-  const db = new PrismaClient({ datasourceUrl: config.databaseUrl });
+  if (!await setupAdmin(db, process.env.BOOTSTRAP_ADMIN_PASSWORD))
+    logger.warn("Local admin locked: set BOOTSTRAP_ADMIN_PASSWORD (16–256 characters) to initialize");
+  delete process.env.BOOTSTRAP_ADMIN_PASSWORD;
 
 
   const directories = loadDirectories(config);

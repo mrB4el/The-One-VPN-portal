@@ -36,6 +36,9 @@ compose.write_bytes((root / compose.name).read_bytes())
 def dc(*args, **kw):
     return docker('compose','--env-file',os.devnull,'-p',name,'-f',str(compose),*args,**kw)
 
+env.pop('OIDC_ISSUER_URL')
+env.pop('OIDC_CLIENT_ID')
+env['BOOTSTRAP_ADMIN_PASSWORD'] = secrets.token_hex(24)
 env.update(OIDC_GROUPS_CLAIM='teams', OIDC_SCOPES='openid profile groups')
 env['SERVICE_URL_WEB_8080'] = 'https://coolify.invalid'
 override = env.pop('PUBLIC_URL')
@@ -67,9 +70,29 @@ try:
     html = fetch('/me')
     assert '<div id="root">' in html and fetch('/') == html
     assert fetch(re.search(r'src="(/assets/[^" ]+.js)"', html)[1])
-    assert 'providers' in json.loads(fetch('/api/providers'))
+    assert json.loads(fetch('/api/providers')) == {'providers': []}
+    dc('exec','-T','api','node','--input-type=module',data="""
+import { randomBytes } from 'node:crypto';
+const base = 'http://127.0.0.1:8080';
+const headers = {origin:process.env.PUBLIC_URL,'content-type':'application/json'};
+const post = (path, data) => fetch(base+path,{method:'POST',headers,body:JSON.stringify(data)});
+const login = await post('/auth/local',{username:'admin',password:process.env.BOOTSTRAP_ADMIN_PASSWORD});
+if (!login.ok) throw Error('local login '+login.status);
+headers.cookie = login.headers.get('set-cookie').split(';')[0];
+const me = await (await fetch(base+'/api/me',{headers})).json();
+if (me.user?.role !== 'ADMIN') throw Error('not admin');
+headers['x-csrf-token'] = me.csrfToken;
+const path = '/api/admin/oidc';
+const clientSecret = randomBytes(24).toString('hex');
+const saved = await post(path,{revision:0,clientSecret,settings:{issuer:'https://issuer.invalid',clientId:'smoke',
+  groupsClaim:'teams',scopes:'openid profile',allowedGroups:'vpn',roleMap:''}});
+if (!saved.ok) throw Error('save '+saved.status);
+const read = await (await fetch(base+path,{headers})).json();
+if (!read.pending || !read.hasSecret || JSON.stringify(read).includes(clientSecret)) throw Error('settings read');
+""")
+    print('Local admin and confidential OIDC setup OK', flush=True)
     assert 'ok' in fetch('/healthz').lower()
-    for path, code in [('/api/me',401),('/auth/callback',403),('/assets/missing.js',404)]:
+    for path, code in [('/api/me',401),('/auth/callback',404),('/assets/missing.js',404)]:
         result = dc('exec','-T','web','wget','-SO-','http://127.0.0.1:8080'+path,check=False)
         assert str(code) in result.split('HTTP/')[-1][:12], (path,result[:100])
     print('SPA, assets, API and auth routing OK', flush=True)
@@ -104,7 +127,9 @@ await db.$disconnect();
     dc('down','--timeout','5')
     env.pop('COMPOSE_PROFILES')
     env.pop('XUI_PROFILES')
+    env.pop('BOOTSTRAP_ADMIN_PASSWORD')
     dc('up','--pull','never','-d','--wait','--wait-timeout','100')
+    assert json.loads(fetch('/api/providers'))['providers'][0]['id'] == 'default'
     assert 'worker' not in dc('ps','--services').splitlines()
     assert 'ok' in fetch('/healthz').lower()
     assert dc('exec','-T','postgres','psql','-U','portal','-Atc',

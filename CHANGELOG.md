@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-21
+
+### Added
+- Local `admin` is provisioned at startup, even without OIDC. Initialize once via `BOOTSTRAP_ADMIN_PASSWORD`; local login remains locked until set.
+- Configure the primary OIDC provider and group policy in the admin panel. Stored client secrets are encrypted using a key derived from `SUBSCRIPTION_KEY_HEX`. Environment configuration takes precedence.
+
+### Deployment
+- Update the Coolify Compose definition and set `IMAGE_TAG=1.1.0`. Preserve existing database credentials, volume and encryption key. Remove placeholder values. Restart API and worker after saving OIDC settings. See `docs/coolify.md`.
+
 ## [1.0.2] - 2026-12-21
 
 ### Fixed

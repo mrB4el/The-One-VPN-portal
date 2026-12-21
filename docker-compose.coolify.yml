@@ -1,5 +1,5 @@
 # Coolify Git resource: route HTTPS to web:8080 only. See docs/coolify.md.
-# Set IMAGE_TAG to a matching server/web/db-init release (1.0.2+). Enable the xui profile for managed panels.
+# Set IMAGE_TAG to a matching server/web/db-init release (1.1.0+). Enable the xui profile for managed panels.
 services:
   postgres:
     image: postgres:16-alpine
@@ -67,14 +67,15 @@ services:
         condition: service_completed_successfully
     environment:
       NODE_ENV: production
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
       HOST: 0.0.0.0
       PORT: "8080"
       LOG_LEVEL: ${LOG_LEVEL:-info}
       DATABASE_URL: "postgresql://portal_runtime:${RUNTIME_PASSWORD:?Set RUNTIME_PASSWORD}@postgres:5432/${POSTGRES_DB:-portal}?schema=public"
       # Public URL under which this portal is reachable (OIDC redirect_uri).
       PUBLIC_URL: ${PUBLIC_URL:-${SERVICE_URL_WEB_8080}}
-      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:?Set OIDC_ISSUER_URL}
-      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?Set OIDC_CLIENT_ID}
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_SCOPES: ${OIDC_SCOPES:-openid profile email}
       OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-groups}
@@ -96,7 +97,7 @@ services:
       RATE_LIMIT_GLOBAL_MAX: ${RATE_LIMIT_GLOBAL_MAX:-100}
       RATE_LIMIT_STRICT_MAX: ${RATE_LIMIT_STRICT_MAX:-20}
       BODY_LIMIT_BYTES: ${BODY_LIMIT_BYTES:-262144}
-      SUBSCRIPTION_KEY_HEX: ${SUBSCRIPTION_KEY_HEX:?Set persistent 64 hex key}
+      SUBSCRIPTION_KEY_HEX: ${SUBSCRIPTION_KEY_HEX:-}
       XUI_PROFILES: ${XUI_PROFILES:-[]}
       XUI_PRIMARY_TOKEN: ${XUI_PRIMARY_TOKEN:-}
       XUI_PRIMARY_KEY: ${XUI_PRIMARY_KEY:-}
@@ -123,14 +124,14 @@ services:
       NODE_ENV: production
       DATABASE_URL: "postgresql://portal_runtime:${RUNTIME_PASSWORD:?Set RUNTIME_PASSWORD}@postgres:5432/${POSTGRES_DB:-portal}?schema=public"
       PUBLIC_URL: ${PUBLIC_URL:-${SERVICE_URL_WEB_8080}}
-      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:?Set OIDC_ISSUER_URL}
-      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?Set OIDC_CLIENT_ID}
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_SCOPES: ${OIDC_SCOPES:-openid profile email}
       OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-groups}
       VPN_ALLOWED_GROUPS: ${VPN_ALLOWED_GROUPS:-}
       GROUP_ROLE_MAP: ${GROUP_ROLE_MAP:-}
       OIDC_EXTRA_PROVIDERS: ${OIDC_EXTRA_PROVIDERS:-[]}
-      SUBSCRIPTION_KEY_HEX: ${SUBSCRIPTION_KEY_HEX:?Set persistent 64 hex key}
+      SUBSCRIPTION_KEY_HEX: ${SUBSCRIPTION_KEY_HEX:-}
       XUI_PROFILES: ${XUI_PROFILES:-[]}
       XUI_PRIMARY_TOKEN: ${XUI_PRIMARY_TOKEN:-}
       XUI_PRIMARY_KEY: ${XUI_PRIMARY_KEY:-}

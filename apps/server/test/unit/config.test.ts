@@ -22,8 +22,14 @@ describe("loadConfig — env parsing with UPPER_SNAKE => camelCase mapping", () 
   });
 
   it("rejects missing required variables and names them", () => {
-    expect(() => loadConfig({})).toThrow(/OIDC_ISSUER_URL/);
-    expect(() => loadConfig({ DATABASE_URL: "x" })).toThrow(/OIDC_CLIENT_ID/);
+    expect(() => loadConfig({})).toThrow(/DATABASE_URL/);
+    expect(() => loadConfig({ ...MIN_ENV, OIDC_CLIENT_ID: "" })).toThrow(/OIDC_CLIENT_ID/);
+    expect(() => loadConfig({ ...MIN_ENV, OIDC_ISSUER_URL: "" })).toThrow(/OIDC_ISSUER_URL/);
+  });
+
+  it("starts in local-only mode without an issuer and reserves the admin namespace", () => {
+    expect(loadConfig({ DATABASE_URL: "x" }).oidcIssuerUrl).toBe("");
+    expect(() => loadConfig({ ...MIN_ENV, OIDC_ISSUER_URL: "urn:portal:local" })).toThrow();
   });
 
   it("parses COOKIE_SECURE and OIDC_ALLOW_INSECURE into booleans", () => {

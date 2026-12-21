@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-21 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** 1.0.2 candidate based on `cb83e56`; verify release and all three manifests in CI.
+- **Commit status:** 1.1.0 candidate based on `f3b0c2b`; local admin and optional primary OIDC.
 
 ---
 
@@ -219,6 +219,8 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-21 — 1.1.0**: local admin with one-time scrypt bootstrap, optional OIDC editor, encrypted client secret, env precedence. Restart API and worker together. Disposable PostgreSQL 278/278, web 42/42, typecheck/build, standalone Coolify smoke and legacy upgrade passed. No live IdP used.
 
 - **2026-12-21 — 1.0.2**: Coolify SQL bind-mount regression reproduced by the no-host-files assertion. Dedicated db-init image and packaged server grants; same-volume redeploy and permission checks passed from a Compose-only directory, server 276/276, web 41/41, typecheck and build passed. Keep pgdata. Live Coolify not exercised.
 

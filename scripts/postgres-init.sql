@@ -33,7 +33,7 @@ GRANT USAGE ON SCHEMA public TO portal_runtime;
 SELECT format('ALTER TABLE public.%I OWNER TO portal_migrator', tablename)
 FROM pg_tables WHERE schemaname = 'public' AND tableowner = current_user
   AND tablename IN ('User','Session','Group','UserGroup','Backend','BackendUser',
-    'VpnDevice','ResyncReceipt','SyncJob','AuditEvent','AuthFlow','ExternalIdentity','PortalBrand','ProviderPreference','SessionPolicy','_prisma_migrations')
+    'VpnDevice','ResyncReceipt','SyncJob','AuditEvent','AuthFlow','ExternalIdentity','PortalBrand','ProviderPreference','SessionPolicy','PortalSetup','_prisma_migrations')
 \gexec
 SELECT format('ALTER TYPE public.%I OWNER TO portal_migrator', typname)
 FROM pg_type WHERE typnamespace = 'public'::regnamespace AND typtype = 'e'

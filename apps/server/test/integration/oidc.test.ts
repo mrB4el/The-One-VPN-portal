@@ -537,16 +537,12 @@ describe("oidc service (fake AS over plaintext HTTP)", () => {
   });
 
   it("refuses plaintext-HTTP discovery when the opt-in is off (default HTTPS-only)", async () => {
-    const cfg = loadConfig({
-      DATABASE_URL: "postgresql://***@127.0.0.1:5432/portal?schema=public",
-      OIDC_ISSUER_URL: idp.issuerUrl,
-      OIDC_CLIENT_ID: CLIENT_ID,
-      OIDC_CLIENT_SECRET: "",
-      // OIDC_ALLOW_INSECURE intentionally absent.
-      PUBLIC_URL: "http://localhost:8080",
-      LOG_LEVEL: "silent",
-    });
-    const service = createOidcService(cfg, pino({ level: "silent" }));
+    const env = { DATABASE_URL: testDatabaseUrl(process.env), OIDC_ISSUER_URL: idp.issuerUrl,
+      OIDC_CLIENT_ID: CLIENT_ID, PUBLIC_URL: "http://localhost:8080" };
+    expect(() => loadConfig(env)).toThrow(/OIDC_ISSUER_URL/);
+    // Also verify the client independently of startup validation.
+    const cfg = loadConfig({ ...env, OIDC_ALLOW_INSECURE: "true" });
+    const service = createOidcService({ ...cfg, oidcAllowInsecure: false }, pino({ level: "silent" }));
     await expect(service.beginLogin()).rejects.toThrow(/https/i);
   });
 });

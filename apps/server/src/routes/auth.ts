@@ -31,7 +31,8 @@ export async function authRoutes(
   const entries = providers(config).map(p => ({...p,directoryKind:deps.directories?.clients.get(p.oidcIssuerUrl)?.kind}));
   const registry = createOidcRegistry(entries.map(p => ({id:p.id, kind:"generic", config:p})), logger);
   const service = (id: string) => id === "default" && deps.oidc ? deps.oidc : registry.get(id);
-  const linkCallback = linkRoutes(app,deps,service);
+  const linkCallback = entries.length ? linkRoutes(app,deps,service) : undefined;
+  if (!entries.length) app.get("/api/providers", async () => ({ providers: [] }));
   const revisions = policyRevisions(config);
   const strictRateLimit = { max: config.rateLimitStrictMax };
 
@@ -92,7 +93,7 @@ export async function authRoutes(
         throw new ApiError("AUTH_FAILED", "OIDC token validation failed", 403);
       }
 
-      if (flow.link) return linkCallback(req,reply,flow,claims);
+      if (flow.link) return linkCallback!(req,reply,flow,claims);
       const revision = policyRevision(selected.linkOnly ? entries[0]! : selected);
       const secondary = selected.linkOnly ? await alternateLogin(db,deps.directories,claims,config.oidcIssuerUrl,revision) : undefined;
       const outcome = secondary ?? await directoryLogin(db, claims, {

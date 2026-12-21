@@ -10,8 +10,8 @@ const schema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
 
   PUBLIC_URL: z.string().url().default("http://localhost:8080"),
-  OIDC_ISSUER_URL: z.string().url(),
-  OIDC_CLIENT_ID: z.string().min(1),
+  OIDC_ISSUER_URL: z.union([z.literal(""),z.string().url()]).default(""),
+  OIDC_CLIENT_ID: z.string().trim().default(""),
   // Empty (default) => public client using PKCE; set a value for
   // confidential clients. Never committed anywhere.
   OIDC_CLIENT_SECRET: z.string().default(""), // empty => public client (PKCE)
@@ -42,7 +42,7 @@ const schema = z.object({
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
   RATE_LIMIT_GLOBAL_MAX: z.coerce.number().int().positive().default(100),
   RATE_LIMIT_STRICT_MAX: z.coerce.number().int().positive().default(20),
-  SUBSCRIPTION_KEY_HEX: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
+  SUBSCRIPTION_KEY_HEX: z.preprocess(v => v === "" ? undefined : v, z.string().regex(/^[0-9a-fA-F]{64}$/).optional()),
   BODY_LIMIT_BYTES: z.coerce.number().int().positive().default(262144),
 });
 
@@ -51,7 +51,10 @@ const schema = z.object({
  * names stay UPPER_SNAKE; loadConfig maps them once, here.
  */
 import {loadProfiles, type Profile} from "./services/xui-policy.js";
+export const LOCAL_ISSUER = "urn:portal:local";
+export const LOCAL_REVISION = "local-admin-v1";
 export interface AppConfig {
+  databaseOidcRevision?: number;
   xuiProfiles?: Profile[];
   nodeEnv: "development" | "test" | "production";
   port: number;
@@ -104,10 +107,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     out[toCamelKey(key)] = value;
   }
   const cfg = out as unknown as AppConfig;
+  if (!!cfg.oidcIssuerUrl !== !!cfg.oidcClientId || (!cfg.oidcIssuerUrl && cfg.oidcClientSecret))
+    throw new Error("Set both OIDC_ISSUER_URL and OIDC_CLIENT_ID or neither");
+  if (cfg.oidcIssuerUrl) {
+    const u = new URL(cfg.oidcIssuerUrl);
+    if (u.username || u.password || u.search || u.hash ||
+        (u.protocol !== "https:" && !(cfg.oidcAllowInsecure && u.protocol === "http:" && ["127.0.0.1", "localhost"].includes(u.hostname))))
+      throw new Error("Invalid OIDC_ISSUER_URL");
+  }
   try {
     const entries = providerSchema.parse(JSON.parse(env.OIDC_EXTRA_PROVIDERS ?? "[]"));
     const ids = new Set(["default"]);
-    const issuers = new Set([new URL(cfg.oidcIssuerUrl).href]);
+    const issuers = new Set(cfg.oidcIssuerUrl ? [new URL(cfg.oidcIssuerUrl).href] : []);
+    if (!cfg.oidcIssuerUrl && entries.length) throw new Error();
     if (cfg.nodeEnv === "production" && cfg.oidcAllowInsecure) throw new Error();
     cfg.extraProviders = entries.map(entry => {
       const url = new URL(entry.issuer);
@@ -146,6 +158,7 @@ export type ProviderConfig = Pick<AppConfig, "oidcIssuerUrl" | "oidcClientId" | 
   "oidcScopes" | "oidcGroupsClaim" | "publicUrl" | "oidcAllowInsecure" | "vpnAllowedGroups" | "groupRoleMap"> & {id:string; linkOnly?:boolean};
 
 export function providers(cfg: AppConfig): ProviderConfig[] {
+  if (!cfg.oidcIssuerUrl) return [];
   const {oidcIssuerUrl, oidcClientId, oidcClientSecret, oidcScopes, oidcGroupsClaim,
     publicUrl, oidcAllowInsecure, vpnAllowedGroups, groupRoleMap} = cfg;
   return [{id:"default", oidcIssuerUrl, oidcClientId, oidcClientSecret, oidcScopes, oidcGroupsClaim,

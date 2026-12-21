@@ -23,7 +23,7 @@ Vitest · Docker Compose. Rationale and alternatives:
 pnpm install
 pnpm --filter server db:generate
 # For standalone development, export DATABASE_URL for a dedicated local PostgreSQL 16
-# and set PUBLIC_URL, OIDC_ISSUER_URL and OIDC_CLIENT_ID in the shell.
+# and set PUBLIC_URL. Set BOOTSTRAP_ADMIN_PASSWORD for first local admin login.
 pnpm db:migrate
 pnpm --filter server dev        # http://localhost:8080/healthz
 pnpm --filter server test:unit  # no database needed
@@ -36,7 +36,7 @@ bash scripts/test-wsl.sh
 ```bash
 # First run only: copy .env.example to .env if it does not exist.
 # Set distinct POSTGRES_PASSWORD, MIGRATOR_PASSWORD, RUNTIME_PASSWORD.
-# Configure PUBLIC_URL, OIDC and access policy. Read docs/security-hardening.md before upgrade.
+# Configure PUBLIC_URL and bootstrap admin or OIDC. Read docs/coolify.md and docs/security-hardening.md before upgrade.
 docker compose config --quiet
 docker compose up -d --build --wait
 curl -fsS http://127.0.0.1:8080/healthz

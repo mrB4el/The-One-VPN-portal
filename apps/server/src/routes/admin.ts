@@ -1,6 +1,7 @@
 import { retryCandidate, retryJob } from "../services/job-retry.js";
 import { MAX_ATTEMPTS } from "../workers/lease.js";
 import { securityRoutes } from "./security.js";
+import { setupRoutes } from "./setup.js";
 import { idpRoutes } from "./idp.js";
 import { brandingRoutes } from "./branding.js";
 import { xuiRoutes } from "./xui.js";
@@ -70,6 +71,7 @@ export async function adminRoutes(
   xuiRoutes(app,deps,sessionGuard);
   brandingRoutes(app, deps, sessionGuard);
   securityRoutes(app, deps, sessionGuard);
+  setupRoutes(app, deps, sessionGuard);
   idpRoutes(app, deps, sessionGuard);
   const roleGuard = makeRoleGuard(["OPERATOR", "ADMIN"]);
   const csrfGuard = makeCsrfGuard();

@@ -1,6 +1,6 @@
 import { directoryFields, directoryVeto } from "./directory-status.js";
 import type { PrismaClient } from "@prisma/client";
-import { type AppConfig, providers, parseCsvList, parseRoleMap } from "../config.js";
+import { LOCAL_ISSUER, LOCAL_REVISION, type AppConfig, providers, parseCsvList, parseRoleMap } from "../config.js";
 import { evaluateAccess, policyRevision, resolveRole } from "./policy.js";
 import { enqueueSuspensions } from "./outbox.js";
 import { recordAudit } from "./audit.js";
@@ -15,7 +15,7 @@ export async function refreshPolicies(db: PrismaClient, cfg: AppConfig) {
 
   // Provenance sweep (REVIEW-003 №2): sessions issued through a secondary
   // provider do not survive a rotation or removal of that provider.
-  const sources = new Map(providers(cfg).map(p => [p.oidcIssuerUrl, policyRevision(p)]));
+  const sources = new Map(providers(cfg).map(p => [p.oidcIssuerUrl, policyRevision(p)])).set(LOCAL_ISSUER, LOCAL_REVISION);
   const sourced = await db.session.findMany({
     where: { sourceRevision: { not: null } },
     select: { id: true, sourceIssuer: true, sourceRevision: true },
@@ -26,7 +26,7 @@ export async function refreshPolicies(db: PrismaClient, cfg: AppConfig) {
   let after = 0;
   for (;;) {
     const page = await db.user.findMany({
-      where: { id: { gt: after }, enabledByPolicy: true },
+      where: { id: { gt: after }, issuer: { not: LOCAL_ISSUER }, enabledByPolicy: true },
       select: {id: true, issuer: true, policyRevision: true}, take: 100, orderBy: {id: "asc"},
     });
     if (!page.length) return;

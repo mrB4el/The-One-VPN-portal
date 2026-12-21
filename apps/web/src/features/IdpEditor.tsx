@@ -1,3 +1,4 @@
+import { OidcSetup } from "./OidcSetup";
 import { useState } from "react";
 import { ApiClientError, request } from "../api";
 import { useUI } from "../ui";
@@ -44,6 +45,7 @@ export function IdpEditor({ busy, lock }: { busy: boolean; lock: (busy: boolean)
   if (failure) return <p role="alert">{error(failure)}</p>;
   if (!data) return <p role="status">{t("loading")}</p>;
   return <section className="idp-editor">
+    <OidcSetup busy={busy || !!pending} lock={lock} />
     <p className="muted">{t("idp_scope")}</p>
     {saved && <p className="notice" role="status">{t("idp_saved")} · {saved}</p>}
     {problem && <p role="alert">{problem}</p>}

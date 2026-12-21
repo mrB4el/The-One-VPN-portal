@@ -597,3 +597,10 @@ it('C3 publishes after preview, shows conflict alert and keeps draft',async()=>{
  expect(host.querySelector('[role=alert]')?.textContent).toContain('Версия изменилась');
  expect(host.querySelector('output')).toBeTruthy();
 });
+it('offers local admin login without a provider', async () => {
+  vi.stubGlobal('fetch', async (url: string) => url.endsWith('/api/providers')
+    ? Response.json({providers:[]}) : Response.json({}, {status:401}));
+  await click('Обновить');
+  expect(host.querySelector<HTMLInputElement>('input[name=username]')?.value).toBe('admin');
+  expect(host.querySelector('input[type=password]')).toBeTruthy();
+});

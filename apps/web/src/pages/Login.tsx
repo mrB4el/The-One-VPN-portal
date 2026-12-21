@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { ArrowRight, KeyRound } from "lucide-react";
-import { loginUrl } from "../api";
+import { loginUrl, request } from "../api";
 import { providers } from "../features/portal";
 import { useResource } from "../features/useResource";
 import { useUI } from "../ui";
 
 export function LoginPage({ changed }: { changed: boolean }) {
   const { t, error } = useUI();
+  const [busy, lock] = useState(false);
+  const [failed, fail] = useState(false);
   const [revision, retry] = useState(0);
   const { data, failure } = useResource(providers, revision);
   return (
@@ -41,6 +43,27 @@ export function LoginPage({ changed }: { changed: boolean }) {
         ) : (
           <p role="alert">{t("noProviders")}</p>
         )}
+        <details className="local-login" open={data?.providers?.length === 0}>
+          <summary>{t("localLogin")}</summary>
+          <form method="post" onSubmit={async event => {
+            event.preventDefault();
+            if (busy) return;
+            const form = event.currentTarget;
+            const body = JSON.stringify(Object.fromEntries(new FormData(form)));
+            form.reset();
+            lock(true); fail(false);
+            try {
+              await request("/auth/local", { method: "POST", body });
+              location.hash = "/admin";
+              location.reload();
+            } catch { fail(true); lock(false); }
+          }}>
+            <input name="username" aria-label="admin" autoComplete="username" value="admin" readOnly />
+            <label>{t("localPassword")}<input type="password" name="password" autoComplete="current-password" maxLength={256} required /></label>
+            {failed && <p role="alert">{t("localDenied")}</p>}
+            <button type="submit" className="btn primary" disabled={busy}>{t("localLogin")}</button>
+          </form>
+        </details>
       </section>
     </main>
   );

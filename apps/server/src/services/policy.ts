@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { providers, type ProviderConfig, type AppConfig } from "../config.js";
+import { LOCAL_ISSUER, LOCAL_REVISION, providers, type ProviderConfig, type AppConfig } from "../config.js";
 import type { Role } from "../types.js";
 
 export type PolicyReason =
@@ -67,7 +67,7 @@ export function resolveRole(
 export function policyRevisions(cfg: AppConfig) {
   // Every provider — including linkOnly secondaries — so sessions with
   // provenance (REVIEW-003 №2) can be validated against their source.
-  return new Map(providers(cfg).map(p => [p.oidcIssuerUrl, policyRevision(p)]));
+  return new Map(providers(cfg).map(p => [p.oidcIssuerUrl, policyRevision(p)])).set(LOCAL_ISSUER, LOCAL_REVISION);
 }
 
 export function policyRevision(cfg: AppConfig | ProviderConfig): string {
