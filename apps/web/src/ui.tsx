@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { version } from "../package.json";
 import { LogOut, Sun, Moon, Monitor, Palette, ChevronDown } from "lucide-react";
 import i18next from "i18next";
 import { ApiClientError, type MeUser } from "./api";
@@ -223,6 +224,7 @@ export function Shell({
         </header>
         {children}
         <footer>
+          <span>v{version}</span>
           <span>{brand.organizationName || brand.productName}</span>
           {brand.supportUrl && (
             <a href={brand.supportUrl} rel="noreferrer" target="_blank">

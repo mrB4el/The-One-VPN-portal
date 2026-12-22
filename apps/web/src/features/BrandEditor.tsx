@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Download, Eye, Rocket, RotateCcw } from "lucide-react";
-import { accentWarnings, publishPayload, validate } from "../branding";
+import { readableAccent, accentWarnings, publishPayload, validate } from "../branding";
 import { readPixels, pixelUrl, type Asset, type Pixels } from "../branding/assets";
 import { ApiClientError, publishBranding } from "../api";
 import { useUI } from "../ui";
@@ -180,6 +180,14 @@ function Editor({ brand, t }: Pick<ReturnType<typeof useUI>, "brand" | "t">) {
           />
           {result?.warnings.dark && <small id="dark-contrast" role="alert" className="error-text">{t("c_darkContrast")}</small>}
         </label>
+        {result && !result.publishable && <button type="button" className="btn" disabled={disabled} onClick={e => {
+          const form = e.currentTarget.form!;
+          for (const mode of ["light", "dark"] as const) {
+            const input = form.elements.namedItem(mode) as HTMLInputElement;
+            if (result.warnings[mode]) input.value = readableAccent(input.value, mode);
+          }
+          preview(form);
+        }}>{t("c_fixContrast")}</button>}
         <small>{t("c_themeHelp")}</small>
         {(["logoRgba", "iconRgba"] as const).map(asset => (
           <div className="brand-asset" key={asset}>

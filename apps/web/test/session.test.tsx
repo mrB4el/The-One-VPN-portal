@@ -602,8 +602,9 @@ it('previews both accents with specific warnings, but only exports readable pale
   await click('Предпросмотр');
   expect(host.textContent).toContain('темнее');
   expect(host.textContent).not.toContain('светлее');
-  field('light').value = '#003322';
-  await click('Предпросмотр');
+  await click('Исправить контраст');
+  expect(field('dark').value).toBe('#99eeff');
+  expect(field('light').value).not.toBe('#ffffff');
   expect(host.querySelector('[role=alert]')).toBeNull();
   expect(host.textContent).toContain('Опубликовать');
   expect(host.textContent).toContain('Скачать config.json');
@@ -629,6 +630,13 @@ it('C3 publishes after preview, shows conflict alert and keeps draft',async()=>{
  expect(JSON.parse(String(calls[0].body))).toMatchObject({revision:7,settings:{productName:'The One VPN',supportUrl:'https://help.example.org/',instructionsUrl:'https://docs.example.org/',light:'#003322'}});
  expect(host.querySelector('[role=alert]')?.textContent).toContain('Версия изменилась');
  expect(host.querySelector('output')).toBeTruthy();
+});
+it('shows the build version and local password form in security',async()=>{
+  vi.stubGlobal('fetch',async()=>Response.json({revision:1,limitSeconds:null,serverSeconds:3600,effectiveSeconds:3600}));
+  await act(async()=>root.render(<Shell area="admin" brand={defaultBrand} signOut={async()=>{}}><AdminPage manage onSignOut={async()=>{}}/></Shell>));
+  await click('Безопасность');
+  expect(host.querySelector('footer')?.textContent).toMatch(/v\d+\.\d+\.\d+/);
+  expect(host.querySelectorAll('input[type=password]')).toHaveLength(3);
 });
 it('offers local admin login without a provider', async () => {
   vi.stubGlobal('fetch', async (url: string) => url.endsWith('/api/providers')

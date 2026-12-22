@@ -35,7 +35,7 @@ export async function createSession(
   db: PrismaClient,
   userId: number,
   ttlSeconds: number,
-  login?: { provider?: import("../config.js").ProviderConfig; config?:import("../config.js").AppConfig; revision: string; sourceRevision?: string; created: boolean; matchedGroup: string | null; alternate?: {issuer:string;subject:string;directoryObjectId:string} },
+  login?: { verifiedHash?: string; provider?: import("../config.js").ProviderConfig; config?:import("../config.js").AppConfig; revision: string; sourceRevision?: string; created: boolean; matchedGroup: string | null; alternate?: {issuer:string;subject:string;directoryObjectId:string} },
 ): Promise<CreatedSession> {
   const id = randomUUID();
   const csrfToken = randomBytes(32).toString("hex");
@@ -47,6 +47,9 @@ export async function createSession(
       (EligibilityFields & {policyRevision: string | null;issuer: string;lastSeenAt: Date | null})[]
     >`SELECT "lastSeenAt", "policyRevision", "issuer", "enabledByPolicy", "adminBlocked", "status" FROM "User" WHERE id = ${userId} FOR UPDATE`;
 
+    // A concurrent password change may have revoked sessions since authentication.
+    if (login?.verifiedHash && !await tx.portalSetup.count({ where: { id: 1, passwordHash: login.verifiedHash } }))
+      throw new ApiError("FORBIDDEN", "Login failed", 403);
     if (login?.provider) await requireLogin(tx, login.provider, true);
     // Serialize issuance with policy changes, including logins already in flight.
     const [policy] = await tx.$queryRaw<{ limitSeconds: number | null }[]>`

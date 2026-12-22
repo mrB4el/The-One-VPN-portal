@@ -4,6 +4,8 @@ import { expect, it } from "vitest";
 import pino from "pino";
 import { buildApp } from "../../src/app.js";
 import { adminIdentity, runtimeConfig, setupAdmin } from "../../src/services/setup.js";
+import { createSession } from "../../src/services/session.js";
+import { LOCAL_REVISION } from "../../src/config.js";
 import { refreshPolicies } from "../../src/services/policy-refresh.js";
 import { testDatabaseUrl } from "../database.js";
 
@@ -58,6 +60,22 @@ it("locks until initialized, preserves password and protects OIDC configuration"
     try { expect((await other.inject(post)).statusCode).toBe(403); } finally { await other.close(); }
     expect((await app.inject({ ...post, payload: { settings: { ...settings, clientId: "other" }, revision: 1 } })).statusCode).toBe(200);
     expect((await runtimeConfig(db, env)).oidcClientSecret).toBe("");
+    const nextPassword = randomBytes(24).toString("hex");
+    const rotate = { method: "POST" as const, url: "/api/admin/password", headers,
+      payload: { currentPassword: password, newPassword: nextPassword } };
+    expect((await app.inject({ ...rotate, headers: {cookie} })).statusCode).toBe(403);
+    expect((await app.inject({ ...rotate, payload: {...rotate.payload,currentPassword:"bad"} })).statusCode).toBe(403);
+    const old = await db.portalSetup.findUniqueOrThrow({where:{id:1}});
+    const user = await db.user.findFirstOrThrow({where:adminIdentity});
+    expect((await app.inject(rotate)).statusCode).toBe(204);
+    // An in-flight login already verified the former hash, but has not acquired the user lock yet.
+    await expect(createSession(db,user.id,60,{verifiedHash:old.passwordHash!,revision:LOCAL_REVISION,
+      created:false,matchedGroup:null})).rejects.toMatchObject({httpStatus:403});
+    expect(await db.session.count({where:{userId:user.id}})).toBe(0);
+    expect((await app.inject({url:"/api/me",headers})).statusCode).toBe(401);
+    await setupAdmin(db,password);
+    expect((await login(password)).statusCode).toBe(403);
+    expect((await login(nextPassword)).statusCode).toBe(200);
   } finally {
     await app.close();
     await reset();

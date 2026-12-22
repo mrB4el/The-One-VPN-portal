@@ -4,9 +4,9 @@
 > can pick up the work cold, without re-deriving context. Keep the "Current state"
 > snapshot at the top accurate; move finished items from *Open issues* into *Done*.
 
-- **Last updated:** 2026-12-21 (UTC+7)
+- **Last updated:** 2026-12-22 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** 1.1.0 candidate based on `f3b0c2b`; local admin and optional primary OIDC.
+- **Commit status:** 1.1.2 local candidate on `develop`, based on `b9f0138`. Published baseline v1.1.1.
 
 ---
 
@@ -50,11 +50,11 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | Managed 3X-UI | [B2.9 ADMIN editor](../environment.md#managed-3x-ui-profiles-strict) with pinned server profiles, C2.2 explicit ADMIN assignment requests, B2.10 group assignment + opt-in watcher, B2.11 local reservations only, B2.12 Strict refusal, B2.13 split tests. No active device rotation, provisioning or selective termination. |
 | 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8 [selective revocation](#8-3x-ui-adapter-research) **FAILED** via `enable:false`; B2.14 [delete measured](#8-3x-ui-adapter-research): delete kills the target stream ~1 s and denies reconnect, add does not restart Xray, but delete still triggers one delayed global restart and requires an admin-scope token (node-sync cannot delete). No production dispatch. |
 | `oidc.test.ts` | ✅ two signed issuers, missing JWKS, pause/resume; bad-signature case now rejected (§4.1 resolved) |
-| Full Vitest | Server **265/265** (23 files, disposable PostgreSQL, 2026-12-20); web **40/40** (4 files, 2026-12-20) |
+| Full Vitest | 1.1.2 candidate: server 278/278 (24 files, disposable PostgreSQL), web 44/44; typecheck and builds passed. |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-20: **SMOKE OK**, migrations **10/10**, legacy data preserved, runtime session policy, branding, IdP, link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | C2 complete locally: Edge 1360/375, [browser acceptance](../../README.md#c2-browser-acceptance-windows), real API, disposable PG, simulated issuer and panel. Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
-| Git | `develop` at `d330505`; C through C2.2 committed; C2.3–5 and C3.1–3 unstaged |
+| Git | v1.1.1 on main; local 1.1.2 candidate on develop. No 1.2.0 changes. |
 
 ---
 
@@ -219,6 +219,8 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-22 — 1.1.2 local checkpoint**: brand contrast auto-fix, build version, local admin password change with CSRF, current password, audit and session revocation. Tested old login proof after rotation, Docker runtime grants, relogin and same-volume redeploy. No migration. No production change. Next: release decision, then 1.2.0 panel management and diagnostics.
 
 - **2026-12-21 — 1.1.0**: local admin with one-time scrypt bootstrap, optional OIDC editor, encrypted client secret, env precedence. Restart API and worker together. Disposable PostgreSQL 278/278, web 42/42, typecheck/build, standalone Coolify smoke and legacy upgrade passed. No live IdP used.
 

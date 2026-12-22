@@ -70,6 +70,15 @@ export function accentWarnings(light: unknown, dark: unknown) {
     dark: luminance(dark) / luminance("#142528") < 4.5,
   };
 }
+export function readableAccent(hex: string, mode: "light" | "dark") {
+  const target = mode === "light" ? 0 : 255;
+  const rgb = [1,3,5].map(i => parseInt(hex.slice(i,i+2),16));
+  for (let step = 0; step <= 255; step++) {
+    const color = "#" + rgb.map(c => Math.round(c + (target-c)*step/255).toString(16).padStart(2,"0")).join("");
+    if (!accentWarnings(color,color)[mode]) return color;
+  }
+  return hex;
+}
 const layouts = {
   login: ["centered", "compact", "split"],
   user: ["minimal", "compact", "dashboard"],

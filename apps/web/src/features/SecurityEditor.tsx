@@ -8,6 +8,32 @@ type Policy = Change & { serverSeconds: number; effectiveSeconds: number };
 const path = "/api/admin/security";
 const load = () => request(path) as Promise<Policy>;
 
+function LocalPassword({busy,lock}: {busy:boolean;lock:(value:boolean)=>void}) {
+  const {t} = useUI();
+  const [problem, fail] = useState<string>();
+  return <form method="post" onSubmit={async e => {
+    e.preventDefault();
+    if (busy) return;
+    const form = e.currentTarget;
+    const fields = new FormData(form);
+    const newPassword = fields.get("newPassword");
+    if (fields.get("confirm") !== newPassword) return fail(t("pw_match"));
+    const body = JSON.stringify({currentPassword:fields.get("currentPassword"),newPassword});
+    form.reset(); fail(undefined); lock(true);
+    try {
+      await request("/api/admin/password", {method:"POST",body}, true);
+      location.reload();
+    } catch { fail(t("pw_error")); lock(false); }
+  }}>
+    <h3>{t("pw_title")}</h3>
+    <label>{t("pw_current")}<input type="password" name="currentPassword" autoComplete="current-password" required maxLength={256}/></label>
+    <label>{t("pw_new")}<input type="password" name="newPassword" autoComplete="new-password" required minLength={16} maxLength={256}/></label>
+    <label>{t("pw_confirm")}<input type="password" name="confirm" autoComplete="new-password" required minLength={16} maxLength={256}/></label>
+    {problem && <p role="alert">{problem}</p>}
+    <button className="btn" disabled={busy}>{t("pw_save")}</button>
+  </form>;
+}
+
 export function SecurityEditor({ busy, lock }: { busy: boolean; lock: (busy: boolean) => void }) {
   const { t, error } = useUI();
   const [version, reload] = useState(0);
@@ -37,6 +63,7 @@ export function SecurityEditor({ busy, lock }: { busy: boolean; lock: (busy: boo
     review({ revision: data.revision, limitSeconds });
   }
   return <section className="card idp-editor">
+    <LocalPassword busy={busy} lock={lock} />
     <h3>{t("sec_title")}</h3>
     <p>{t("sec_scope")}</p>
     <dl>

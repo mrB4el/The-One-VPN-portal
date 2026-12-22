@@ -13,6 +13,12 @@ function derive(password: string, salt: string) {
   });
 }
 
+export async function passwordDigest(password: string) {
+  const salt = randomBytes(16).toString("hex");
+  const key = await derive(password, salt);
+  return `s1:${salt}:${key.toString("hex")}`;
+}
+
 export async function setupAdmin(db: PrismaClient, password?: string) {
   await db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('portal.bootstrap.admin'))`;
@@ -27,10 +33,8 @@ export async function setupAdmin(db: PrismaClient, password?: string) {
   const row = await db.portalSetup.findUniqueOrThrow(singleton);
   if (row.passwordHash) return true;
   if (!password || password.trim().length < 16 || password.length > 256 || /^set /i.test(password)) return false;
-  const salt = randomBytes(16).toString("hex");
-  const key = await derive(password, salt);
   await db.portalSetup.updateMany({ where: { id: 1, passwordHash: null },
-    data: { passwordHash: `s1:${salt}:${key.toString("hex")}` } });
+    data: { passwordHash: await passwordDigest(password) } });
   return true;
 }
 
@@ -38,7 +42,8 @@ export async function authenticate(db: PrismaClient, password: string) {
   const { passwordHash } = await db.portalSetup.findUniqueOrThrow(singleton);
   const m = /^s1:([a-f0-9]{32}):([a-f0-9]{64})$/.exec(passwordHash ?? "");
   if (!m || !timingSafeEqual(await derive(password, m[1]!), Buffer.from(m[2]!, "hex"))) return null;
-  return db.user.findFirst({ where: { ...adminIdentity, role: "ADMIN", policyRevision: LOCAL_REVISION }, select: { id: true } });
+  const user = await db.user.findFirst({ where: { ...adminIdentity, role: "ADMIN", policyRevision: LOCAL_REVISION }, select: { id: true } });
+  return user && { id: user.id, passwordHash };
 }
 
 export const settingsSchema = z.object({

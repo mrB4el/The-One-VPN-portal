@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-22
+
+### Added
+- Security: change the local admin password using the current password. All local admin sessions end on success. Bootstrap credentials do not override the new password.
+- Portal appearance: preview low-contrast accents, see per-color guidance and correct contrast in one click before publishing or exporting.
+- The footer displays the web build version. Upgrade all three images together; no database migration required.
+
 ## [1.1.1] - 2026-12-22
 
 ### Fixed

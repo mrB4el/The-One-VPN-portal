@@ -16,6 +16,7 @@ const REDACT_PATHS = [
   "*.clientSecret",
   "*.client_secret",
   "*.password",
+  "*.currentPassword", "*.newPassword", "*.passwordHash", "*.verifiedHash",
   "*.secret",
   "*.token",
   "*.accessToken",

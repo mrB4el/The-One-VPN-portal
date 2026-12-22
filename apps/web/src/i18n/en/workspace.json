@@ -105,5 +105,13 @@
   "c_invalid": "Check the name, HTTPS links and plain text.",
   "c_lightContrast": "Choose a darker accent. Publishing requires at least 4.5:1 contrast on the light background.",
   "c_darkContrast": "Choose a lighter accent. Publishing requires at least 4.5:1 contrast on the dark background.",
+  "c_fixContrast": "Fix contrast",
+  "pw_title": "Local administrator password",
+  "pw_current": "Current password",
+  "pw_new": "New password (16–256 characters)",
+  "pw_confirm": "Confirm new password",
+  "pw_save": "Change password and sign out everywhere",
+  "pw_match": "Passwords do not match",
+  "pw_error": "Sign in as local admin and check the current password. Choose a different new password.",
   "c_themeHelp": "Colors apply to the employee dashboard. Saved user preferences take precedence."
 }

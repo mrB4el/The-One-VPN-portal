@@ -90,8 +90,13 @@ const saved = await post(path,{revision:0,clientSecret,settings:{issuer:'https:/
 if (!saved.ok) throw Error('save '+saved.status);
 const read = await (await fetch(base+path,{headers})).json();
 if (!read.pending || !read.hasSecret || JSON.stringify(read).includes(clientSecret)) throw Error('settings read');
+const newPassword = randomBytes(24).toString('hex');
+const changed = await post('/api/admin/password',{currentPassword:process.env.BOOTSTRAP_ADMIN_PASSWORD,newPassword});
+if (changed.status !== 204) throw Error('password change '+changed.status);
+if ((await fetch(base+'/api/me',{headers})).status !== 401) throw Error('stale session');
+if (!(await post('/auth/local',{username:'admin',password:newPassword})).ok) throw Error('new login');
 """)
-    print('Local admin and confidential OIDC setup OK', flush=True)
+    print('Local admin, password rotation, session revocation and confidential OIDC setup OK', flush=True)
     assert 'ok' in fetch('/healthz').lower()
     for path, code in [('/api/me',401),('/auth/callback',404),('/assets/missing.js',404)]:
         result = dc('exec','-T','web','wget','-SO-','http://127.0.0.1:8080'+path,check=False)
