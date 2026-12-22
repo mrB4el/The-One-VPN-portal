@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Download, Eye, Rocket, RotateCcw } from "lucide-react";
-import { publishPayload, validate } from "../branding";
+import { accentWarnings, publishPayload, validate } from "../branding";
 import { readPixels, pixelUrl, type Asset, type Pixels } from "../branding/assets";
 import { ApiClientError, publishBranding } from "../api";
 import { useUI } from "../ui";
@@ -16,14 +16,14 @@ function Editor({ brand, t }: Pick<ReturnType<typeof useUI>, "brand" | "t">) {
   const [assetError, warn] = useState(false);
   const [reading, loading] = useState(false);
   const [result, set] = useState<{
-    json: string;
+    warnings: ReturnType<typeof accentWarnings>;
     name: string;
     company: string;
     light: string;
     dark: string;
     notes: string[];
     logo?: string;
-    settings: ReturnType<typeof publishPayload>;
+    publishable?: { json: string; settings: ReturnType<typeof publishPayload> };
   }>();
   const [invalid, fail] = useState(false);
   const [confirm, ask] = useState(false);
@@ -57,9 +57,12 @@ function Editor({ brand, t }: Pick<ReturnType<typeof useUI>, "brand" | "t">) {
     const read = (k: string) => String(fields.get(k) ?? "").trim();
     const light = read("light"),
       dark = read("dark");
-    const custom =
+    const warnings = accentWarnings(light, dark);
+    const readable = !warnings.light && !warnings.dark;
+    // Keep unreadable colors in the sample only, not in the validated config.
+    const custom = readable && (
       light !== (current?.light ?? "#006e61") ||
-      dark !== (current?.dark ?? "#69ddc2");
+      dark !== (current?.dark ?? "#69ddc2"));
     // Never overwrite another area's palette when cloning the employee theme.
     let theme = "portal-user";
     for (let n = 1; Object.hasOwn(brand.themes, theme); n++) {
@@ -87,8 +90,8 @@ function Editor({ brand, t }: Pick<ReturnType<typeof useUI>, "brand" | "t">) {
       if (new TextEncoder().encode(json).length > 32768) throw Error();
       const safe = validate(JSON.parse(json));
       set({
-        json,
-        settings: publishPayload({ ...safe, pixels }, light, dark),
+        warnings,
+        publishable: readable ? { json, settings: publishPayload({ ...safe, pixels }, light, dark) } : undefined,
         logo: pixels.logoRgba ? pixelUrl(pixels.logoRgba, "logoRgba") : brand.fileLogo ?? (brand.pixels?.logoRgba ? undefined : brand.logo),
         name: safe.productName,
         company: safe.organizationName,
@@ -101,9 +104,9 @@ function Editor({ brand, t }: Pick<ReturnType<typeof useUI>, "brand" | "t">) {
     }
   }
   function download() {
-    if (!result) return;
+    if (!result?.publishable) return;
     const url = URL.createObjectURL(
-      new Blob([result.json], { type: "application/json" }),
+      new Blob([result.publishable.json], { type: "application/json" }),
     );
     const a = document.createElement("a");
     a.download = "config.json";
@@ -112,13 +115,13 @@ function Editor({ brand, t }: Pick<ReturnType<typeof useUI>, "brand" | "t">) {
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
   async function save(reset: boolean) {
-    if (!result || disabled || brand.revision === undefined) return;
+    if (!result?.publishable || disabled || brand.revision === undefined) return;
     lock(true);
     failOp(undefined);
     ask(false);
     try {
       // CAS against the exact revision used to populate this editor, never a later GET.
-      const next = await publishBranding(brand.revision, reset ? null : result.settings);
+      const next = await publishBranding(brand.revision, reset ? null : result.publishable.settings);
       if (next?.revision !== brand.revision + 1) throw Error();
       done(t(reset ? "c_restored" : "c_published", { revision: String(next.revision) }));
     } catch (e) {
@@ -160,16 +163,22 @@ function Editor({ brand, t }: Pick<ReturnType<typeof useUI>, "brand" | "t">) {
           <input
             type="color"
             name="light"
+            aria-invalid={result?.warnings.light}
+            aria-describedby={result?.warnings.light ? "light-contrast" : undefined}
             defaultValue={current?.light ?? "#006e61"}
           />
+          {result?.warnings.light && <small id="light-contrast" role="alert" className="error-text">{t("c_lightContrast")}</small>}
         </label>
         <label>
           {t("c_colorNight")}
           <input
             type="color"
             name="dark"
+            aria-invalid={result?.warnings.dark}
+            aria-describedby={result?.warnings.dark ? "dark-contrast" : undefined}
             defaultValue={current?.dark ?? "#69ddc2"}
           />
+          {result?.warnings.dark && <small id="dark-contrast" role="alert" className="error-text">{t("c_darkContrast")}</small>}
         </label>
         <small>{t("c_themeHelp")}</small>
         {(["logoRgba", "iconRgba"] as const).map(asset => (
@@ -225,7 +234,7 @@ function Editor({ brand, t }: Pick<ReturnType<typeof useUI>, "brand" | "t">) {
               </span>
             ))}
           </output>
-          <div className="toolbar">
+          {result.publishable && <div className="toolbar">
           <button className="btn" onClick={download}>
             <Download size={16} />
             {t("c_save")}
@@ -238,7 +247,7 @@ function Editor({ brand, t }: Pick<ReturnType<typeof useUI>, "brand" | "t">) {
             <RotateCcw size={16} />
             {t("c_resetFile")}
           </button>
-          </div>
+          </div>}
         </>
       )}
       {error && <p role="alert">{error}</p>}

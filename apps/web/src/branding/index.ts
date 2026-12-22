@@ -64,6 +64,12 @@ function luminance(value: unknown) {
     .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
   return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
 }
+export function accentWarnings(light: unknown, dark: unknown) {
+  return {
+    light: luminance("#f3f6f6") / luminance(light) < 4.5,
+    dark: luminance(dark) / luminance("#142528") < 4.5,
+  };
+}
 const layouts = {
   login: ["centered", "compact", "split"],
   user: ["minimal", "compact", "dashboard"],
@@ -119,10 +125,8 @@ export function validate(raw: unknown): Brand {
         !(id in Object.prototype),
     );
     object(palette, ["light", "dark", "radius"]);
-    check(
-      luminance("#f3f6f6") / luminance(palette.light) >= 4.5 &&
-        luminance(palette.dark) / luminance("#142528") >= 4.5,
-    );
+    const warnings = accentWarnings(palette.light, palette.dark);
+    check(!warnings.light && !warnings.dark);
     const radius = palette.radius;
     check(
       radius === undefined ||

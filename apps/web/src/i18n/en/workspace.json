@@ -102,6 +102,8 @@
   "c_note": "Text above setup steps",
   "c_preview": "Preview",
   "c_save": "Download config.json",
-  "c_invalid": "Check the name, HTTPS links and plain text. Choose a dark accent for light mode and a pale accent for dark mode.",
+  "c_invalid": "Check the name, HTTPS links and plain text.",
+  "c_lightContrast": "Choose a darker accent. Publishing requires at least 4.5:1 contrast on the light background.",
+  "c_darkContrast": "Choose a lighter accent. Publishing requires at least 4.5:1 contrast on the dark background.",
   "c_themeHelp": "Colors apply to the employee dashboard. Saved user preferences take precedence."
 }

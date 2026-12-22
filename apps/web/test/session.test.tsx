@@ -31,6 +31,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  host.remove();
   vi.unstubAllGlobals();vi.restoreAllMocks();
 });
 it('refresh reloads access on the same route', async () => {
@@ -575,6 +576,38 @@ it("C3 previews validated organization settings for ADMIN only", async () => {
   expect(host.querySelector("[role=alert]")).toBeTruthy();
 });
 
+import { BrandEditor } from '../src/features/BrandEditor';
+it('previews both accents with specific warnings, but only exports readable palettes', async () => {
+  await act(async () => root.render(<Shell area="admin" brand={{...defaultBrand,revision:7}} signOut={async()=>{}}><BrandEditor/></Shell>));
+  // Native submit buttons only activate connected forms in jsdom.
+  document.body.append(host);
+  const form = host.querySelector('form')!;
+  const field = (name:string) => form.elements.namedItem(name) as HTMLInputElement;
+  field('productName').value = 'Portal';
+  field('organizationName').value = 'Acme';
+  field('light').value = '#003322';
+  field('dark').value = '#142528';
+  await click('Предпросмотр');
+  const samples = host.querySelectorAll('output span');
+  expect(samples).toHaveLength(2);
+  expect(samples[1].textContent).toContain('PortalAcme');
+  expect(samples[1].style.color).toBe('rgb(20, 37, 40)');
+  expect(field('dark').getAttribute('aria-invalid')).toBe('true');
+  expect(host.textContent).toContain('светлее');
+  expect(host.textContent).not.toContain('Проверьте название');
+  expect(host.textContent).not.toContain('Опубликовать');
+  expect(host.textContent).not.toContain('Скачать config.json');
+  field('light').value = '#ffffff';
+  field('dark').value = '#99eeff';
+  await click('Предпросмотр');
+  expect(host.textContent).toContain('темнее');
+  expect(host.textContent).not.toContain('светлее');
+  field('light').value = '#003322';
+  await click('Предпросмотр');
+  expect(host.querySelector('[role=alert]')).toBeNull();
+  expect(host.textContent).toContain('Опубликовать');
+  expect(host.textContent).toContain('Скачать config.json');
+});
 it('C3 publishes after preview, shows conflict alert and keeps draft',async()=>{
  const calls:RequestInit[]=[];
  vi.stubGlobal('fetch',async(url:string,init:RequestInit)=>{
