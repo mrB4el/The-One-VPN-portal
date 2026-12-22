@@ -93,6 +93,10 @@ it("pins XUI secrets to a unique profile and rejects ambiguous profiles without 
     XUI_PROFILES: JSON.stringify([p]),
   };
   expect(loadConfig(env).xuiProfiles?.map((x) => x.id)).toEqual(["lab"]);
+  const pending = { ...env, XUI_LAB_TOKEN: "", XUI_PROFILES: JSON.stringify([{...p, managedToken:true}]) };
+  expect(loadConfig(pending).xuiProfiles).toEqual([]);
+  expect(loadConfig(pending).xuiTargets?.map(target => target.id)).toEqual(["lab"]);
+  expect(() => loadConfig({...pending, XUI_LAB_TOKEN:env.XUI_LAB_TOKEN})).toThrow(/XUI_PROFILES/);
   for (const change of [
     { XUI_LAB_KEY: env.SUBSCRIPTION_KEY_HEX },
     { XUI_LAB_TOKEN: "" },

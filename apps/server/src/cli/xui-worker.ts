@@ -16,7 +16,7 @@ async function main() {
       const stop = new AbortController();
       process.once("SIGINT", () => stop.abort());
       process.once("SIGTERM", () => stop.abort());
-      if (!config.xuiProfiles?.length) {
+      if (!config.xuiProfiles?.length && !config.xuiTargets?.length) {
         console.log("Worker idle: no XUI_PROFILES configured");
         const { setTimeout } = await import("node:timers/promises");
         while (!stop.signal.aborted) await setTimeout(60000, undefined, { signal: stop.signal }).catch(e => {

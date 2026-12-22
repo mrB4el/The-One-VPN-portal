@@ -86,7 +86,14 @@ function openSecret(key: string | undefined, settings: Settings, secret: string)
   return Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString("utf8");
 }
 
+import { refreshTokens } from "./xui-tokens.js";
 export async function runtimeConfig(db: PrismaClient, env: NodeJS.ProcessEnv = process.env): Promise<AppConfig> {
+  const config = await identityConfig(db, env);
+  await refreshTokens(db, config);
+  return config;
+}
+
+async function identityConfig(db: PrismaClient, env: NodeJS.ProcessEnv): Promise<AppConfig> {
   if (env.OIDC_ISSUER_URL || env.OIDC_CLIENT_ID || env.OIDC_CLIENT_SECRET) return loadConfig(env);
   const row = await db.portalSetup.findUniqueOrThrow(singleton);
   if (!row.settings) return loadConfig(env);

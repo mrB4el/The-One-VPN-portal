@@ -1,4 +1,9 @@
 {
+  "x_connect": "Connect profile",
+  "x_rotateToken": "Rotate token",
+  "x_token": "New 3X-UI API token",
+  "x_verifySave": "Verify and save",
+  "x_pending": "Connect an approved profile to check its inbounds.",
   "x_connected": "Connection verified · eligible VLESS",
   "x_groups": "Configure an allowed OIDC group before enabling access.",
   "x_auth": "Panel rejected the API token.",

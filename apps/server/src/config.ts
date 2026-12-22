@@ -56,6 +56,7 @@ export const LOCAL_REVISION = "local-admin-v1";
 export interface AppConfig {
   databaseOidcRevision?: number;
   xuiProfiles?: Profile[];
+  xuiTargets?: Profile[];
   nodeEnv: "development" | "test" | "production";
   port: number;
   host: string;
@@ -140,7 +141,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   } catch {
     throw new Error("Invalid OIDC_EXTRA_PROVIDERS, secret reference or insecure production OIDC");
   }
-  cfg.xuiProfiles = loadProfiles(env,cfg.subscriptionKeyHex);
+  const profiles = loadProfiles(env,cfg.subscriptionKeyHex);
+  cfg.xuiTargets = profiles.filter(p => p.managedToken);
+  cfg.xuiProfiles = profiles.filter(p => !p.managedToken);
   return cfg;
 }
 

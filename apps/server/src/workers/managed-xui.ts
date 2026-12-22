@@ -32,6 +32,7 @@ export async function runManagedOnce(
   );
 }
 
+import { refreshTokens } from "../services/xui-tokens.js";
 // Opt-in process, not an API timer. Drain the current lease on SIGTERM, then stop.
 export async function watchManaged(
   db: PrismaClient,
@@ -39,9 +40,10 @@ export async function watchManaged(
   signal: AbortSignal,
   report: (id: number, status: string) => void,
 ) {
-  const refs = config.xuiProfiles?.map((p) => `xui:${p.id}`);
-  if (!refs?.length) throw Error("XUI_CONFIG");
+  if (!config.xuiProfiles?.length && !config.xuiTargets?.length) throw Error("XUI_CONFIG");
   while (!signal.aborted) {
+    await refreshTokens(db, config);
+    const refs = config.xuiProfiles?.map(p => `xui:${p.id}`) ?? [];
     const rows = await db.backend.findMany({
       where: { kind: "3xui", enabled: true, credentialsRef: { in: refs } },
       select: { id: true },

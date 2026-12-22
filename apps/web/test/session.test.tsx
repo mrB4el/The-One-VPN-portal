@@ -384,6 +384,27 @@ it("backs up when a refreshed search no longer has a last page", async () => {
   expect(host.textContent).toContain("Test Admin");
 });
 
+it("submits a write-only token only for the selected approved profile", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  document.body.append(host);
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (init.method === "POST") writes.push([url.split("/").pop(), JSON.parse(String(init.body))]);
+    return Response.json({panels: [], profiles: [], groups: [], users: [], total: 0,
+      targets: [{id:"lab",revision:null},{id:"other",revision:"rev"}]});
+  });
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+    <AdminPage manage onSignOut={async () => {}} /></Shell>));
+  await click("VPN panels");
+  expect(host.textContent).toContain("Rotate token");
+  await click("Rotate token");
+  const field = host.querySelector<HTMLInputElement>('input[type="password"][name="token"]')!;
+  field.value = "example-only";
+  await click("Verify and save");
+  expect(writes).toEqual([["token",{profile:"other",revision:"rev",token:"example-only"}]]);
+  expect(field.value).toBe("");
+});
+
 it("diagnoses a panel before any OIDC group exists", async () => {
   vi.spyOn(navigator, "language", "get").mockReturnValue("en");
   vi.stubGlobal("fetch", async (url: string) => Response.json(url.endsWith("/probe")

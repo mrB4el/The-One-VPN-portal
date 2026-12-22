@@ -91,12 +91,17 @@ async function readJson(response: Response, maxBytes: number): Promise<unknown> 
 export class XuiClient {
   readonly #base: string;
   readonly #token: string;
-  constructor(base: string, token: string, private readonly send = fetch) {
+  static validateBase(base: string) {
     const url = URL.parse(base);
     if (!url || (url.protocol !== "https:" && base !== "http://127.0.0.1:2053") ||
-        url.username || url.password || /[?#\\\s]/.test(base) || !/^[A-Za-z0-9_-]{1,256}$/.test(token)) {
+        url.username || url.password || /[?#\\\s]/.test(base)) {
       throw failure("XUI_CONFIG");
     }
+    return url;
+  }
+  constructor(base: string, token: string, private readonly send = fetch) {
+    const url = XuiClient.validateBase(base);
+    if (!/^[A-Za-z0-9_-]{1,256}$/.test(token)) throw failure("XUI_CONFIG");
     this.#base = url.href.replace(/\/+$/, "") + "/panel/api/";
     this.#token = token;
   }

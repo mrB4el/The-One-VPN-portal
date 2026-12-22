@@ -12,6 +12,7 @@ import { providers, parseCsvList } from "../config.js";
 import { assignmentOptions, requestAssignment, managed, settings, type Profile } from "../services/xui-policy.js";
 import { XuiClient } from "../providers/panels/xui.js";
 import { recordAudit } from "../services/audit.js";
+import { refreshTokens, saveToken } from "../services/xui-tokens.js";
 
 const input = settings
   .extend({
@@ -67,7 +68,23 @@ export function xuiRoutes(
       const { guid, editorRevision, ...policy } = m.data;
       return [{ id, name, enabled, ...policy, revision: editorRevision ?? policy.revision }];
     });
-    return { profiles: profiles.map((p) => p.id), groups, panels };
+    const targets = await refreshTokens(db, config);
+    return { profiles: profiles.map((p) => p.id), groups, panels, targets };
+  });
+  const tokenInput = settings.pick({ profile: true }).extend({
+    token: z.string().regex(/^[A-Za-z0-9_-]{1,256}$/),
+    revision: z.string().uuid().nullable(),
+  }).strict();
+  app.post("/api/admin/xui/token", write, async req => {
+    const parsed = tokenInput.safeParse(req.body);
+    if (!parsed.success) throw invalid();
+    const { profile, token, revision } = parsed.data;
+    const target = config.xuiTargets?.find(p => p.id === profile);
+    if (!target) throw invalid();
+    const current = (await refreshTokens(db, config)).find(t => t.id === profile);
+    if (current?.revision !== revision) throw conflict();
+    await probe({ ...target, token });
+    return saveToken(db, config, target, token, revision, req.user!.id);
   });
   const assignmentPath = "/api/admin/xui/assignments/:userId";
   const positiveId = z.number().int().positive().max(2147483647);

@@ -108,6 +108,8 @@ const db = new PrismaClient({log:[{emit:'event',level:'query'}]});
 db.$on('query', e => console.log(e.query));
 const [row] = await db.$queryRaw`SELECT current_user AS role`;
 if (row.role !== 'portal_runtime') throw Error('wrong role');
+const tokenRow = await db.xuiToken.create({data:{id:'fixture',revision:crypto.randomUUID(),secret:'test-only'}});
+await db.xuiToken.update({where:{id:tokenRow.id},data:{revision:crypto.randomUUID(),secret:'rotated'}});
 const u = await db.user.create({data:{issuer:'https://issuer.invalid',subject:'test',displayName:'test'}});
 const b = await db.backend.create({data:{kind:'3xui',name:'test',baseUrl:'https://panel.invalid',credentialsRef:'xui:primary',enabled:false}});
 await db.backend.update({where:{id:b.id},data:{name:'renamed'}});
@@ -119,6 +121,8 @@ await db.vpnDevice.update({where:{id:d.id},data:{confirmedStatus:'enabled',backe
 await db.vpnDevice.update({where:{id:d.id},data:{confirmedStatus:'disabled'}});
 await db.vpnDevice.delete({where:{id:d.id}});
 const [rights] = await db.$queryRaw`SELECT
+  has_table_privilege(current_user, '"XuiToken"','DELETE') OR
+  has_column_privilege(current_user, '"XuiToken"','id','UPDATE') OR
   has_table_privilege(current_user, '"Backend"','DELETE') OR
   has_table_privilege(current_user, '"AuditEvent"','UPDATE') OR
   has_table_privilege(current_user, '_prisma_migrations','SELECT') OR
@@ -139,7 +143,8 @@ await db.$disconnect();
     assert 'worker' not in dc('ps','--services').splitlines()
     assert 'ok' in fetch('/healthz').lower()
     assert dc('exec','-T','postgres','psql','-U','portal','-Atc',
-              """SELECT has_any_column_privilege('portal_runtime','"Backend"','INSERT')""") == 'f'
+              """SELECT has_any_column_privilege('portal_runtime','"Backend"','INSERT') OR
+                 has_any_column_privilege('portal_runtime','"XuiToken"','SELECT,INSERT,UPDATE')""") == 'f'
     print('Redeploy without XUI: baseline permissions restored')
 finally:
     env['COMPOSE_PROFILES'] = 'xui'

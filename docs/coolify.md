@@ -51,7 +51,23 @@ worker health or selective revocation. Only enabled local VLESS inbounds with a 
 port are eligible. A missing saved inbound requires explicit replacement. **Rename**
 changes only the display name and editor revision, even if the panel is disabled or offline.
 When no profiles are registered, the catalog is read-only. Endpoints and service credentials
-remain operator-managed.
+remain operator-managed by default.
+
+**Optional portal-managed token (1.2.0 development).** After applying migration
+`20261222140000_xui_token` and the managed XUI grants, set `managedToken: true`
+in the approved HTTPS profile object in `XUI_PROFILES` (JSON: `"managedToken":true`).
+Leave its `XUI_<ID>_TOKEN` empty on both API and worker. Keep the existing independent
+`XUI_<ID>_KEY` and `SUBSCRIPTION_KEY_HEX` backed up and identical across processes.
+This initial configuration needs a redeploy. A pending profile cannot serve requests.
+In **VPN panels**, choose **Connect profile** or **Rotate token** and **Verify and save**.
+The portal checks status, GUID and inventory before replacing the encrypted token.
+It does not check write permissions, mint tokens or revoke old ones in 3X-UI.
+The API reloads immediately on save; other replicas refresh on catalog read or their
+minute timer, and the managed worker refreshes before each cycle. Allow active jobs
+to finish and verify the replacement before revoking the old token upstream.
+Stored tokens are bound to both keys, ID, GUID and URLs. Changing those values in
+place prevents decryption and can block startup. Restore matching configuration
+and database together. Removing a target does not erase its encrypted row.
 To enable, set `COMPOSE_PROFILES=xui` in the Compose environment (not just inside
 containers). Verify Coolify starts `worker`; if your version filters profiles,
 remove `profiles: [xui]` in the deployment copy to run it unconditionally.

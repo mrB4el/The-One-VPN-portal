@@ -6,6 +6,60 @@ import { buildApp } from "../../src/app.js";
 import { runtimeConfig, setupAdmin } from "../../src/services/setup.js";
 import { testDatabaseUrl } from "../database.js";
 
+it("activates only approved targets, verifies before rotation and persists no plaintext", async () => {
+  const target = {id:"managed_lab", managedToken:true, guid:crypto.randomUUID(), base:"https://panel.invalid/", subBase:"https://sub.invalid/sub/"};
+  const env = {DATABASE_URL:testDatabaseUrl(process.env), PUBLIC_URL:"https://portal.invalid",
+    SUBSCRIPTION_KEY_HEX:randomBytes(32).toString("hex"), XUI_MANAGED_LAB_KEY:randomBytes(32).toString("hex"),
+    XUI_PROFILES:JSON.stringify([target])};
+  const db = new PrismaClient({datasourceUrl:env.DATABASE_URL});
+  const reset = () => db.portalSetup.update({where:{id:1},data:{passwordHash:null}});
+  await reset();
+  const config = await runtimeConfig(db,env);
+  let calls = 0;
+  const app = await buildApp({db,config,logger:pino({level:"silent"}),xuiFetch:async (url,init) => {
+    calls++;
+    if (new Headers(init?.headers).get("authorization") === "Bearer rejected") return new Response(null,{status:401});
+    return Response.json({success:true,obj:String(url).endsWith("/status") ? {panelGuid:target.guid,panelVersion:"3.12.0"} : []});
+  }});
+  try {
+    const password = randomBytes(24).toString("hex");
+    await setupAdmin(db,password);
+    const login = await app.inject({method:"POST",url:"/auth/local",headers:{origin:env.PUBLIC_URL},payload:{username:"admin",password}});
+    const cookie = String(login.headers["set-cookie"]).split(";")[0]!;
+    const me = await app.inject({url:"/api/me",headers:{cookie}});
+    const headers = {cookie,"x-csrf-token":me.json().csrfToken};
+    const catalog = () => app.inject({url:"/api/admin/xui",headers});
+    expect((await catalog()).json().targets).toEqual([{id:target.id,revision:null}]);
+    const token = randomBytes(32).toString("hex");
+    const payload = {profile:target.id,token,revision:null};
+    const post = {method:"POST" as const,url:"/api/admin/xui/token",headers,payload};
+    expect((await app.inject({...post,headers:{cookie}})).statusCode).toBe(403);
+    expect((await app.inject({...post,payload:{...payload,base:target.base}})).statusCode).toBe(400);
+    expect(calls).toBe(0);
+    const saved = await app.inject(post);
+    expect(saved.statusCode).toBe(200);
+    expect(calls).toBe(2);
+    const revision = saved.json().revision;
+    expect((await catalog()).json().profiles).toEqual([target.id]);
+    expect((await app.inject(post)).statusCode).toBe(409);
+    expect((await app.inject({...post,payload:{...payload,revision,token:"rejected"}})).statusCode).toBe(502);
+    expect((await runtimeConfig(db,env)).xuiProfiles?.[0]?.token === token).toBe(true);
+    const rotated = randomBytes(32).toString("hex");
+    expect((await app.inject({...post,payload:{...payload,revision,token:rotated}})).statusCode).toBe(200);
+    expect(config.xuiProfiles?.[0]?.token === rotated).toBe(true);
+    const rows = await db.$queryRaw`SELECT * FROM "XuiToken"`;
+    const audit = await db.auditEvent.findMany({where:{action:"xui.token"}});
+    expect(audit).toHaveLength(2);
+    const output = JSON.stringify([rows,audit,saved.body,(await catalog()).body]);
+    expect([token,rotated,target.base].some(secret => output.includes(secret))).toBe(false);
+    await expect(runtimeConfig(db,{...env,XUI_PROFILES:JSON.stringify([{...target,base:"https://other.invalid/"}])})).rejects.toThrow();
+  } finally {
+    await app.close();
+    await reset();
+    await db.$disconnect();
+  }
+});
+
 it("diagnoses only registered profiles before OIDC setup without exposing upstream data", async () => {
   const guid = "cbe52240-1893-457a-9741-08786a964f75";
   const profile = { id: "editor_lab", guid, base: "https://panel.invalid/", subBase: "https://sub.invalid/sub/" };

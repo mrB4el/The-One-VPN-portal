@@ -9,6 +9,7 @@ const profile = z
     guid: z.string().uuid(),
     base: z.string().max(512),
     subBase: z.string().max(1800),
+    managedToken: z.boolean().optional(),
   })
   .strict();
 export type Profile = z.infer<typeof profile> & { token: string; key: string };
@@ -38,7 +39,9 @@ export function loadProfiles(
         !/^\/[A-Za-z0-9_/-]*\/$/.test(sub.pathname)
       )
         throw Error();
-      new XuiClient(p.base, token);
+      if (p.managedToken && (token || !p.base.startsWith("https://"))) throw Error();
+      XuiClient.validateBase(p.base);
+      if (!p.managedToken) new XuiClient(p.base, token);
       for (const id of [
         p.id,
         p.guid.toLowerCase(),

@@ -273,6 +273,12 @@ model SessionPolicy {
   limitSeconds Int?
 }
 
+model XuiToken {
+  id       String @id
+  revision String @db.Uuid
+  secret   String
+}
+
 model PortalSetup {
   id           Int @id
   passwordHash String?

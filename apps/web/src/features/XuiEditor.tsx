@@ -13,7 +13,8 @@ type Panel = Group & {
   id?: number;
   revision?: string;
 };
-type Catalog = { panels: Panel[]; profiles: string[]; groups: Group[] };
+type Target = { id: string; revision: string | null };
+type Catalog = { panels: Panel[]; profiles: string[]; groups: Group[]; targets?: Target[] };
 const endpoint = "/api/admin/xui";
 const load = () => request(endpoint) as Promise<Catalog>;
 const post = (path: string, data: object) =>
@@ -30,7 +31,7 @@ export function XuiEditor({ refresh }: { refresh: () => void }) {
   return <Editor catalog={data} refresh={refresh} />;
 }
 function Editor({
-  catalog: { panels, profiles, groups },
+  catalog: { panels, profiles, groups, targets = [] },
   refresh,
 }: {
   catalog: Catalog;
@@ -48,6 +49,7 @@ function Editor({
   };
   const [draft, set] = useState(fresh);
   const [renaming, rename] = useState<number>();
+  const [connecting, connect] = useState<string>();
   const [busy, lock] = useState(false);
   const [message, notify] = useState("");
   type Report = { version: string; total: number; inbounds: { id: number; port: number }[] };
@@ -106,6 +108,34 @@ function Editor({
     <section className="card admin-panel">
       <h2>3X-UI · Strict</h2>
       <p className="notice">{t("x_strict")}</p>
+      {targets.map(({ id, revision }) => (
+        <div className="toolbar" key={id}>
+          <strong>{id}</strong>
+          {connecting !== id ? (
+            <button type="button" className="btn" disabled={busy} onClick={() => { notify(""); connect(id); }}>
+              {t(revision ? "x_rotateToken" : "x_connect")}
+            </button>
+          ) : (
+            <form className="toolbar" onSubmit={event => {
+              event.preventDefault();
+              if (busy) return;
+              const form = event.currentTarget;
+              const token = String(new FormData(form).get("token") ?? "");
+              form.reset();
+              void run(async () => {
+                await post("/token", {profile: id, revision, token});
+                connect(undefined);
+                refresh();
+              });
+            }}>
+              <label>{t("x_token")}<input type="password" name="token" autoComplete="new-password"
+                disabled={busy} required maxLength={256} /></label>
+              <button className="btn primary" disabled={busy}>{t("x_verifySave")}</button>
+              <button type="button" className="btn" disabled={busy} onClick={() => connect(undefined)}>{t("x_cancelName")}</button>
+            </form>
+          )}
+        </div>
+      ))}
       {panels.map((p) => (
         <div className="toolbar" key={p.id}>
           {renaming === p.id ? (
@@ -157,7 +187,7 @@ function Editor({
         </p>
       )}
       {!profiles.length ? (
-        <p>{t("x_setup")}</p>
+        <p>{t(targets.length ? "x_pending" : "x_setup")}</p>
       ) : (
         <form
           className="query"
