@@ -1,6 +1,7 @@
 {
   "INTERNAL": "The request failed.",
   "INVALID_REQUEST": "Check the request parameters.",
+  "LOGIN_ORIGIN_MISMATCH": "Portal address does not match the login settings. Check PUBLIC_URL and CORS_ORIGIN.",
   "FORBIDDEN": "Permission denied.",
   "AUTH_FAILED": "Sign-in could not be verified.",
   "NO_VPN_GROUP": "No eligible access group.",

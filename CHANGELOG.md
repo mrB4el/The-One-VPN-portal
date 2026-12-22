@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-22
+
+### Fixed
+- Local admin login distinguishes a rejected browser origin from a wrong password. Origin checks remain mandatory.
+- Coolify: set `PUBLIC_URL` to the external HTTPS origin if the generated URL differs. Redeploy with `IMAGE_TAG=1.1.1`; keep the database and keys. No password reset is needed for an origin mismatch.
+
+### Repository
+- Historical Git identities were normalized to `mrB4el`. Earlier release tags now point to identical source trees with new commit IDs. Existing clones need resynchronization.
+
 ## [1.1.0] - 2026-12-21
 
 ### Added

@@ -602,5 +602,10 @@ it('offers local admin login without a provider', async () => {
     ? Response.json({providers:[]}) : Response.json({}, {status:401}));
   await click('Обновить');
   expect(host.querySelector<HTMLInputElement>('input[name=username]')?.value).toBe('admin');
-  expect(host.querySelector('input[type=password]')).toBeTruthy();
+  const field = host.querySelector<HTMLInputElement>('input[type=password]')!;
+  field.value = 'test-only';
+  vi.stubGlobal('fetch', async () => Response.json({error:{code:'LOGIN_ORIGIN_MISMATCH',message:'Rejected'}},{status:403}));
+  await act(async () => host.querySelector('form')!.requestSubmit());
+  expect(host.textContent).toContain('PUBLIC_URL');
+  expect(host.textContent).not.toContain('Проверьте пароль');
 });

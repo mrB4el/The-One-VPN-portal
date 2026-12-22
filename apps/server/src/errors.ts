@@ -2,6 +2,7 @@ export type ErrorCode =
   | "INTERNAL"
   | "INVALID_REQUEST"
   | "FORBIDDEN"
+  | "LOGIN_ORIGIN_MISMATCH"
   | "AUTH_FAILED"
   | "NO_VPN_GROUP"
   | "PROFILE_DISABLED"

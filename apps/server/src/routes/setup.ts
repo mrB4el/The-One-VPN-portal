@@ -18,9 +18,10 @@ export function setupRoutes(app: FastifyInstance, { db, config }: AppDeps, guard
   let pending = 0;
   app.post("/auth/local", { config: limit, bodyLimit: 4096 }, async (req, reply) => {
     const origin = req.headers.origin;
-    if (!origin || (origin !== new URL(config.publicUrl).origin && origin !== config.corsOrigin) ||
-        req.headers["content-type"]?.split(";")[0] !== "application/json")
-      throw new ApiError("FORBIDDEN", "Invalid login origin", 403);
+    if (!origin || (origin !== new URL(config.publicUrl).origin && origin !== config.corsOrigin))
+      throw new ApiError("LOGIN_ORIGIN_MISMATCH", "Invalid login origin", 403);
+    if (req.headers["content-type"]?.split(";")[0] !== "application/json")
+      throw new ApiError("FORBIDDEN", "Invalid login content type", 403);
     if (pending >= 2) throw new ApiError("RATE_LIMITED", "Busy", 429, true);
     const data = credentials.safeParse(req.body);
     pending++;

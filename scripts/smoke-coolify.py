@@ -40,6 +40,7 @@ env.pop('OIDC_ISSUER_URL')
 env.pop('OIDC_CLIENT_ID')
 env['BOOTSTRAP_ADMIN_PASSWORD'] = secrets.token_hex(24)
 env.update(OIDC_GROUPS_CLAIM='teams', OIDC_SCOPES='openid profile groups')
+env['SERVICE_FQDN_WEB_8080'] = 'coolify.invalid'
 env['SERVICE_URL_WEB_8080'] = 'https://coolify.invalid'
 override = env.pop('PUBLIC_URL')
 for value in (None, '', override):

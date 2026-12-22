@@ -4,16 +4,17 @@ Use `docker-compose.coolify.yml` from the repository root or paste it into a Com
 SQL is embedded in the images. No repository preservation or host SQL mounts are needed.
 Use a dedicated PostgreSQL volume. Never attach a shared cluster. Back up the DB and keys before upgrades.
 
-1. Set `IMAGE_TAG=1.1.0` or a newer matching release of all three GHCR images
+1. Set `IMAGE_TAG=1.1.1` or a newer matching release of all three GHCR images
    (`the-one-vpn-portal`, `the-one-vpn-portal-web`, `the-one-vpn-portal-db-init`).
    Grant Coolify pull access to any private packages. When upgrading, keep the same
    resource, `pgdata` and credentials. Remove obsolete custom mounts at `/init.sql`,
    `/grants.sql` and `/managed.sql` if manually configured. Do not delete the database.
 2. Assign the HTTPS domain to **web, internal port 8080**. Remove the old API
-   domain. Do not publish database/API ports. Leave `PUBLIC_URL` unset or empty for
-   Coolify to supply `SERVICE_URL_WEB_8080` to API, CORS and worker. Remove any
-   old `Set PUBLIC_URL` placeholder. For a manual override or plain Docker Compose,
-   set `PUBLIC_URL=https://vpn.example.com` (origin only, no trailing slash). nginx proxies `/api`, `/auth` and `/healthz`;
+   domain. Do not publish database/API ports. Set `PUBLIC_URL=https://vpn.example.com` to the actual
+   browser origin, without a trailing slash or internal port. This sets API, CORS and worker together.
+   Leave it blank only if `SERVICE_URL_WEB_8080` matches that origin exactly. A bare
+   `SERVICE_FQDN_WEB_8080` lacks the scheme. `Invalid login origin` happens before password verification;
+   correct the URL and redeploy rather than resetting the password. nginx proxies `/api`, `/auth` and `/healthz`;
    browser requests are same-origin. No VITE secrets or build-time domain required.
 3. Set `POSTGRES_PASSWORD`, `MIGRATOR_PASSWORD`, `RUNTIME_PASSWORD` independently
    (`openssl rand -hex 24` each). Keep existing bootstrap credentials on upgrades.

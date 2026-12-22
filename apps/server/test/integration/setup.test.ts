@@ -26,7 +26,9 @@ it("locks until initialized, preserves password and protects OIDC configuration"
     await setupAdmin(db, password);
     await setupAdmin(db, randomBytes(24).toString("hex"));
     expect(await db.user.count({ where: adminIdentity })).toBe(1);
-    expect((await login(password, "https://other.invalid")).statusCode).toBe(403);
+    const mismatch = await login(password, "https://other.invalid");
+    expect(mismatch.statusCode).toBe(403);
+    expect(mismatch.json().error.code).toBe("LOGIN_ORIGIN_MISMATCH");
     expect((await login("wrong")).statusCode).toBe(403);
     const response = await login(password);
     expect(response.statusCode).toBe(200);
