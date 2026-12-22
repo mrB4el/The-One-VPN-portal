@@ -62,12 +62,14 @@ This initial configuration needs a redeploy. A pending profile cannot serve requ
 In **VPN panels**, choose **Connect profile** or **Rotate token** and **Verify and save**.
 The portal checks status, GUID and inventory before replacing the encrypted token.
 It does not check write permissions, mint tokens or revoke old ones in 3X-UI.
-The API reloads immediately on save; other replicas refresh on catalog read or their
+If activation is unconfirmed after saving, refresh the catalog and check the connection
+before retrying or revoking anything. The API reloads on save; replicas refresh on catalog read, probe, enable or their
 minute timer, and the managed worker refreshes before each cycle. Allow active jobs
 to finish and verify the replacement before revoking the old token upstream.
 Stored tokens are bound to both keys, ID, GUID and URLs. Changing those values in
-place prevents decryption and can block startup. Restore matching configuration
-and database together. Removing a target does not erase its encrypted row.
+place prevents decryption. The affected profile is marked unavailable and cannot be
+overwritten in the editor. Other valid profiles remain usable. Restore matching
+configuration and database together; database-only repairs apply on refresh. Removing a target does not erase its encrypted row.
 To enable, set `COMPOSE_PROFILES=xui` in the Compose environment (not just inside
 containers). Verify Coolify starts `worker`; if your version filters profiles,
 remove `profiles: [xui]` in the deployment copy to run it unconditionally.

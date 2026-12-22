@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Prisma, PrismaClient } from "@prisma/client";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import pino from "pino";
 import { buildApp } from "../../src/app.js";
 import { runtimeConfig, setupAdmin } from "../../src/services/setup.js";
@@ -8,18 +8,24 @@ import { testDatabaseUrl } from "../database.js";
 
 it("activates only approved targets, verifies before rotation and persists no plaintext", async () => {
   const target = {id:"managed_lab", managedToken:true, guid:crypto.randomUUID(), base:"https://panel.invalid/", subBase:"https://sub.invalid/sub/"};
+  const sibling = {...target, id:"second_lab", guid:crypto.randomUUID(),base:"https://second.invalid/"};
   const env = {DATABASE_URL:testDatabaseUrl(process.env), PUBLIC_URL:"https://portal.invalid",
+    XUI_SECOND_LAB_KEY:randomBytes(32).toString("hex"),
     SUBSCRIPTION_KEY_HEX:randomBytes(32).toString("hex"), XUI_MANAGED_LAB_KEY:randomBytes(32).toString("hex"),
-    XUI_PROFILES:JSON.stringify([target])};
+    XUI_PROFILES:JSON.stringify([target,sibling])};
   const db = new PrismaClient({datasourceUrl:env.DATABASE_URL});
   const reset = () => db.portalSetup.update({where:{id:1},data:{passwordHash:null}});
   await reset();
   const config = await runtimeConfig(db,env);
   let calls = 0;
+  let holdEntry: (() => Promise<void>) | undefined;
   const app = await buildApp({db,config,logger:pino({level:"silent"}),xuiFetch:async (url,init) => {
     calls++;
+    const hold = holdEntry;
+    holdEntry = undefined;
+    if (hold) await hold();
     if (new Headers(init?.headers).get("authorization") === "Bearer rejected") return new Response(null,{status:401});
-    return Response.json({success:true,obj:String(url).endsWith("/status") ? {panelGuid:target.guid,panelVersion:"3.12.0"} : []});
+    return Response.json({success:true,obj:String(url).endsWith("/status") ? {panelGuid:String(url).startsWith(sibling.base) ? sibling.guid : target.guid,panelVersion:"3.12.0"} : []});
   }});
   try {
     const password = randomBytes(24).toString("hex");
@@ -29,7 +35,7 @@ it("activates only approved targets, verifies before rotation and persists no pl
     const me = await app.inject({url:"/api/me",headers:{cookie}});
     const headers = {cookie,"x-csrf-token":me.json().csrfToken};
     const catalog = () => app.inject({url:"/api/admin/xui",headers});
-    expect((await catalog()).json().targets).toEqual([{id:target.id,revision:null}]);
+    expect((await catalog()).json().targets).toEqual([{id:target.id,revision:null},{id:sibling.id,revision:null}]);
     const token = randomBytes(32).toString("hex");
     const payload = {profile:target.id,token,revision:null};
     const post = {method:"POST" as const,url:"/api/admin/xui/token",headers,payload};
@@ -52,7 +58,55 @@ it("activates only approved targets, verifies before rotation and persists no pl
     expect(audit).toHaveLength(2);
     const output = JSON.stringify([rows,audit,saved.body,(await catalog()).body]);
     expect([token,rotated,target.base].some(secret => output.includes(secret))).toBe(false);
-    await expect(runtimeConfig(db,{...env,XUI_PROFILES:JSON.stringify([{...target,base:"https://other.invalid/"}])})).rejects.toThrow();
+    const peer = {...post,payload:{...payload,profile:sibling.id,token:randomBytes(32).toString("hex")}};
+    const active = await app.inject(peer);
+    expect(active.statusCode).toBe(200);
+    const where = {id:target.id};
+    const original = await db.xuiToken.findUniqueOrThrow({where});
+    await db.xuiToken.update({where,data:{secret:"invalid"}});
+    const probeCalls = calls;
+    const check = await app.inject({...post,url:"/api/admin/xui/probe",payload:{profile:target.id}});
+    expect(check.statusCode).toBe(400);
+    expect(calls).toBe(probeCalls);
+    const degraded = await catalog();
+    expect(degraded.statusCode).toBe(200);
+    expect(degraded.json().profiles).toEqual([sibling.id]);
+    expect(degraded.json().targets[0]).toEqual({id:target.id,revision:original.revision,unavailable:true});
+    const before = calls;
+    expect((await app.inject({...post,payload:{...payload,revision:original.revision}})).statusCode).toBe(409);
+    expect(calls).toBe(before);
+    expect((await runtimeConfig(db,env)).xuiProfiles?.map(p=>p.id)).toEqual([sibling.id]);
+    expect((await app.inject({...peer,payload:{...peer.payload,revision:active.json().revision}})).statusCode).toBe(200);
+    await db.xuiToken.update({where,data:{secret:original.secret}});
+    const current = (await catalog()).json().targets.find((p:{id:string})=>p.id===target.id).revision;
+    // Two administrators submit the same revision while the first panel probe is slow.
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve });
+    let arrived!: () => void;
+    const firstHeld = new Promise<void>(resolve => { arrived = resolve });
+    holdEntry = () => { arrived(); return gate; };
+    const first = app.inject({...post,payload:{...payload,revision:current,token:randomBytes(32).toString("hex")}});
+    await firstHeld;
+    const second = app.inject({...post,payload:{...payload,revision:current,token:randomBytes(32).toString("hex")}});
+    release();
+    const results = (await Promise.all([first,second])).map(r=>r.statusCode).sort();
+    expect(results).toEqual([200,409]);
+    expect((await catalog()).json().profiles).toEqual([target.id,sibling.id]);
+    // A changed URL must not receive the old credential, including after a restart.
+    const mismatched = await runtimeConfig(db,{...env,XUI_PROFILES:JSON.stringify([{...target,base:"https://other.invalid/"}])});
+    expect(mismatched.xuiProfiles?.length).toBe(0);
+    const latest = (await catalog()).json().targets.find((p:{id:string})=>p.id===target.id).revision;
+    const read = db.xuiToken.findMany.bind(db.xuiToken);
+    const spy = vi.spyOn(db.xuiToken,"findMany").mockImplementationOnce(read).mockRejectedValueOnce(Error("read offline"));
+    const committed = await app.inject({...post,payload:{...payload,revision:latest}});
+    // Prisma delegates are proxies; restore the bound implementation, not a missing own property.
+    spy.mockImplementation(read);
+    expect(committed.statusCode).toBe(200);
+    const stored = await db.xuiToken.findUniqueOrThrow({where});
+    expect(stored.revision).not.toBe(latest);
+    expect(committed.json()).toEqual({revision:stored.revision,activationPending:true});
+    expect(config.xuiProfiles?.length).toBe(0);
+    expect((await catalog()).json().profiles).toEqual([target.id,sibling.id]);
   } finally {
     await app.close();
     await reset();

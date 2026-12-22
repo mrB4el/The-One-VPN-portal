@@ -11,6 +11,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - VPN panels: verify registered 3X-UI connections before OIDC setup, inspect version and eligible VLESS counts, and rename panels without contacting them or invalidating worker intents.
 
 ### Fixed
+- A corrupt or rekeyed stored token affects only that profile; healthy profiles keep working and the admin sees an unavailable warning.
+- Saving a token during a read outage reports `activationPending` instead of HTTP 500; probes and enable checks always use the latest stored token.
 - Editing a panel no longer silently selects another inbound when the saved one disappears.
 
 ## [1.1.2] - 2026-12-22

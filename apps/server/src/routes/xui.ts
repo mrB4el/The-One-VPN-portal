@@ -82,7 +82,7 @@ export function xuiRoutes(
     const target = config.xuiTargets?.find(p => p.id === profile);
     if (!target) throw invalid();
     const current = (await refreshTokens(db, config)).find(t => t.id === profile);
-    if (current?.revision !== revision) throw conflict();
+    if (!current || current.unavailable || current.revision !== revision) throw conflict();
     await probe({ ...target, token });
     return saveToken(db, config, target, token, revision, req.user!.id);
   });
@@ -117,7 +117,9 @@ export function xuiRoutes(
       .pick({ profile: true })
       .strict()
       .safeParse(req.body);
-    const p = profiles.find((row) => row.id === parsed.data?.profile);
+    if (!parsed.success) throw invalid();
+    await refreshTokens(db, config);
+    const p = profiles.find((row) => row.id === parsed.data.profile);
     if (!p) throw invalid();
     return probe(p);
   });
@@ -147,6 +149,7 @@ export function xuiRoutes(
     if (!parsed.success) throw invalid();
     const { id, revision, name, enabled, ...policy } = parsed.data;
     if (!!id !== !!revision) throw invalid();
+    if (enabled) await refreshTokens(db, config);
     const p = profiles.find((row) => row.id === policy.profile);
     if (
       enabled &&

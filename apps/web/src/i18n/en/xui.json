@@ -1,4 +1,6 @@
 {
+  "x_activationPending": "Token saved. Activation not confirmed. Refresh the panel list before making further changes.",
+  "x_tokenUnavailable": "Cannot read the stored token. Check the profile, keys and database backup.",
   "x_connect": "Connect profile",
   "x_rotateToken": "Rotate token",
   "x_token": "New 3X-UI API token",

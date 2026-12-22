@@ -25,19 +25,30 @@ export async function refreshTokens(db: PrismaClient, config: AppConfig) {
     const catalog = targets.map(target => {
       const row = rows.find(r => r.id === target.id);
       if (!row) return { id: target.id, revision: null };
-      const { key, aad } = binding(config, target, row.revision);
-      const data = Buffer.from(row.secret, "base64");
-      const cipher = createDecipheriv("aes-256-gcm", key, data.subarray(0, 12));
-      cipher.setAAD(aad);
-      cipher.setAuthTag(data.subarray(12, 28));
-      const token = Buffer.concat([cipher.update(data.subarray(28)), cipher.final()]).toString("utf8");
+      let token: string;
+      try {
+        const { key, aad } = binding(config, target, row.revision);
+        const data = Buffer.from(row.secret, "base64");
+        const cipher = createDecipheriv("aes-256-gcm", key, data.subarray(0, 12));
+        cipher.setAAD(aad);
+        cipher.setAuthTag(data.subarray(12, 28));
+        token = Buffer.concat([cipher.update(data.subarray(28)), cipher.final()]).toString("utf8");
+      } catch {
+        // A bad binding must neither evict siblings nor become a new, writable slot.
+        return { id: target.id, revision: row.revision, unavailable: true };
+      }
       next.push({ ...target, token });
       return { id: target.id, revision: row.revision };
     });
     profiles.splice(0, profiles.length, ...next);
     return catalog;
   };
-  const result = (pending.get(config) ?? Promise.resolve()).then(read);
+  const result = (pending.get(config) ?? Promise.resolve()).then(read).catch(error => {
+    // Never serve a previous managed credential when the current snapshot is unverifiable.
+    const profiles = config.xuiProfiles ?? [];
+    profiles.splice(0, profiles.length, ...profiles.filter(p => !p.managedToken));
+    throw error;
+  });
   pending.set(config, result.then(() => {}, () => {}));
   return result;
 }
@@ -61,6 +72,10 @@ export async function saveToken(db: PrismaClient, config: AppConfig, target: Pro
     await recordAudit(tx, { actorType: "admin", actorId: String(actor), action: "xui.token",
       targetType: "profile", targetId: id, success: true, metadata: { revision, rotated: !!row } });
   });
-  await refreshTokens(db, config);
+  // The write and audit are durable. Never encourage another rotation on a read outage.
+  const catalog = await refreshTokens(db, config).catch(() => null);
+  if (!catalog?.some(p => p.id === id && p.revision === revision && !p.unavailable)) {
+    return { revision, activationPending: true };
+  }
   return { revision };
 }

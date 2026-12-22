@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-22 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** 1.2.0 in progress on `develop`, managed tokens in working tree over `f88bf27`. Published baseline v1.1.1.
+- **Commit status:** 1.2.0 managed-token hardening on `develop` (in-flight commit); 1.1.2 and 1.2.0 not released. Published baseline v1.1.1.
 
 ---
 
@@ -54,7 +54,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-20: **SMOKE OK**, migrations **10/10**, legacy data preserved, runtime session policy, branding, IdP, link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | C2 complete locally: Edge 1360/375, [browser acceptance](../../README.md#c2-browser-acceptance-windows), real API, disposable PG, simulated issuer and panel. Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
-| Git | v1.1.1 on main; develop pushed through f88bf27 (1.1.2 candidate plus panel diagnostics and rename). Token changes local only. |
+| Git | v1.1.1 on main; develop pushed through f7f0891. Local: token refresh recovery and isolated TLS panel smoke. |
 
 ---
 
@@ -219,6 +219,14 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- 2026-12-22 — Token race and multi-worker checks: concurrent same-revision saves while first probe is delayed yield one 200 and one 409; two independent watcher processes on the same PostgreSQL pick up the rotated token without restart, and both evict on corrupt row and recover. Real 3X-UI 3.12.0 TLS stand passed (activation, rotation, degraded, recovery). Multi-process caveat: each process refreshes on its own 2 s worker cycle or a read/timer; a stale read can install an older token briefly until the next refresh. Server 280/280, web 48/48, typecheck, builds, Coolify smoke passed. Next: finalize 1.2.0 release.
+
+- 2026-12-22 — Review follow-up: reproduced stale admin probe and HTTP 500 after a committed token write. Refresh before probe/enable; return revision and `activationPending` if readback cannot confirm activation. UI directs admins to refresh instead of resubmitting. Server 280/280, web 48/48, typecheck, builds and isolated TLS rotation passed. No live provisioning claims. Next: concurrent rotations and multi-worker delivery checks.
+
+- 2026-12-22 — Local profile isolation: reproduced catalog 500 on a corrupt row. Now only the affected target is unavailable, including on startup; no credential overwrite or outbound probe for that target. Healthy sibling rotation and recovery tested with mocked panels, disposable PostgreSQL. Real single-panel TLS smoke passed after updating the degraded catalog check. Server 280/280, web 48/48, typecheck and builds passed. No release.
+
+- 2026-12-22 — `f7f0891` pushed. Run `python3 infra/xui-local/smoke-token.py` with local Docker: fresh loopback-only PG + 3X-UI 3.12.0, ephemeral trusted TLS, built API via Fastify injection and separate watcher config. Verified activation, rejected replacement, upstream rotation, old token denial, watcher inventory with new token, audit and reload. Corrupt-row test failed first on stale API credentials, then on watcher exit. Fixed both; managed profiles are evicted together on failed refresh and restored on valid reread without restart. Startup still requires a valid snapshot. Live smoke, server 280/280, typecheck and server build passed. Automatic cleanup. No VPN jobs dispatched. Next: isolate failure per profile and test mixed targets.
 
 - 2026-12-22 — Pushed `f88bf27` to develop; CI 51073558824 passed. Local next slice: opt-in HTTPS targets, verified encrypted token activation/rotation with CSRF, revision checks and audit. API and managed worker reload credentials. Migration `20261222140000_xui_token`; upgrade 12/12, runtime DML and same-volume grant removal passed. Mocked panel only. Next: verify live worker pickup and token replacement on an isolated panel before release. No production changes.
 

@@ -13,7 +13,7 @@ type Panel = Group & {
   id?: number;
   revision?: string;
 };
-type Target = { id: string; revision: string | null };
+type Target = { id: string; revision: string | null; unavailable?: boolean };
 type Catalog = { panels: Panel[]; profiles: string[]; groups: Group[]; targets?: Target[] };
 const endpoint = "/api/admin/xui";
 const load = () => request(endpoint) as Promise<Catalog>;
@@ -108,10 +108,10 @@ function Editor({
     <section className="card admin-panel">
       <h2>3X-UI · Strict</h2>
       <p className="notice">{t("x_strict")}</p>
-      {targets.map(({ id, revision }) => (
+      {targets.map(({ id, revision, unavailable }) => (
         <div className="toolbar" key={id}>
           <strong>{id}</strong>
-          {connecting !== id ? (
+          {unavailable ? <span role="alert">{t("x_tokenUnavailable")}</span> : connecting !== id ? (
             <button type="button" className="btn" disabled={busy} onClick={() => { notify(""); connect(id); }}>
               {t(revision ? "x_rotateToken" : "x_connect")}
             </button>
@@ -123,8 +123,12 @@ function Editor({
               const token = String(new FormData(form).get("token") ?? "");
               form.reset();
               void run(async () => {
-                await post("/token", {profile: id, revision, token});
+                const result = await post("/token", {profile: id, revision, token}) as {activationPending?: boolean};
                 connect(undefined);
+                if (result.activationPending) {
+                  notify(t("x_activationPending"));
+                  return;
+                }
                 refresh();
               });
             }}>

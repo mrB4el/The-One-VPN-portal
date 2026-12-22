@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { PrismaClient, Backend } from "@prisma/client";
 import type { AppConfig } from "../config.js";
 import { resolvePanel } from "../services/xui-policy.js";
+import { refreshTokens } from "../services/xui-tokens.js";
 import { XuiClient } from "../providers/panels/xui.js";
 import { runXuiRemoval } from "./xui-removal.js";
 import { runXuiProvision } from "./xui-provision.js";
@@ -32,7 +33,6 @@ export async function runManagedOnce(
   );
 }
 
-import { refreshTokens } from "../services/xui-tokens.js";
 // Opt-in process, not an API timer. Drain the current lease on SIGTERM, then stop.
 export async function watchManaged(
   db: PrismaClient,
@@ -41,13 +41,20 @@ export async function watchManaged(
   report: (id: number, status: string) => void,
 ) {
   if (!config.xuiProfiles?.length && !config.xuiTargets?.length) throw Error("XUI_CONFIG");
+  let failed = false;
   while (!signal.aborted) {
-    await refreshTokens(db, config);
+    const refreshed = await refreshTokens(db, config).then(() => true, () => false);
+    if (!refreshed && !failed) console.error("XUI_TOKEN_REFRESH_FAILED");
+    failed = !refreshed;
+    // A failed refresh evicts managed tokens; static profiles can still run.
     const refs = config.xuiProfiles?.map(p => `xui:${p.id}`) ?? [];
-    const rows = await db.backend.findMany({
+    const rows = !refs.length ? [] : await db.backend.findMany({
       where: { kind: "3xui", enabled: true, credentialsRef: { in: refs } },
       select: { id: true },
       orderBy: { id: "asc" },
+    }).catch(() => {
+      if (!failed) console.error("XUI_BACKEND_LIST_FAILED");
+      return [];
     });
     for (const { id } of rows) {
       if (signal.aborted) return;
