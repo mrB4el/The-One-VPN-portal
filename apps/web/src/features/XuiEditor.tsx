@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { request } from "../api";
+import { ApiClientError, request } from "../api";
 import { useUI } from "../ui";
 import { useResource } from "./useResource";
 
@@ -47,10 +47,14 @@ function Editor({
     group: groups[0]?.group ?? "",
   };
   const [draft, set] = useState(fresh);
+  const [renaming, rename] = useState<number>();
   const [busy, lock] = useState(false);
   const [message, notify] = useState("");
-  const [ports, list] = useState<{ id: number; port: number }[]>();
+  type Report = { version: string; total: number; inbounds: { id: number; port: number }[] };
+  const [report, list] = useState<Report>();
+  const ports = report?.inbounds;
   function edit(p: Panel) {
+    rename(undefined);
     set(p);
     list(undefined);
     notify("");
@@ -61,7 +65,11 @@ function Editor({
     try {
       await action();
     } catch (e) {
-      notify(error(e));
+      const reasons = { XUI_AUTH: "x_auth", XUI_SCOPE: "x_scope", XUI_PANEL: "x_identity",
+        XUI_VERSION: "x_version", XUI_NETWORK: "x_network", XUI_HTTP: "x_response", XUI_RESPONSE: "x_response" } as const;
+      const reason = e instanceof ApiClientError && Object.hasOwn(reasons, e.message)
+        ? reasons[e.message as keyof typeof reasons] : undefined;
+      notify(reason ? t(reason) : error(e));
     } finally {
       lock(false);
     }
@@ -69,15 +77,16 @@ function Editor({
   function probe() {
     list(undefined);
     void run(async () => {
-      const { inbounds } = (await post("/probe", {
+      const result = (await post("/probe", {
         profile: draft.profile,
-      })) as { inbounds: { id: number; port: number }[] };
-      list(inbounds);
+      })) as Report;
+      const { inbounds } = result;
+      list(result);
       set({
         ...draft,
         inboundId:
           inbounds.find((r) => r.id === draft.inboundId)?.id ??
-          inbounds[0]?.id ??
+          (draft.id ? 0 : inbounds[0]?.id) ??
           0,
       });
     });
@@ -88,6 +97,8 @@ function Editor({
       refresh();
     });
   }
+  const previous = panels.find(p => p.id === draft.id && p.profile === draft.profile);
+  const missing = previous && ports && !ports.some(r => r.id === previous.inboundId);
   const index = groups.findIndex(
     (g) => g.group === draft.group && g.provider === draft.provider,
   );
@@ -97,18 +108,36 @@ function Editor({
       <p className="notice">{t("x_strict")}</p>
       {panels.map((p) => (
         <div className="toolbar" key={p.id}>
-          <strong>{p.name}</strong>
+          {renaming === p.id ? (
+            <form className="toolbar" onSubmit={e => {
+              e.preventDefault();
+              const name = String(new FormData(e.currentTarget).get("panelName") ?? "").trim();
+              if (!busy && name) void run(async () => {
+                await post("/rename", { id: p.id, revision: p.revision, name });
+                rename(undefined);
+                refresh();
+              });
+            }}>
+              <label>{t("x_name")}<input name="panelName" required maxLength={80} pattern=".*\S.*"
+                defaultValue={p.name} disabled={busy} /></label>
+              <button className="btn primary" disabled={busy}>{t("x_saveName")}</button>
+              <button type="button" className="btn" disabled={busy} onClick={() => rename(undefined)}>{t("x_cancelName")}</button>
+            </form>
+          ) : <><strong>{p.name}</strong>
+            {profiles.length > 0 && <button className="btn" disabled={busy} onClick={() => { notify(""); rename(p.id); }}>{t("x_rename")}</button>}
+          </>}
+          <span>{t(p.enabled ? "x_enabled" : "x_disabled")}</span>
           <span>
             {p.profile} · VLESS #{p.inboundId} · {p.provider} / {p.group}
           </span>
           <button
             className="btn"
-            disabled={busy}
+            disabled={busy || !profiles.length || !groups.length}
             onClick={() => edit({ ...p, enabled: true })}
           >
             {t("x_edit")}
           </button>
-          {p.enabled && (
+          {p.enabled && profiles.length > 0 && (
             <button
               className="btn"
               disabled={busy}
@@ -127,7 +156,7 @@ function Editor({
           {message}
         </p>
       )}
-      {!profiles.length || !groups.length ? (
+      {!profiles.length ? (
         <p>{t("x_setup")}</p>
       ) : (
         <form
@@ -142,7 +171,7 @@ function Editor({
               save(draft);
           }}
         >
-          <label>
+          {groups.length > 0 && <label>
             {t("x_name")}
             <input
               required
@@ -151,7 +180,7 @@ function Editor({
               value={draft.name}
               onChange={(e) => set({ ...draft, name: e.target.value })}
             />
-          </label>
+          </label>}
           <label>
             {t("x_profile")}
             <select
@@ -161,11 +190,13 @@ function Editor({
                 edit({ ...draft, profile: e.target.value, inboundId: 0 })
               }
             >
+              {!profiles.includes(draft.profile) && <option disabled value={draft.profile}>{t("x_missingProfile")} · {draft.profile}</option>}
               {profiles.map((id) => (
                 <option key={id}>{id}</option>
               ))}
             </select>
           </label>
+          {!groups.length ? <p>{t("x_groups")}</p> : <>
           <label>
             {t("x_group")}
             <select
@@ -175,6 +206,7 @@ function Editor({
                 set({ ...draft, ...groups[Number(e.target.value)] })
               }
             >
+              {index < 0 && <option disabled value={-1}>{t("x_missingGroup")} · {draft.group}</option>}
               {groups.map((g, i) => (
                 <option key={i} value={i}>
                   {g.provider} / {g.group}
@@ -194,9 +226,12 @@ function Editor({
               onChange={(e) => set({ ...draft, limit: Number(e.target.value) })}
             />
           </label>
-          <button className="btn" type="button" disabled={busy} onClick={probe}>
+          </>}
+          <button className="btn" type="button" disabled={busy || !profiles.includes(draft.profile)} onClick={probe}>
             {t("x_probe")}
           </button>
+          {report && <p role="status">3X-UI {report.version} · {t("x_connected")} {report.inbounds.length}/{report.total}</p>}
+          {missing && !draft.inboundId && <p role="alert">VLESS #{previous.inboundId} {t("x_missing")}</p>}
           {ports &&
             (ports.length ? (
               <label>
@@ -208,6 +243,7 @@ function Editor({
                     set({ ...draft, inboundId: Number(e.target.value) })
                   }
                 >
+                  {!draft.inboundId && <option value={0} disabled>{t("x_choose")}</option>}
                   {ports.map((r) => (
                     <option key={r.id} value={r.id}>
                       VLESS #{r.id} · {r.port}
@@ -218,12 +254,12 @@ function Editor({
             ) : (
               <p role="status">{t("x_none")}</p>
             ))}
-          <button
+          {groups.length > 0 && <button
             className="btn primary"
-            disabled={busy || !ports?.length || index < 0 || !draft.name.trim()}
+            disabled={busy || !draft.inboundId || !ports?.length || index < 0 || !draft.name.trim()}
           >
             {t("x_save")}
-          </button>
+          </button>}
           {draft.id && (
             <button
               type="button"

@@ -133,13 +133,17 @@ export class XuiClient {
   }
 
   async listInbounds(expectedGuid?:string): Promise<XuiInbound[]> {
+    return (await this.inventory(expectedGuid)).rows;
+  }
+
+  async inventory(expectedGuid?: string) {
     const status = await this.checkedStatus();
     if(expectedGuid !== undefined && expectedGuid !== status.panelGuid) throw failure("XUI_PANEL");
     const parsed = inventoryEnvelope.safeParse(await this.request("inbounds/list"));
     if (!parsed.success) throw failure("XUI_RESPONSE");
     const rows = parsed.data.obj;
     if (new Set(rows.map(row => row.id)).size !== rows.length) throw failure("XUI_RESPONSE");
-    return rows;
+    return { version: status.panelVersion, rows };
   }
 
   async ensureVless(input: VlessAssignment, key: string) {

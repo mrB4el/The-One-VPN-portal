@@ -384,6 +384,67 @@ it("backs up when a refreshed search no longer has a last page", async () => {
   expect(host.textContent).toContain("Test Admin");
 });
 
+it("diagnoses a panel before any OIDC group exists", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  vi.stubGlobal("fetch", async (url: string) => Response.json(url.endsWith("/probe")
+    ? { version: "3.12.0", total: 2, inbounds: [{ id: 9, port: 443 }] }
+    : { panels: [], profiles: ["office"], groups: [], users: [], total: 0 }));
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+    <AdminPage manage onSignOut={async () => {}} /></Shell>));
+  await click("VPN panels");
+  expect(host.textContent).toContain("Check connection");
+  await click("Check connection");
+  expect(host.textContent).toContain("3.12.0");
+  expect(host.textContent).toContain("VLESS #9");
+  expect(host.textContent).not.toContain("Save and enable");
+});
+
+it("requires a deliberate replacement when the saved inbound disappeared", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  document.body.append(host);
+  const group = {provider: "default", group: "vpn-users"};
+  const panel = {...group, id: 1, name: "Lab", enabled: false, limit: 1, profile: "office", inboundId: 7, revision: "rev"};
+  const saved: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/xui") && init.method === "POST") saved.push(JSON.parse(String(init.body)));
+    return Response.json(url.endsWith("/probe")
+      ? {version: "3.12.0", total: 1, inbounds: [{id: 9, port: 443}]}
+      : {panels: [panel], profiles: ["office"], groups: [group], users: [], total: 0});
+  });
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+    <AdminPage manage onSignOut={async () => {}} /></Shell>));
+  await click("VPN panels");
+  await click("Edit");
+  await click("Check connection");
+  const button = [...host.querySelectorAll("button")].find(b => b.textContent === "Save and enable")!;
+  expect(button.disabled).toBe(true);
+  expect(host.textContent).toContain("#7 is unavailable");
+  const select = button.form!.querySelector<HTMLSelectElement>('select:has(option[value="9"])')!;
+  await act(async () => { select.value = "9"; select.dispatchEvent(new Event("change", {bubbles:true})); });
+  await click("Save and enable");
+  expect(saved).toEqual([{...panel, enabled:true, inboundId:9}]);
+});
+
+it("renames an offline panel without enabling it or sending its policy", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  document.body.append(host);
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (init.method === "POST") writes.push([url.split("/").pop(), JSON.parse(String(init.body))]);
+    return Response.json({panels: [{id: 4, name: "Offline", enabled:false, revision:"rev", profile:"gone"}],
+      profiles: ["office"], groups: [], users: [], total: 0});
+  });
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+    <AdminPage manage onSignOut={async () => {}} /></Shell>));
+  await click("VPN panels");
+  expect(host.textContent).toContain("Rename");
+  await click("Rename");
+  const field = host.querySelector<HTMLInputElement>('input[name="panelName"]')!;
+  field.value = "New name";
+  await click("Save name");
+  expect(writes).toEqual([["rename", {id:4, revision:"rev", name:"New name"}]]);
+});
+
 it("lets only an administrator probe a registered 3X-UI profile", async () => {
   vi.spyOn(navigator, "language", "get").mockReturnValue("en");
   vi.stubGlobal("fetch", async (url: string) =>

@@ -44,6 +44,14 @@ Use a dedicated PostgreSQL volume. Never attach a shared cluster. Back up the DB
 ## Optional managed 3X-UI
 
 Leave `XUI_PROFILES=[]` and the Compose `xui` profile off for identity-only use.
+
+With a registered profile, **VPN panels → Check connection** works before OIDC groups exist.
+It checks the panel GUID, supported version and read access to inbounds, not write access,
+worker health or selective revocation. Only enabled local VLESS inbounds with a positive
+port are eligible. A missing saved inbound requires explicit replacement. **Rename**
+changes only the display name and editor revision, even if the panel is disabled or offline.
+When no profiles are registered, the catalog is read-only. Endpoints and service credentials
+remain operator-managed.
 To enable, set `COMPOSE_PROFILES=xui` in the Compose environment (not just inside
 containers). Verify Coolify starts `worker`; if your version filters profiles,
 remove `profiles: [xui]` in the deployment copy to run it unconditionally.

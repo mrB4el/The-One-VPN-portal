@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- VPN panels: verify registered 3X-UI connections before OIDC setup, inspect version and eligible VLESS counts, and rename panels without contacting them or invalidating worker intents.
+
+### Fixed
+- Editing a panel no longer silently selects another inbound when the saved one disappears.
+
 ## [1.1.2] - 2026-12-22
 
 ### Added

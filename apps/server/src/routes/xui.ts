@@ -45,15 +45,16 @@ export function xuiRoutes(
     config: { rateLimit: { max: config.rateLimitStrictMax } },
   };
   async function probe(p: Profile) {
-    const rows = await new XuiClient(p.base, p.token, xuiFetch).listInbounds(
+    const { version, rows } = await new XuiClient(p.base, p.token, xuiFetch).inventory(
       p.guid,
     );
-    return rows
+    const inbounds = rows
       .filter(
         (r) =>
           r.enable && r.protocol === "vless" && r.nodeId === null && r.port > 0,
       )
       .map(({ id, port }) => ({ id, port }));
+    return { version, total: rows.length, inbounds };
   }
   app.get("/api/admin/xui", { preHandler }, async () => {
     const rows = await db.backend.findMany({
@@ -63,8 +64,8 @@ export function xuiRoutes(
     const panels = rows.flatMap(({ id, name, enabled, capabilitiesJson }) => {
       const m = managed.safeParse(capabilitiesJson);
       if (!m.success) return [];
-      const { guid, ...policy } = m.data;
-      return [{ id, name, enabled, ...policy }];
+      const { guid, editorRevision, ...policy } = m.data;
+      return [{ id, name, enabled, ...policy, revision: editorRevision ?? policy.revision }];
     });
     return { profiles: profiles.map((p) => p.id), groups, panels };
   });
@@ -101,7 +102,28 @@ export function xuiRoutes(
       .safeParse(req.body);
     const p = profiles.find((row) => row.id === parsed.data?.profile);
     if (!p) throw invalid();
-    return { inbounds: await probe(p) };
+    return probe(p);
+  });
+  // A display-only change must never re-enable a panel or contact its upstream.
+  const rename = z.object({ id: positiveId, revision: z.string().uuid(), name: input.shape.name }).strict();
+  app.post("/api/admin/xui/rename", write, async (req) => {
+    const parsed = rename.safeParse(req.body);
+    if (!parsed.success || !profiles.length) throw invalid();
+    const { id, revision, name } = parsed.data;
+    return db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "Backend" WHERE id=${id} AND kind='3xui' FOR UPDATE`;
+      const row = await tx.backend.findUnique({ where: { id } });
+      const current = managed.safeParse(row?.capabilitiesJson).data;
+      if (row?.kind !== "3xui" || !current || (current.editorRevision ?? current.revision) !== revision) throw conflict();
+      const next = randomUUID();
+      await tx.backend.update({ where: { id }, data: { name, capabilitiesJson: { ...current, editorRevision: next } } });
+      await recordAudit(tx, { actorType: "admin", actorId: String(req.user!.id), action: "xui.rename",
+        backendId: id, success: true, metadata: { revision: next } });
+      return { id, revision: next };
+    }).catch(e => {
+      if (e?.code === "P2002") throw conflict();
+      throw e;
+    });
   });
   app.post("/api/admin/xui", write, async (req) => {
     const parsed = input.safeParse(req.body);
@@ -115,7 +137,7 @@ export function xuiRoutes(
         !groups.some(
           (g) => g.group === policy.group && g.provider === policy.provider,
         ) ||
-        !(await probe(p)).some((r) => r.id === policy.inboundId))
+        !(await probe(p)).inbounds.some((r) => r.id === policy.inboundId))
     )
       throw invalid();
     return db
@@ -123,7 +145,7 @@ export function xuiRoutes(
         await tx.$queryRaw`SELECT id FROM "Backend" WHERE kind='3xui' ORDER BY id FOR UPDATE`;
         const old = id ? await tx.backend.findUnique({ where: { id } }) : null;
         const prior = managed.safeParse(old?.capabilitiesJson).data;
-        if (id && (!old || old.kind !== "3xui" || prior?.revision !== revision))
+        if (id && (!old || old.kind !== "3xui" || (prior?.editorRevision ?? prior?.revision) !== revision))
           throw conflict();
         if (
           !enabled &&

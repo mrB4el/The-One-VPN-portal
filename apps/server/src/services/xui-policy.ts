@@ -61,7 +61,8 @@ export const settings = z.object({
   limit: z.number().int().min(1).max(20),
 });
 export const managed = settings
-  .extend({ guid: z.string().uuid(), revision: z.string().uuid() })
+  // Renames invalidate open editors, not in-flight worker intents pinned to revision.
+  .extend({ guid: z.string().uuid(), revision: z.string().uuid(), editorRevision: z.string().uuid().optional() })
   .strict();
 export function resolvePanel(config: AppConfig, b: Backend) {
   const result = managed.safeParse(b.capabilitiesJson);
