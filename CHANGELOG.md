@@ -6,11 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-23
+
+Upgrade all three images together with `IMAGE_TAG=1.3.0`. No new database migration from 1.2.0. Back up PostgreSQL and retain existing credentials and keys. Selective termination of active tunnels on 3X-UI 3.12.0 remains unverified.
+
+### Fixed
+- Assignment and device suspension workers no longer consume each other’s jobs.
+
 ### Added
 - Panel modules for transactional login planning and capability-based admin monitoring. The 3X-UI adapter reports inbound traffic, status and panel-estimated online clients.
 - Admin overview with VPN assignments, panel configuration, recent jobs and audit events.
 
 ### Changed
+- Panel assignment, worker dispatch, admin editors and subscription delivery now use registered modules. Existing 3X-UI assignment URLs and URL/QR subscriptions remain supported. Unknown panel types cannot reveal credentials.
+- Device management uses `/api/me/devices` with a scoped legacy alias. Resync retry eligibility follows the registered panel module.
 - Admin tables use grouped mobile rows; settings and 3X-UI panels have clearer status and focus indicators.
 
 ## [1.2.0] - 2026-12-23

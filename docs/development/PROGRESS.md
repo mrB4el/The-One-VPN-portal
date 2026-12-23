@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-23 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `develop` e8479d1 plus local panel modules; no release or deployment.
+- **Commit status:** `develop` · 1.3.0 candidate, panel changes committed in 72efc43. Verify publication and deployment separately.
 
 ---
 
@@ -54,8 +54,8 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-20: **SMOKE OK**, migrations **10/10**, legacy data preserved, runtime session policy, branding, IdP, link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | C2 complete locally: Edge 1360/375, [browser acceptance](../../README.md#c2-browser-acceptance-windows), real API, disposable PG, simulated issuer and panel. Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
-| Panel modules | [ADR-0009](../adr/0009-panel-modules.md): monitoring and login planning migrated; legacy suspension dispatch, device UI and subscriptions still provider-specific. |
-| Git | develop e8479d1 plus local changes. |
+| Panel modules | [ADR-0009](../adr/0009-panel-modules.md): login, monitoring, suspension scope, retry, devices, assignment, subscription, worker dispatch and UI registration. 3X-UI managed; swg read-only. |
+| Git | 1.3.0 candidate; promote main after verified publication of all three images. |
 
 ---
 
@@ -220,6 +220,24 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+### 2026-12-23 — Release candidate 1.3.0
+- Aligned package versions, release workflow, changelog and Coolify image tag. No Compose, database migration or grant changes from 1.2.0.
+
+### 2026-12-23 — Panel module boundaries (local)
+- Shared assignment routes and UI registry, scoped legacy endpoints, worker dispatch with stale-kind checks. Subscription selection is separate from owner-only reveal. Legacy URL/QR preserved; file delivery tested with a reference module only.
+- Disposable server 308/308, web 51/51, builds and typechecks passed. Browser C2 passed. Docker packaging check passed with worker and again without XUI. Real isolated 3X-UI 3.12.0 TLS token activation and rotation verified.
+- No migration, release or production change. B2.8 remains blocked: token rotation does not prove selective termination of active traffic.
+
+### 2026-12-23 — Retry and device policy (local)
+- Resync retry selection and locked execution use the registered module. Disabled, unknown and rebound panel tests pass. Core retains user/group/version checks, concurrency and audit.
+- /api/me/devices replaces the provider path in the SPA. Legacy alias scoped to its kind. Reject device modules without a durable per-device suspension policy. No migrations.
+- Server 295/295 (disposable), web 50/50, both builds/typechecks, C2 including retry fixture passed. Next: isolate subscription listing and reveal, keeping explicit owner actions and credential binding.
+
+### 2026-12-23 — Suspension routing (local)
+- Durable scope from static manifest, independent of API/runtime secrets. Legacy assignment default. Shared keys preserve existing intents. Filter deviceId presence before lease acquisition, including expired leases. No schema change.
+- Both workers previously consumed the wrong intent as FAILED. Mixed queue and repeat-block regression tests now pass. Wrong-scope jobs remain pending for their own worker, not proof of revocation. No change to active tunnel isolation.
+- Disposable server 289/289, web 50/50, both builds/typechecks passed. Next: isolate resync retry eligibility and device lifecycle without relaxing policy checks.
 
 ### 2026-12-23 — Panel module boundary (local)
 - Replaced unpublished vendor monitor URL with POST /api/admin/panels/monitor. Registry resolves instance capabilities; reference module and unknown-kind refusal tested. Login planners share the existing transaction. Architecture checks cover session, admin route, module registry and monitor UI.
