@@ -48,7 +48,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
 | Managed 3X-UI | [B2.9 ADMIN editor](../environment.md#managed-3x-ui-profiles-strict) with pinned server profiles, C2.2 explicit ADMIN assignment requests, B2.10 group assignment + opt-in watcher, B2.11 local reservations only, B2.12 Strict refusal, B2.13 split tests. No active device rotation, provisioning or selective termination. |
-| 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8 [selective revocation](#8-3x-ui-adapter-research) **FAILED** via `enable:false`; B2.14 [delete measured](#8-3x-ui-adapter-research): delete kills the target stream ~1 s and denies reconnect, add does not restart Xray, but delete still triggers one delayed global restart and requires an admin-scope token (node-sync cannot delete). No production dispatch. |
+| 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8/B2.15 [isolated revocation](#8-3x-ui-adapter-research): `clients/bulkDel` hot-removes the user (new connections denied 0 s), but the `restartXrayOnClientDisable` knob is deny-or-restart — `false` = isolated denial with the open session persisting, `true` (default) = one delayed global restart that drops everyone. No built-in isolated *termination*; fork out of scope. No production dispatch. |
 | `oidc.test.ts` | ✅ two signed issuers, missing JWKS, pause/resume; bad-signature case now rejected (§4.1 resolved) |
 | Full Vitest | 1.3.0 + panel UI follow-up: server 312/312 (26 files, disposable PostgreSQL), web 55/55; typecheck and builds passed. |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
@@ -173,7 +173,7 @@ is green (suite 7/7; full suite 69/69). The assertion was **not** weakened.
 
 C first slice: [UI demo](../../README.md#local-ui-demo-git-bash--wsl), employee quotas/OS guides, admin navigation and filtering of recent events, [validated config export](../web-branding.md), C3 server-side branding publication with optimistic writes, versioned reset and [PNG logo + favicon](../web-branding.md#c31--изображения-в-редакторе). [C3.2 IdP controls](../multi-oidc.md) and [C3.3 web session limits](../environment.md#web-session-limit-c33) verified locally, including combined C3 smoke. Next: staging verification with real IdPs. C1 real per-device keys and rotation remain blocked by B2.8. Do not equate public branding export with server configuration.
 
-B2.8 blocked: require a per-client session termination mechanism and rerun §8 with a surviving control stream before enabling production dispatch. No automatic provisioning or resume. SWG: see [source review](../swg-panel.md); agree on a scoped panel extension and isolated test deployment. No real endpoint assumed. A/admin local integration passed. Connected: `GET /api/admin/summary`, `GET /api/admin/users?q=...&status=ACTIVE&sort=displayName&dir=asc&limit=20&offset=0`. Verify two real IdPs on staging; use linkOnly for overlapping populations. See [specification](../specification.md) for worker, CSQTT issuance and live tunnel revocation.
+B2.8: 3X-UI has no built-in isolated *termination* of an active session — `RemoveUser` only denies new connections; killing an open session needs a full core restart (drops everyone) or a fork. B2.15 measured both: `restartXrayOnClientDisable=false` passes the isolation gate as isolated *denial* (open session persists until the client reconnects); `true` terminates but is not isolated. Decision pending: ship isolated denial vs. global sweep. No automatic provisioning or resume. SWG: see [source review](../swg-panel.md); agree on a scoped panel extension and isolated test deployment. No real endpoint assumed. A/admin local integration passed. Connected: `GET /api/admin/summary`, `GET /api/admin/users?q=...&status=ACTIVE&sort=displayName&dir=asc&limit=20&offset=0`. Verify two real IdPs on staging; use linkOnly for overlapping populations. See [specification](../specification.md) for worker, CSQTT issuance and live tunnel revocation.
 
 ---
 
@@ -833,3 +833,39 @@ resume both connected with the original credentials. Timings are observations, n
 **Exit 1 is the failed isolation gate**, not a passing test. Do not mask it or use a global
 restart as targeted revocation. No reliable active-session proof; keep automatic suspension
 disabled until a scoped, verified alternative exists. Other transports and versions untested.
+
+### B2.15 — isolated revocation is deny-or-restart, not both (measured 3.12.0)
+
+Root-caused the delayed restart and measured the trade-off with long-lived (persistent)
+client sessions, not reconnect probes. New disposable probe
+`infra/xui-local/smoke-revoke.py` (echo harness, `--network none`, tmpfs, admin token):
+
+```sh
+docker run --rm -i --network none --tmpfs /etc/x-ui -e XUI_INIT_WEB_BASE_PATH=/ --entrypoint python3 ghcr.io/mhsanaei/3x-ui:v3.12.0 - < infra/xui-local/smoke-revoke.py false
+docker run --rm -i --network none --tmpfs /etc/x-ui -e XUI_INIT_WEB_BASE_PATH=/ --entrypoint python3 ghcr.io/mhsanaei/3x-ui:v3.12.0 - < infra/xui-local/smoke-revoke.py true
+```
+
+`clients/bulkDel` always hot-removes the user via the Xray `RemoveUser` gRPC call
+(no restart), which denies **new** connections immediately (measured 0.0 s). The panel
+setting `restartXrayOnClientDisable` (default `"true"`) then decides whether a full core
+restart is scheduled to sweep the removed client's still-open sessions:
+
+- **`false` (hot apply only):** `restarts_after_delete=0`, control persistent session
+  never dropped → **ISOLATION PASS**. But the removed client's already-open session
+  **persisted** (`subject persistent-session loss = None`). Deny-only semantics.
+- **`true` (default):** one delayed `pending_restart` (`reason=clients_removed`) at
+  ~28.37 s drops **both** the subject and the control persistent sessions at the same
+  instant (`restarts_after_delete=1`) → **ISOLATION FAIL**; the target session is
+  terminated only because everyone is restarted.
+
+The fork's own source states it: `internal/web/service/xray_depletion_restart.go` —
+"the API removed a client's credential, and only a new process ends the sessions that
+client still has open." `RemoveUser` never terminates an established VLESS/VMess/SS/Trojan
+flow; `removalLeavesXraySessions` returns `true` for exactly those protocols.
+
+**Conclusion:** 3X-UI 3.12.0 has no built-in primitive for *isolated termination* of an
+active session. The choice is (a) isolated denial — new connections and the subscription
+die immediately, others unaffected, but a currently-open tunnel survives until the client
+reconnects — via `restartXrayOnClientDisable=false`; or (b) forceful termination via a
+global restart that briefly drops every client. A fork/patch is out of scope per the
+vendor-modification policy. This is a product decision: isolated denial vs. global sweep.
