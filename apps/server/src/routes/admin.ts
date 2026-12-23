@@ -4,7 +4,7 @@ import { securityRoutes } from "./security.js";
 import { setupRoutes } from "./setup.js";
 import { idpRoutes } from "./idp.js";
 import { brandingRoutes } from "./branding.js";
-import { xuiRoutes } from "./xui.js";
+import type { PanelModules } from "../providers/panels/modules.js";
 import { policyRevisions } from "../services/policy.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -65,10 +65,10 @@ function parseId(raw: string): number {
 export async function adminRoutes(
   app: FastifyInstance,
   deps: AppDeps,
-): Promise<void> {
+  modules: PanelModules,
+) {
   const { config, db } = deps;
   const sessionGuard = makeSessionGuard(db, config.cookieName, policyRevisions(config));
-  xuiRoutes(app,deps,sessionGuard);
   brandingRoutes(app, deps, sessionGuard);
   securityRoutes(app, deps, sessionGuard);
   setupRoutes(app, deps, sessionGuard);
@@ -82,16 +82,30 @@ export async function adminRoutes(
 
   app.get("/api/admin/panels", readOpts, async () => {
     const [panels, counts] = await db.$transaction([
-      db.backend.findMany({ orderBy: { id: "asc" }, select: {
-        id: true, name: true, kind: true, enabled: true,
+      db.backend.findMany({ orderBy: { id: "asc" }, include: {
         _count: { select: { backendUsers: true, jobs: { where: { status: { in: ["PENDING", "RUNNING"] } } } } },
       } }),
       db.syncJob.groupBy({ by: ["backendId"], orderBy: { backendId: "asc" }, where: { status: { in: ["FAILED", "UNSUPPORTED"] } }, _count: true }),
     ]);
     const issues = new Map(counts.map(row => [row.backendId, row._count]));
     return { panels: panels.map(({ _count, ...panel }) => ({
-      ...panel, assignments: _count.backendUsers, queued: _count.jobs, issues: issues.get(panel.id) ?? 0,
+      id: panel.id, name: panel.name, kind: panel.kind, enabled: panel.enabled,
+      capabilities: modules.capabilities(panel), assignments: _count.backendUsers, queued: _count.jobs, issues: issues.get(panel.id) ?? 0,
     })) };
+  });
+
+  app.post("/api/admin/panels/monitor", {
+    preHandler: [sessionGuard, makeRoleGuard(["ADMIN"]), csrfGuard],
+    config: { rateLimit: { max: config.rateLimitStrictMax } },
+  }, async req => {
+    const parsed = z.object({ id: z.number().int().positive().max(2147483647) }).strict().safeParse(req.body);
+    if (!parsed.success) throw new ApiError("INVALID_REQUEST", "Invalid panel id", 400);
+    const { id } = parsed.data;
+    const panel = await db.backend.findUnique({ where: { id } });
+    if (!panel?.enabled) throw new ApiError("CONFLICT", "Panel unavailable", 409);
+    const sample = await modules.monitor(panel);
+    const sync = await db.backendUser.aggregate({ where: { backendId: id }, _max: { lastSyncedAt: true } });
+    return { ...sample, checkedAt: new Date().toISOString(), lastSyncedAt: sync._max.lastSyncedAt };
   });
 
   app.get("/api/admin/summary", readOpts, async () => {
@@ -433,4 +447,5 @@ export async function adminRoutes(
       );
     },
   );
+  return sessionGuard;
 }

@@ -126,11 +126,16 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
   await reset();
   const config = await runtimeConfig(db, env);
   let status = 200, calls = 0;
-  const app = await buildApp({ db, config, logger: pino({ level: "silent" }), xuiFetch: async url => {
+  const app = await buildApp({ db, config, logger: pino({ level: "silent" }),
+    panelModules: [{kind:"reference", monitor: {
+      supports: b => b.credentialsRef === "reference:lab",
+      read: async () => ({online:0, privateField:"internal-only"}),
+    }}], xuiFetch: async url => {
     calls++;
+    if (String(url).endsWith("/clients/onlines")) return Response.json({success:true,obj:["fixture-private","other","other"]});
     const row = { id: 9, port: 443, enable: true, protocol: "vless", settings: "sensitive" };
     return Response.json({ success: true, obj: String(url).endsWith("/status")
-      ? { panelGuid: guid, panelVersion: "3.12.0" } : [row, {...row, id: 10, enable: false}] }, {status});
+      ? { panelGuid: guid, panelVersion: "3.12.0" } : [row, {...row, id: 10, enable: false}, {...row,id:7,port:444,up:256,down:512,clientStats:[{email:"fixture-private"}]}] }, {status});
   }});
   try {
     const password = randomBytes(24).toString("hex");
@@ -144,7 +149,7 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
     expect((await app.inject({...post, headers: {cookie}})).statusCode).toBe(403);
     expect((await app.inject({...post, payload: {...post.payload, base: profile.base}})).statusCode).toBe(400);
     expect(calls).toBe(0);
-    expect((await app.inject(post)).json()).toEqual({version: "3.12.0", total: 2, inbounds: [{id:9,port:443}]});
+    expect((await app.inject(post)).json()).toEqual({version: "3.12.0", total: 3, inbounds: [{id:9,port:443},{id:7,port:444}]});
     const policy = {profile: profile.id, guid, inboundId: 7, provider: "default", group: "staff",
       limit: 1, revision: "8ec55ad6-84d0-41f3-914c-2a83bf073408"};
     const backend = await db.backend.create({data: {kind:"3xui", name:"Office inventory test",
@@ -156,9 +161,28 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
       expect(catalog.body).not.toContain(env.XUI_EDITOR_LAB_TOKEN);
       const panel = catalog.json().panels.find((p: {id:number}) => p.id === backend.id);
       const change = { ...post, url: "/api/admin/xui", payload: { ...panel, enabled:false } };
+      const monitor = {...post,url:"/api/admin/panels/monitor",payload:{id:backend.id}};
+      const reference = await db.backend.create({data:{kind:"reference", name:"Reference fixture",
+        baseUrl:"https://reference.invalid", credentialsRef:"reference:lab"}});
+      try {
+        const sample = await app.inject({...monitor,payload:{id:reference.id}});
+        expect(sample.statusCode).toBe(200);
+        expect(sample.json()).toEqual({online:0, checkedAt:expect.any(String), lastSyncedAt:null});
+        await db.backend.update({where:{id:reference.id},data:{kind:"unknown",capabilitiesJson:{monitoring:true}}});
+        expect((await app.inject({...monitor,payload:{id:reference.id}})).statusCode).toBe(501);
+      } finally { await db.backend.delete({where:{id:reference.id}}); }
+      const inventory = await app.inject({url:"/api/admin/panels",headers});
+      expect(inventory.json().panels.find((row:{id:number})=>row.id === backend.id).capabilities).toEqual({monitoring:true});
+      expect(inventory.body).not.toContain(profile.base);
+      expect((await app.inject({...monitor,headers:{cookie}})).statusCode).toBe(403);
+      expect((await app.inject({...monitor,payload:{id:backend.id,base:profile.base}})).statusCode).toBe(400);
+      const sample = await app.inject(monitor);
+      expect(sample.statusCode).toBe(200);
+      expect(sample.json()).toEqual({up:256,down:512,online:1,enabled:true,checkedAt:expect.any(String),lastSyncedAt:null});
       const before = calls;
       const disabled = await app.inject(change);
       expect(disabled.statusCode).toBe(200);
+      expect((await app.inject(monitor)).statusCode).toBe(409);
       expect((await app.inject(change)).statusCode).toBe(409);
       const rename = {...post, url:"/api/admin/xui/rename", payload:{id:backend.id, revision:disabled.json().revision, name:"Remote office"}};
       expect((await app.inject({...rename, payload:{...rename.payload,enabled:true}})).statusCode).toBe(400);

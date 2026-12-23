@@ -11,7 +11,12 @@ import { meRoutes } from "./routes/me.js";
 import { adminRoutes } from "./routes/admin.js";
 import type { OidcService } from "./auth/flow.js";
 
+import { createPanelModules, type PanelModule } from "./providers/panels/modules.js";
+import { xuiModule } from "./providers/panels/3xui/module.js";
+import { xuiRoutes } from "./routes/xui.js";
+
 export interface AppDeps {
+  panelModules?: readonly PanelModule[];
   xuiFetch?: typeof fetch;
   directories?: import("./providers/directory/registry.js").Directories;
   config: AppConfig;
@@ -50,9 +55,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   await healthRoutes(app, deps);
-  await authRoutes(app, deps);
+  const modules = createPanelModules([xuiModule(deps), ...(deps.panelModules ?? [])]);
+  await authRoutes(app, deps, modules);
   await meRoutes(app, deps);
-  await adminRoutes(app, deps);
+  const guard = await adminRoutes(app, deps, modules);
+  xuiRoutes(app, deps, guard);
 
   return app;
 }

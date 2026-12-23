@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- Panel modules for transactional login planning and capability-based admin monitoring. The 3X-UI adapter reports inbound traffic, status and panel-estimated online clients.
 - Admin overview with VPN assignments, panel configuration, recent jobs and audit events.
 
 ### Changed

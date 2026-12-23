@@ -387,6 +387,9 @@
 .overview li:first-child {margin-top: 12px}
 .overview li:last-child {padding-bottom: 0}
 .overview li span {font-size: .85rem; text-align: right; max-width: 46%; flex: none}
+.overview li .btn {min-height: 44px; margin-top: 8px}
+.overview .monitor {margin-top: 10px; padding: 14px; border-radius: 12px; background: var(--tint); line-height: 1.55}
+.overview li:has(.monitor) {flex-wrap: wrap; align-items: flex-start}
 .overview .on {color: var(--ok)}
 .overview .off {color: var(--muted)}
 .overview .issue {color: var(--error)}

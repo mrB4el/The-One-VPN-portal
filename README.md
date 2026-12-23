@@ -79,7 +79,7 @@ clones need git 2.29+ and work out of the box. Release history:
 
 ## Architecture and roadmap
 
-[Updated specification and acceptance criteria (RU)](docs/specification.md) · [Provider architecture](docs/adr/0003-provider-architecture.md) · [Web](docs/adr/0004-frontend-architecture.md) · [Themes and branding](docs/adr/0005-theming-and-branding.md) · [Localization](docs/adr/0006-localization.md)
+[Updated specification and acceptance criteria (RU)](docs/specification.md) · [Provider architecture](docs/adr/0003-provider-architecture.md) · [Panel modules](docs/adr/0009-panel-modules.md) · [Web](docs/adr/0004-frontend-architecture.md) · [Themes and branding](docs/adr/0005-theming-and-branding.md) · [Localization](docs/adr/0006-localization.md)
 
 Implementation order is defined in the updated specification. Original phase labels below are retained for reference.
 

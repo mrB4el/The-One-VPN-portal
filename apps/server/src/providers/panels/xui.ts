@@ -107,7 +107,7 @@ export class XuiClient {
   }
 
   private async request(path: "server/status" | "inbounds/list", body?: never, signal?: AbortSignal): Promise<unknown>;
-  private async request(path: MutationPath, body: string, signal?: AbortSignal): Promise<unknown>;
+  private async request(path: MutationPath | "clients/onlines", body: string, signal?: AbortSignal): Promise<unknown>;
   private async request(path: string, body?: string, signal?: AbortSignal) {
     if (signal?.aborted) throw failure("XUI_CANCELLED");
     const timeout = AbortSignal.timeout(5000);
@@ -139,6 +139,35 @@ export class XuiClient {
 
   async listInbounds(expectedGuid?:string): Promise<XuiInbound[]> {
     return (await this.inventory(expectedGuid)).rows;
+  }
+
+  async monitor(guid: string, inboundId: number) {
+    const status = await this.checkedStatus();
+    if (status.panelGuid !== guid) throw failure("XUI_PANEL");
+    const stats = z.object({ email: z.string().min(1) });
+    const bytes = z.number().int().safe().nonnegative().catch(-1);
+    const projection = inbound.extend({
+      up: bytes, down: bytes, clientStats: z.array(stats).nullable().catch(null),
+    });
+    const list = ack.extend({ obj: z.array(projection) }).safeParse(await this.request("inbounds/list"));
+    if (!list.success) throw failure("XUI_RESPONSE");
+    const matches = list.data.obj.filter(row => row.id === inboundId);
+    const row = matches[0];
+    if (matches.length !== 1 || !row || row.nodeId !== null || row.protocol !== "vless") throw failure("XUI_TARGET");
+    // Online is panel-wide. Intersect locally; never return client identifiers.
+    let online: number | null = null;
+    if (row.clientStats) {
+      const members = new Set(row.clientStats.map(client => client.email));
+      try {
+        const result = ack.extend({obj: z.array(z.string().min(1))}).safeParse(
+          await this.request("clients/onlines", "{}"),
+        );
+        if (result.success) online = new Set(result.data.obj.filter(email => members.has(email))).size;
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.message === "XUI_AUTH") throw error;
+      }
+    }
+    return { enabled: row.enable, online, up: row.up < 0 ? null : row.up, down: row.down < 0 ? null : row.down };
   }
 
   async inventory(expectedGuid?: string) {

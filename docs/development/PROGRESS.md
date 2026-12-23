@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-23 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `main` and `develop` at v1.2.0 (ea9378d); admin UI follow-up in working tree.
+- **Commit status:** `develop` e8479d1 plus local panel modules; no release or deployment.
 
 ---
 
@@ -54,7 +54,8 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-20: **SMOKE OK**, migrations **10/10**, legacy data preserved, runtime session policy, branding, IdP, link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | C2 complete locally: Edge 1360/375, [browser acceptance](../../README.md#c2-browser-acceptance-windows), real API, disposable PG, simulated issuer and panel. Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
-| Git | v1.1.1 on main; develop pushed through f7f0891. Local: token refresh recovery and isolated TLS panel smoke. |
+| Panel modules | [ADR-0009](../adr/0009-panel-modules.md): monitoring and login planning migrated; legacy suspension dispatch, device UI and subscriptions still provider-specific. |
+| Git | develop e8479d1 plus local changes. |
 
 ---
 
@@ -219,6 +220,15 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+### 2026-12-23 — Panel module boundary (local)
+- Replaced unpublished vendor monitor URL with POST /api/admin/panels/monitor. Registry resolves instance capabilities; reference module and unknown-kind refusal tested. Login planners share the existing transaction. Architecture checks cover session, admin route, module registry and monitor UI.
+- Disposable server 286/286, web 50/50, both builds and typechecks passed. C2 opened/stopped monitoring via real local API with fixture panel. No schema change. Next: outbox and suspension, preserving per-device vs assignment keys and refusal of unverified revocation.
+
+### 2026-12-23 — 3X-UI monitoring (local)
+- Overview: select one enabled managed panel, poll once a minute while visible. ADMIN, CSRF, strict rate limit, GUID/target binding. Last sync is the latest BackendUser.lastSyncedAt, not a worker heartbeat.
+- Disposable 3.12.0 loopback echo: server/status, inbounds/list and POST clients/onlines worked; inbounds/onlines returned 404. Stats off gave zeros despite traffic. With Xray stats enabled, both recently active clients counted including a closed stream. Counts are not active tunnels.
+- Server 280, web 50, typecheck/build passed. Vendor contract and portal tests separate; no production checks.
 
 ### 2026-12-23 — Admin overview (local)
 - Admin starts on Overview; operators keep Users. Panel assignments are not live sessions. Independent reads for panels, three jobs and five events. No schema changes.

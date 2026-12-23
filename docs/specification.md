@@ -33,6 +33,7 @@ OIDC ──→ Identity + Sessions ←── Directory (SCIM, события, с
 ## Решения
 
 - [ADR-0003. Провайдеры входа, каталогов и VPN-панелей](adr/0003-provider-architecture.md)
+- [ADR-0009. Модули VPN-панелей](adr/0009-panel-modules.md). Порядок перехода: мониторинг и планирование входа → очередь и отзыв → устройства и подписки → редакторы панелей.
 - [ADR-0004. Независимый веб-интерфейс](adr/0004-frontend-architecture.md)
 - [ADR-0005. Темы, брендинг и макеты](adr/0005-theming-and-branding.md)
 - [ADR-0006. Локализация интерфейса](adr/0006-localization.md)

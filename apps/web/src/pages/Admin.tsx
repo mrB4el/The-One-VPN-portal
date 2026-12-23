@@ -15,6 +15,7 @@ import {
   type AdminUserRow,
   ApiClientError,
 } from "../api";
+import { Monitor } from "../features/PanelMonitor";
 import { getAdminSummary } from "../api";
 import { useResource } from "../features/useResource";
 import { useUI } from "../ui";
@@ -68,11 +69,13 @@ const recentJobs = () => getAdminJobs(undefined, 3);
 const recentEvents = () => getAdminAudit(5);
 type Destination = "panels" | "jobs" | "audit";
 
-function Overview({ revision, go }: { revision: number; go: (tab: Destination) => void }) {
+
+function Overview({ revision, go, manage }: { manage: boolean; revision: number; go: (tab: Destination) => void }) {
   const { t, date } = useUI();
   const panels = useResource(getAdminPanels, revision);
   const jobs = useResource(recentJobs, revision);
   const audit = useResource(recentEvents, revision);
+  const [selected, select] = useState<number>();
   const servers = panels.data?.panels;
   const heading = (tab: Destination, title: string) => (
     <div className="overview-head">
@@ -88,9 +91,19 @@ function Overview({ revision, go }: { revision: number; go: (tab: Destination) =
           <p>{t("adm_assignments")}: <strong>{servers.reduce((n, p) => n + p.assignments, 0)}</strong>
             {" · "}{t("adm_enabledCount")}: <strong>{servers.filter(p => p.enabled).length} / {servers.length}</strong></p>
           <small>{t("adm_snapshot")}</small>
-          <ul>{servers.slice(0, 5).map(p => (
+          <ul>{servers.map(p => (
             <li key={p.id}>
-              <div><strong>{p.name}</strong><small>{t("adm_assignments")}: {p.assignments} · {t("adm_panelQueued")}: {p.queued}</small></div>
+              <div>
+                <strong>{p.name}</strong>
+                <small>{t("adm_assignments")}: {p.assignments} · {t("adm_panelQueued")}: {p.queued}</small>
+                {manage && p.enabled && p.capabilities?.monitoring && <>
+                  <button className="btn" aria-expanded={selected === p.id}
+                    onClick={() => select(selected === p.id ? undefined : p.id)}>
+                    {t(selected === p.id ? "adm_stopMonitor" : "adm_monitor")}
+                  </button>
+                  {selected === p.id && <Monitor id={p.id} />}
+                </>}
+              </div>
               <span className={p.enabled ? "on" : "off"}>{t(p.enabled ? "adm_panelEnabled" : "adm_off")}</span>
             </li>
           ))}</ul>
@@ -184,7 +197,7 @@ export function AdminPage({
           <Summary revision={revision} />
           <h2>{t(tab === "brand" ? "c_brand" : "adm_" + tab)}</h2>
           {tab === "overview" ? (
-            <Overview revision={revision} go={go} />
+            <Overview manage={manage === true} revision={revision} go={go} />
           ) : tab === "security" && manage ? (
             <SecurityEditor key={revision} {...{busy, lock}} />
           ) : tab === "idp" && manage ? (

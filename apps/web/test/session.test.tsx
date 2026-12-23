@@ -53,6 +53,29 @@ it('clears private views on expiry after boot', async () => {
 });
 
 import { AdminPage } from '../src/pages/Admin';
+it('monitors by capability, not provider name, and drops obsolete readings on failure', async () => {
+  let samples = 0;
+  vi.stubGlobal('fetch', async (url:string, init:RequestInit) => {
+    if (url.endsWith('/panels')) return Response.json({panels:[{id:7,name:'Lab',kind:'reference',enabled:true,capabilities:{monitoring:true},assignments:1,queued:0},{id:8,name:'Unsupported',kind:'3xui',enabled:true,assignments:0,queued:0}]});
+    if (url.endsWith('/admin/panels/monitor') && init.body === JSON.stringify({id:7})) {
+      if (++samples > 1) return new Response(null,{status:502});
+      return Response.json({checkedAt:'2026-12-23T12:00:00Z',enabled:true,online:2,up:1024,down:null,lastSyncedAt:null});
+    }
+    return Response.json({jobs:[],events:[],total:1});
+  });
+  await act(async()=>root.render(<AdminPage manage onSignOut={async()=>{}}/>));
+  expect(samples).toBe(0);
+  expect([...host.querySelectorAll('li')].find(row => row.textContent?.includes('Lab'))?.textContent).toContain('Мониторинг');
+  expect([...host.querySelectorAll('li')].find(row => row.textContent?.includes('Unsupported'))?.textContent).not.toContain('Мониторинг');
+  await click('Мониторинг');
+  expect(host.textContent).toContain('1 KiB');
+  expect(host.textContent).toContain('Онлайн по данным панели: 2');
+  await click('Обновить');
+  expect(samples).toBe(2);
+  expect(host.textContent).not.toContain('1 KiB');
+  expect(host.querySelector('.overview [role=alert]')).toBeTruthy();
+});
+
 it('opens admin overview, isolates audit failures and links to jobs', async () => {
   let broken = false;
   const createdAt = '2026-12-23T12:00:00Z';

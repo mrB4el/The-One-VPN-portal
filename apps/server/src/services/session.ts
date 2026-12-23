@@ -1,6 +1,6 @@
 import { requireLogin } from "./provider-preferences.js";
 import { directoryFields, directoryVeto } from "./directory-status.js";
-import { planXui } from "./xui-policy.js";
+import type { PanelModules } from "../providers/panels/modules.js";
 import { recordAudit } from "./audit.js";
 import { randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
@@ -35,7 +35,7 @@ export async function createSession(
   db: PrismaClient,
   userId: number,
   ttlSeconds: number,
-  login?: { verifiedHash?: string; provider?: import("../config.js").ProviderConfig; config?:import("../config.js").AppConfig; revision: string; sourceRevision?: string; created: boolean; matchedGroup: string | null; alternate?: {issuer:string;subject:string;directoryObjectId:string} },
+  login?: { verifiedHash?: string; provider?: import("../config.js").ProviderConfig; planLogin?: PanelModules["planLogin"]; revision: string; sourceRevision?: string; created: boolean; matchedGroup: string | null; alternate?: {issuer:string;subject:string;directoryObjectId:string} },
 ): Promise<CreatedSession> {
   const id = randomUUID();
   const csrfToken = randomBytes(32).toString("hex");
@@ -72,7 +72,7 @@ export async function createSession(
     const allowed = linked && confirmed && !!user && isWebEligible(user) && (!login || user.policyRevision === login.revision) &&
       !directoryVeto(await tx.externalIdentity.findMany({where:{userId},select:directoryFields}));
     if (allowed) {
-      if(login?.config && !alternate) await planXui(tx,login.config,userId);
+      if (!alternate) await login?.planLogin?.(tx, userId);
       // Provenance (REVIEW-003 №2): which provider issued this session and
       // its policy revision at issuance, so rotation/removal invalidates it.
       await tx.session.create({ data: { id, userId, csrfToken, expiresAt,

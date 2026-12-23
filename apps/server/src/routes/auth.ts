@@ -26,6 +26,7 @@ const FLOW_COOKIE = "portal_flow";
 export async function authRoutes(
   app: FastifyInstance,
   deps: AppDeps,
+  modules: import("../providers/panels/modules.js").PanelModules,
 ): Promise<void> {
   const { config, db, logger } = deps;
   const entries = providers(config).map(p => ({...p,directoryKind:deps.directories?.clients.get(p.oidcIssuerUrl)?.kind}));
@@ -122,7 +123,7 @@ export async function authRoutes(
       }
 
       const session = await createSession(db, outcome.userId, config.sessionTtlSeconds, {
-        config, provider: selected, revision, sourceRevision: secondary ? policyRevision(selected) : undefined,
+        planLogin: modules.planLogin, provider: selected, revision, sourceRevision: secondary ? policyRevision(selected) : undefined,
         alternate:secondary?.alternate, created: outcome.created, matchedGroup: outcome.decision.matchedGroup,
       });
       reply.cookie(config.cookieName, session.id, {
