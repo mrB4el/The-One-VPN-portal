@@ -697,7 +697,7 @@ function Detail({
               b.desiredStatus,
               b.confirmedStatus,
               date(b.lastSyncedAt),
-              b.lastError ? t("adm_yes") : "—",
+              b.lastError ? t(panelJobError(b.lastError)) : "—",
             ])}
           />
           <h3>{t("adm_devices")}</h3>
@@ -735,7 +735,7 @@ function Detail({
               t("adm_" + j.status),
               j.attempts,
               date(j.createdAt),
-              j.lastError ? t("adm_yes") : "—",
+              j.lastError ? t(panelJobError(j.lastError)) : "—",
             ])}
           />
         </>

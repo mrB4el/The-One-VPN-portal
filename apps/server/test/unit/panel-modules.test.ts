@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { it, expect } from "vitest";
-import { createPanelModules } from "../../src/providers/panels/modules.js";
+import { createPanelModules, type PanelModule } from "../../src/providers/panels/modules.js";
 
 it("runs login planners in registration order in the original transaction and propagates errors", async () => {
   const calls: string[] = [];
@@ -22,9 +22,35 @@ it("refuses ambiguous module registration", () => {
   expect(() => createPanelModules([{kind:"one"},{kind:"one"}])).toThrow();
 });
 
+it("refuses empty and padded module kinds", () => {
+  expect(() => createPanelModules([{kind:""}])).toThrow();
+  expect(() => createPanelModules([{kind:" one "}])).toThrow();
+});
+
 it("rejects device management without a durable per-device revocation policy", () => {
   expect(() => createPanelModules([{kind:"unregistered", devices:{resolve: () => undefined}}]))
     .toThrow(/device suspension/i);
+});
+
+it("rejects device management without a worker handler", () => {
+  expect(() => createPanelModules([{kind:"3xui", devices:{resolve: () => undefined}}]))
+    .toThrow(/worker handler/i);
+});
+
+it("rejects device management without a device resolver", () => {
+  expect(() => createPanelModules([{
+    kind:"3xui",
+    work: async () => "IDLE",
+    devices: {} as PanelModule["devices"],
+  }])).toThrow(/device resolver/i);
+});
+
+it("accepts a device module with policy, resolver and worker handler", () => {
+  expect(() => createPanelModules([{
+    kind:"3xui",
+    work: async () => "IDLE",
+    devices:{resolve: () => undefined},
+  }])).not.toThrow();
 });
 
 it("dispatches workers only to the registered panel kind", async () => {

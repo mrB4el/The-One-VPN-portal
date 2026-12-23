@@ -6,6 +6,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- Unknown panel job and assignment errors now show a localized safe failure label instead of a boolean value. Web panel registrations are validated statically, and device-enabled modules require a worker handler.
+
 ## [1.3.0] - 2026-12-23
 
 Upgrade all three images together with `IMAGE_TAG=1.3.0`. No new database migration from 1.2.0. Back up PostgreSQL and retain existing credentials and keys. Selective termination of active tunnels on 3X-UI 3.12.0 remains unverified.

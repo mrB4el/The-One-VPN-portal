@@ -56,9 +56,18 @@ export interface PanelModule {
 export function createPanelModules(entries: readonly PanelModule[]) {
   const modules = new Map<string, PanelModule>();
   for (const entry of entries) {
-    if (!entry.kind.trim() || modules.has(entry.kind)) throw new Error("Invalid or duplicate panel module");
+    const kind = entry.kind;
+    if (!kind.trim() || kind !== kind.trim() || modules.has(kind)) {
+      throw new Error("Invalid or duplicate panel module");
+    }
     if (entry.devices && suspensionPolicy(entry.kind).scope !== "device") {
       throw new Error("Device suspension policy required before enabling device management");
+    }
+    if (entry.devices && typeof entry.devices.resolve !== "function") {
+      throw new Error("Device resolver required before enabling device management");
+    }
+    if (entry.devices && typeof entry.work !== "function") {
+      throw new Error("Worker handler required before enabling device management");
     }
     modules.set(entry.kind, entry);
   }

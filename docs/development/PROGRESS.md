@@ -50,11 +50,11 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | Managed 3X-UI | [B2.9 ADMIN editor](../environment.md#managed-3x-ui-profiles-strict) with pinned server profiles, C2.2 explicit ADMIN assignment requests, B2.10 group assignment + opt-in watcher, B2.11 local reservations only, B2.12 Strict refusal, B2.13 split tests. No active device rotation, provisioning or selective termination. |
 | 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8 [selective revocation](#8-3x-ui-adapter-research) **FAILED** via `enable:false`; B2.14 [delete measured](#8-3x-ui-adapter-research): delete kills the target stream ~1 s and denies reconnect, add does not restart Xray, but delete still triggers one delayed global restart and requires an admin-scope token (node-sync cannot delete). No production dispatch. |
 | `oidc.test.ts` | ✅ two signed issuers, missing JWKS, pause/resume; bad-signature case now rejected (§4.1 resolved) |
-| Full Vitest | 1.2.0 token slice: server 280/280 (25 files, disposable PostgreSQL), web 48/48; typecheck, builds, upgrade and Coolify smoke passed. |
+| Full Vitest | 1.3.0 + panel UI follow-up: server 312/312 (26 files, disposable PostgreSQL), web 55/55; typecheck and builds passed. |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-20: **SMOKE OK**, migrations **10/10**, legacy data preserved, runtime session policy, branding, IdP, link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | C2 complete locally: Edge 1360/375, [browser acceptance](../../README.md#c2-browser-acceptance-windows), real API, disposable PG, simulated issuer and panel. Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
-| Panel modules | [ADR-0009](../adr/0009-panel-modules.md): login, monitoring, suspension scope, retry, devices, assignment, subscription, worker dispatch and UI registration. 3X-UI managed; swg read-only. |
+| Panel modules | [ADR-0009](../adr/0009-panel-modules.md): login, monitoring, suspension scope, retry, devices, assignment, subscription, worker dispatch and UI registration. 3X-UI managed; swg read-only. Device modules require a worker handler. |
 | Git | v1.3.0 published; main at fb4f231; Coolify IMAGE_TAG=1.3.0 deployed. |
 
 ---
@@ -220,6 +220,12 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+### 2026-12-23 — Panel UI registry and safe job errors (local)
+- Shared web panel registry now uses a static validated factory; a reference provider renders its editor and warning through the common components without provider checks in shared pages. Duplicate kinds are refused.
+- Fixed admin assignment and job tables rendering any unknown `lastError` as “Yes”; unknown codes now use the localized error label, provider mappings remain provider-owned.
+- Device-enabled panel modules additionally require a `work` handler, preventing a module from enabling device management without any worker path.
+- Disposable server 312/312, web 55/55, typecheck and builds passed. No schema change, deployment or release.
 
 ### 2026-12-23 — 1.3.0 released and deployed
 - Commits 72efc43 and fb4f231 pushed; annotated v1.3.0, main fb4f231.
