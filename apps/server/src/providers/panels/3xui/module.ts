@@ -1,14 +1,55 @@
 import type { AppDeps } from "../../../app.js";
+import { xuiRoutes } from "../../../routes/xui.js";
+import { assignmentOptions, requestAssignment } from "../../../services/xui-policy.js";
+import { processPanel } from "./worker.js";
 import { ApiError } from "../../../errors.js";
-import { resolvePanel, planXui } from "../../../services/xui-policy.js";
+import { vlessAad } from "./subscription.js";
+import { decryptSubscription } from "../../../services/subscription.js";
+import { canReadPanel, resolvePanel, planXui } from "../../../services/xui-policy.js";
 import { refreshTokens } from "../../../services/xui-tokens.js";
 import type { PanelModule } from "../modules.js";
+import { manifest } from "./manifest.js";
 import { XuiClient } from "../xui.js";
 
-export function xuiModule({db, config, xuiFetch}: AppDeps): PanelModule {
+export function xuiModule(deps: AppDeps): PanelModule {
+  const {db, config, xuiFetch} = deps;
   return {
-    kind: "3xui",
+    kind: manifest.kind,
+    credentialsPrefix: "xui:",
+    adminRoutes: (app, guard) => xuiRoutes(app, deps, guard),
+    work: panel => processPanel(db, config, panel, xuiFetch),
+    assignments: {
+      options: (tx, id) => assignmentOptions(tx, config, id),
+      request: (tx, id, actor, data) => requestAssignment(tx, config, id, actor, data),
+    },
+    reserved: policy => policy.startsWith("xui-slot:"),
+    subscription({userId, device, assignment, assignedGroup}) {
+      const key = config.subscriptionKeyHex;
+      const {backendId, backendResourceId, subscriptionCiphertext: value} = device;
+      if (!key || !backendResourceId || device.protocol !== "VLESS" || !value?.startsWith("v2.") ||
+          !canReadPanel(config, assignment.backend, assignedGroup)) return;
+      const aad = vlessAad({userId, backendId, deviceId:device.id, assignmentId:assignment.id,
+        version:assignment.version, externalResourceId:backendResourceId});
+      return {kind:"url", open: () => decryptSubscription(key, value, aad)};
+    },
     planLogin: (tx, userId) => planXui(tx, config, userId),
+    resyncRetry(panel, error) {
+      if (error !== "XUI_SUB_UNVERIFIED" || !config.subscriptionKeyHex) return;
+      const policy = resolvePanel(config, panel)?.policy;
+      if (policy) return {provider: policy.provider, group: policy.group, protocol: "VLESS"};
+    },
+    devices: {
+      legacyPath: "/api/me/xui-devices",
+      resolve(panel) {
+        const entry = resolvePanel(config, panel);
+        if (!entry) return;
+        const {provider, group, limit, revision} = entry.policy;
+        return {
+          provider, group, limit, revision, protocol: "VLESS", slotPrefix: "xui-slot:",
+          ownsIssued: (id, policy) => policy === "default-employee" || policy === `xui-device:${id}`,
+        };
+      },
+    },
     monitor: {
       supports: panel => Boolean(resolvePanel(config, panel)),
       async read(panel) {

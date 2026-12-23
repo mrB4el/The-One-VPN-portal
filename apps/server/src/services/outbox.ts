@@ -1,3 +1,4 @@
+import { suspensionKey, suspensionPolicy } from "../providers/panels/suspension.js";
 import type { Prisma } from "@prisma/client";
 
 /**
@@ -5,9 +6,8 @@ import type { Prisma } from "@prisma/client";
  * Keep revocation intent even for an offline/disabled panel. A worker must
  * recheck the assignment version before dispatch AND before confirmation.
  *
- * 3X-UI is per-device (ADR-0008: one client per device), so it enqueues one
- * suspend per issued device. Other panels (swgPanel/CSQTT) keep one suspend per
- * assignment.
+ * Device-scoped revocation keeps independent jobs for sibling devices.
+ * Assignment-scoped revocation supersedes obsolete assignment jobs.
  */
 export async function enqueueSuspensions(tx: Prisma.TransactionClient, userId: number) {
   const assignments = await tx.backendUser.findMany({
@@ -25,17 +25,18 @@ export async function enqueueSuspensions(tx: Prisma.TransactionClient, userId: n
         data: { desiredStatus: "disabled", version },
       });
     }
-    if (backend.kind === "3xui") {
+    if (suspensionPolicy(backend.kind).scope === "device") {
       await tx.syncJob.updateMany({
         where: { userId, backendId, status: "PENDING", action: { in: ["provision", "resume"] } },
         data: { status: "SUPERSEDED", completedAt: new Date() },
       });
       const devices = await tx.vpnDevice.findMany({
         where: { userId, backendId, backendResourceId: { not: null } },
+        select: { id: true },
         orderBy: { id: "asc" },
       });
       for (const device of devices) {
-        const idempotencyKey = `suspend:${id}:${version}:${device.id}`;
+        const idempotencyKey = suspensionKey(id, version, device.id);
         const inserted = await tx.syncJob.createMany({
           data: [{
             userId, backendId, action: "suspend", idempotencyKey,
@@ -47,7 +48,7 @@ export async function enqueueSuspensions(tx: Prisma.TransactionClient, userId: n
       }
       continue;
     }
-    const idempotencyKey = `suspend:${id}:${version}`;
+    const idempotencyKey = suspensionKey(id, version);
     await tx.syncJob.updateMany({
       where: {
         userId, backendId, status: "PENDING",

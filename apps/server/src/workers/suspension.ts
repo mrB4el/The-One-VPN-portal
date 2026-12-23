@@ -1,3 +1,4 @@
+import { suspensionKey, suspensionPolicy } from "../providers/panels/suspension.js";
 import { createHash } from "node:crypto";
 import type { Backend, PrismaClient } from "@prisma/client";
 import { z } from "zod";
@@ -42,7 +43,7 @@ export async function runSuspension(
   backend: Backend,
   panels: Panels,
 ) {
-  const claimed = await claim(db, backend.id, "suspend");
+  const claimed = await claim(db, backend.id, "suspend", "assignment");
   if (!claimed) return "IDLE";
   const job = claimed;
   const { userId, backendId, id, attempts, idempotencyKey } = job;
@@ -60,7 +61,7 @@ export async function runSuspension(
       const finish = (result: Result) => finishJob(tx, job, result);
       if (
         !payload ||
-        idempotencyKey !== `suspend:${payload.assignmentId}:${payload.version}`
+        idempotencyKey !== suspensionKey(payload.assignmentId, payload.version)
       )
         return finish({ status: "FAILED", code: "INVALID_INTENT" });
       if (
@@ -68,7 +69,7 @@ export async function runSuspension(
         assignment.id !== payload.assignmentId ||
         assignment.version !== payload.version ||
         assignment.desiredStatus !== "disabled" ||
-        (!assignment.user.adminBlocked && assignment.user.enabledByPolicy && assignment.backend.kind !== "3xui")
+        (!assignment.user.adminBlocked && assignment.user.enabledByPolicy && suspensionPolicy(assignment.backend.kind).scope === "assignment")
       )
         return finish({ status: "SUPERSEDED", code: "STALE_INTENT" });
       const { backend: current, externalResourceId: externalId } = assignment;
@@ -82,8 +83,9 @@ export async function runSuspension(
         current.credentialsRef !== backend.credentialsRef
       )
         return finish({ status: "FAILED", code: "CONFIG_CHANGED" });
-      if (current.kind === "3xui")
-        return finish({ status: "UNSUPPORTED", code: "XUI_REVOCATION_UNVERIFIED" });
+      const policy = suspensionPolicy(current.kind);
+      if (policy.scope === "device")
+        return finish({ status: "UNSUPPORTED", code: policy.assignmentRefusal });
       if (!externalId?.trim())
         return finish({ status: "FAILED", code: "MISSING_RESOURCE" });
       const other = await tx.backendUser.findFirst({

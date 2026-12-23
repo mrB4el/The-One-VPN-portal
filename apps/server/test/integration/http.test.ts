@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { encryptVlessUrl, storeVlessSubscription } from "../../src/services/subscription.js";
+import { encryptVlessUrl, storeVlessSubscription } from "../../src/providers/panels/3xui/subscription.js";
 import { PrismaClient } from "@prisma/client";
 import pino from "pino";
 import type { FastifyInstance } from "fastify";
@@ -888,7 +888,24 @@ it("reveals only confirmed, owner-bound CSQTT with CSRF and rejects transplanted
     expect(success.headers["cache-control"]).toContain("no-store");
     const list=await local.inject({url:"/api/me/subscriptions",cookies});
     expect(list.json().devices[0].available).toBe(true);expect(list.body).not.toContain(link);
-    await db.backendUser.updateMany({where:{userId},data:{desiredStatus:"disabled"}});
+    await db.backend.update({where:{id:backendId},data:{kind:"unknown"}});
+    expect((await reveal()).statusCode).toBe(404);
+    let opened = 0;
+    const reference = await buildApp({config:cfg, db,logger:pino({level:"silent"}),oidc:fakeOidc(),
+      panelModules:[{kind:"reference", subscription: () => ({kind:"file",open:()=>{opened++;return "fixture-only";}})}]});
+    try {
+      await db.backend.update({where:{id:backendId},data:{kind:"reference"}});
+      const metadata = await reference.inject({url:"/api/me/subscriptions",cookies});
+      expect(metadata.json().devices[0]).toMatchObject({available:true,format:"file"});
+      expect(metadata.body).not.toContain("fixture-only");
+      expect(opened).toBe(0);
+      const read = () => reference.inject({url,method:"POST",cookies,headers});
+      expect((await read()).json()).toEqual({format:"file",content:"fixture-only"});
+      await db.backendUser.updateMany({where:{userId},data:{desiredStatus:"disabled"}});
+      expect((await read()).statusCode).toBe(404);
+      expect(opened).toBe(1);
+    } finally { await reference.close(); }
+    await db.backend.update({where:{id:backendId},data:{kind:"swg"}});
     expect((await reveal()).statusCode).toBe(404);
   } finally {await local.close()}
 });
@@ -1192,9 +1209,12 @@ it("managed xui removal deletes the client, confirms absence, and records disabl
     const identity = vlessIdentity({ panelGuid: guid, deviceId: device.id, inboundId: 9 }, "ab".repeat(32));
     await db.vpnDevice.update({ where: { id: device.id }, data: { backendResourceId: identity.email } });
     clients.push({ ...identity });
+    const legacy = await db.syncJob.create({data:{userId,backendId,action:"suspend",availableAt:new Date(0),
+      idempotencyKey:`suspend:${assignment.id}:1`,payloadJson:{assignmentId:assignment.id,version:1}}});
     await db.syncJob.create({ data: { userId, backendId, action: "suspend", idempotencyKey: `suspend:${assignment.id}:1:${device.id}`, payloadJson: { assignmentId: assignment.id, version: 1, deviceId: device.id } } });
     const { runManagedOnce } = await import("../../src/workers/managed-xui.js");
     expect(await runManagedOnce(db, config, backendId, send)).toBe("DONE");
+    expect(await db.syncJob.findUniqueOrThrow({where:{id:legacy.id}})).toMatchObject({status:"PENDING",attempts:0});
     expect(bulkDel).toEqual([{ emails: [identity.email], keepTraffic: false }]);
     expect(clients).toEqual([]);
     expect(await db.syncJob.count({ where: { userId, backendId, status: "DONE" } })).toBe(1);
@@ -1429,7 +1449,7 @@ it("explicit assignment checks policy again and creates the membership without i
     const before = calls.length;
     const { userId } = await seedUser("explicit-target", "USER");
     const op = await auth((await seedUser("explicit-operator", "OPERATOR")).sessionId);
-    const path = `${url}/assignments/${userId}`;
+    const path = `/api/admin/panels/assignments/${userId}`;
     const body = { backendId, revision };
     const post = (data = body, session = admin) =>
       local.inject({ url: path, method: "POST", payload: data, ...session });
@@ -1440,6 +1460,7 @@ it("explicit assignment checks policy again and creates the membership without i
     const { id: groupId } = await db.group.upsert({ where: { providerId_name: group }, create: group, update: {} });
     await db.userGroup.create({ data: { userId, groupId } });
     expect((await list()).json()).toEqual({ panels: [{ backendId, revision, name: payload.name, group: group.name }] });
+    expect((await local.inject({ url: `${url}/assignments/${userId}`, ...admin })).json()).toEqual((await list()).json());
     expect((await local.inject({ url: path, ...op })).statusCode).toBe(403);
     expect((await post(body, op)).statusCode).toBe(403);
     expect((await local.inject({ url: path, method: "POST", payload: body, cookies: admin.cookies })).statusCode).toBe(403);
@@ -1520,6 +1541,12 @@ it("job retry rechecks policy and allows one successor for exhausted resync only
     expect((await local.inject({url:path,method:"POST",cookies:admin.cookies})).statusCode).toBe(403);
     const list = async () => (await local.inject({url:"/api/admin/jobs?status=FAILED",...admin})).json().jobs.find((j:{id:number})=>j.id===source.id);
     expect(await list()).toMatchObject({retryCandidate:true,maxAttempts:5});
+    for (const data of [{kind:"unregistered"}, {enabled:false}, {credentialsRef:"changed"}]) {
+      await db.backend.update({where:{id:backendId},data});
+      expect(await list()).toMatchObject({retryCandidate:false});
+      expect((await retry()).statusCode).toBe(409);
+      await db.backend.update({where:{id:backendId},data:{kind:backend.kind,enabled:true,credentialsRef:backend.credentialsRef}});
+    }
     await db.user.update({where:{id:userId},data:{adminBlocked:true}});
     expect((await retry()).statusCode).toBe(409);
     await db.user.update({where:{id:userId},data:{adminBlocked:false}});
@@ -1568,7 +1595,12 @@ it("managed xui login assigns once and never issues a client until a device is r
     // Assignment no longer enqueues a provision job (ADR-0008: per device).
     expect(await tick()).toBe("IDLE");
     expect(await tick()).toBe("IDLE");
-    const devices = "/api/me/xui-devices";
+    const devices = "/api/me/devices";
+    const catalog = await local.inject({url:devices,...owner});
+    expect(catalog.statusCode).toBe(200);
+    expect(catalog.json().panels[0].backendId).toBe(backendId);
+    expect(catalog.json().panels[0]).not.toHaveProperty("policy");
+    expect((await local.inject({url:"/api/me/xui-devices",...owner})).json()).toEqual(catalog.json());
     const create = (title: string) =>
       local.inject({
         url: devices,

@@ -1,3 +1,4 @@
+import { suspensionKey } from "../providers/panels/suspension.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { Prisma } from "@prisma/client";
@@ -11,9 +12,8 @@ import {
 } from "../plugins/session-guard.js";
 import { recordAudit } from "../services/audit.js";
 import { subscriptionAccess } from "../services/subscription-access.js";
-import { resolvePanel } from "../services/xui-policy.js";
+import type { PanelModules } from "../providers/panels/modules.js";
 
-const path = "/api/me/xui-devices";
 const input = z
   .object({
     backendId: z.number().int().positive(),
@@ -32,7 +32,10 @@ export function deviceRoutes(
   { db, config }: AppDeps,
   guard: ReturnType<typeof makeSessionGuard>,
   reject: (req: { query: unknown }) => void,
+  modules: PanelModules,
+  alias?: {kind: string; path: string},
 ) {
+  const path = alias?.path ?? "/api/me/devices";
   const preHandler = [guard, makeRoleGuard(["USER"])];
   const write = {
     preHandler: [...preHandler, makeCsrfGuard()],
@@ -51,7 +54,9 @@ export function deviceRoutes(
         }))
       )
         throw new ApiError("SESSION_EXPIRED", "Expired", 401);
-      await tx.$queryRaw`SELECT id FROM "Backend" WHERE kind='3xui' ORDER BY id FOR SHARE`;
+      await tx.$queryRaw`SELECT b.id FROM "Backend" b
+        JOIN "BackendUser" a ON a."backendId" = b.id
+        WHERE a."userId" = ${userId} ORDER BY b.id FOR SHARE OF b`;
     }
     const { user, assignedGroup } = await subscriptionAccess(
       config,
@@ -62,20 +67,20 @@ export function deviceRoutes(
       where: {
         userId,
         desiredStatus: "enabled",
-        backend: { enabled: true, kind: "3xui" },
+        backend: { enabled: true, ...(alias ? {kind: alias.kind} : {}) },
       },
       include: { backend: true },
     });
     return rows.flatMap(({ backend, backendId, id: assignmentId, version }) => {
-      const entry = resolvePanel(config, backend);
-      if (!entry || !assignedGroup(entry.policy.provider, entry.policy.group))
+      const policy = modules.devicePolicy(backend);
+      if (!policy || !assignedGroup(policy.provider, policy.group))
         return [];
       const all = user.devices.filter((d) => d.backendId === backendId);
       const devices = all
         .filter(
           (d) =>
-            d.policy.startsWith("xui-slot:") &&
-            d.protocol === "VLESS" &&
+            d.policy.startsWith(policy.slotPrefix) &&
+            d.protocol === policy.protocol &&
             d.confirmedStatus === null &&
             d.desiredStatus === "requested" &&
             d.subscriptionCiphertext === null,
@@ -86,23 +91,26 @@ export function deviceRoutes(
           backendId,
           name: backend.name,
           devices,
-          issued: all.filter(d => d.protocol === "VLESS" && d.backendResourceId && (
-            (d.policy.startsWith("xui-slot:") && ["issue_failed", "remove"].includes(d.desiredStatus)) ||
-            (d.confirmedStatus === "enabled" && (d.policy === "default-employee" || d.policy === `xui-device:${d.id}`))))
+          issued: all.filter(d => d.protocol === policy.protocol && d.backendResourceId && (
+            (d.policy.startsWith(policy.slotPrefix) && ["issue_failed", "remove"].includes(d.desiredStatus)) ||
+            (d.confirmedStatus === "enabled" && policy.ownsIssued(d.id, d.policy))))
             .map(({ id, title, desiredStatus }) => ({ id, title, failed: desiredStatus === "issue_failed",
               pending: !["enabled", "issue_failed"].includes(desiredStatus) })),
           used: all.length,
-          limit: entry.policy.limit,
+          limit: policy.limit,
+          policy,
           assignmentId,
           version,
-          revision: entry.policy.revision,
+          revision: policy.revision,
         },
       ];
     });
   }
   app.get(path, { preHandler }, async (req) => {
     reject(req);
-    return { panels: await catalog(db, req.user!.id) };
+    const panels = await catalog(db, req.user!.id);
+    return { panels: panels.map(({ backendId, name, devices, issued, used, limit, assignmentId, version, revision }) =>
+      ({ backendId, name, devices, issued, used, limit, assignmentId, version, revision })) };
   });
   app.post(path, write, async (req, reply) => {
     reject(req);
@@ -126,8 +134,8 @@ export function deviceRoutes(
           userId,
           backendId,
           title,
-          protocol: "VLESS",
-          policy: `xui-slot:${randomUUID()}`,
+          protocol: panel.policy.protocol,
+          policy: panel.policy.slotPrefix + randomUUID(),
           desiredStatus: "requested",
         },
       });
@@ -175,7 +183,7 @@ export function deviceRoutes(
           data: { desiredStatus: operation, subscriptionCiphertext: null } });
         await tx.syncJob.create({ data: {
           userId, backendId, action: "suspend",
-          idempotencyKey: `suspend:${assignmentId}:${version}:${deviceId}`,
+          idempotencyKey: suspensionKey(assignmentId, version, deviceId),
           payloadJson: { assignmentId, version, revision, deviceId, operation },
         } });
         await recordAudit(tx, { actorType: "user", actorId: String(userId), backendId,
@@ -211,8 +219,8 @@ export function deviceRoutes(
           id: Number(id),
           userId,
           backendId: p.backendId,
-          protocol: "VLESS",
-          policy: { startsWith: "xui-slot:" },
+          protocol: p.policy.protocol,
+          policy: { startsWith: p.policy.slotPrefix },
           desiredStatus: "requested",
           confirmedStatus: null,
           subscriptionCiphertext: null,

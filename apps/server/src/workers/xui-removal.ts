@@ -5,6 +5,7 @@ import type { AppConfig } from "../config.js";
 import { ApiError } from "../errors.js";
 import { XuiClient } from "../providers/panels/xui.js";
 import { resolvePanel } from "../services/xui-policy.js";
+import { suspensionKey } from "../providers/panels/suspension.js";
 import { claim, lockLease, finishJob, MAX_ATTEMPTS, type Result } from "./lease.js";
 
 const payloadSchema = z.object({
@@ -45,7 +46,7 @@ export async function runXuiRemoval(
   fetchImpl: typeof fetch = fetch,
 ) {
   const entry = resolvePanel(config, backend);
-  const claimed = await claim(db, backend.id, "suspend");
+  const claimed = await claim(db, backend.id, "suspend", "device");
   if (!claimed) return "IDLE";
   const job = claimed;
   const { userId, backendId, id, attempts, idempotencyKey } = job;
@@ -63,7 +64,7 @@ export async function runXuiRemoval(
       const finish = (r: Result) => finishJob(tx, job, r);
       if (
         !payload ||
-        idempotencyKey !== `suspend:${payload.assignmentId}:${payload.version}:${payload.deviceId}`
+        idempotencyKey !== suspensionKey(payload.assignmentId, payload.version, payload.deviceId)
       )
         return finish({ status: "FAILED", code: "INVALID_INTENT" });
       if (

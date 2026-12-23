@@ -13,10 +13,15 @@ function Secret({ device, hide }: { device: Device; hide: () => void }) {
   const request = useRef<Promise<string> | null>(null);
   useEffect(() => {
     let live = true;
-    request.current ??= reveal(device.id);
+    let download: string | undefined;
+    request.current ??= reveal(device.id, device.format);
     request.current.then(
       (value) => {
-        if (live) set(value);
+        if (!live) return;
+        if (device.format === "file") {
+          download = URL.createObjectURL(new Blob([value], {type:"application/octet-stream"}));
+          set(download);
+        } else set(value);
       },
       (e) => {
         if (live) fail(error(e));
@@ -31,11 +36,12 @@ function Secret({ device, hide }: { device: Device; hide: () => void }) {
     window.addEventListener("pagehide", close);
     return () => {
       live = false;
+      if (download) URL.revokeObjectURL(download);
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("pagehide", close);
     };
-  }, [device.id, hide, error]);
+  }, [device.id, device.format, hide, error]);
   return (
     <div className="secret">
       {failure ? (
@@ -44,6 +50,10 @@ function Secret({ device, hide }: { device: Device; hide: () => void }) {
         </p>
       ) : !url ? (
         <p>{t("loading")}</p>
+      ) : device.format === "file" ? (
+        <div><p>{t("private")}</p>
+          <a className="btn" href={url} download={`vpn-${device.id}.conf`}>{t("downloadConfig")}</a>
+        </div>
       ) : (
         <>
           <QRCodeSVG
@@ -107,14 +117,14 @@ export function Devices({
                   onClick={() => show(visible === d.id ? undefined : d.id)}
                 >
                   <QrCode size={17} />
-                  {t(visible === d.id ? "hide" : "reveal")}
+                  {t(visible === d.id ? "hide" : d.format === "file" ? "showConfig" : "reveal")}
                 </button>
               ) : (
                 <span className="muted">{t("unavailable")}</span>
               )}
             </div>
             {allowed && d.available && visible === d.id && (
-              <Secret device={d} hide={hide} />
+              <Secret key={d.format ?? "url"} device={d} hide={hide} />
             )}
           </div>
         ))

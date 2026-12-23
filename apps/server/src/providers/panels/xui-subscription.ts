@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ApiError } from "../../errors.js";
-import { encryptVlessUrl } from "../../services/subscription.js";
+import { encryptVlessUrl } from "./3xui/subscription.js";
 import type { vlessIdentity } from "./xui-identity.js";
 
 const positive = z.number().int().safe().positive();

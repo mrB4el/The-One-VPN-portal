@@ -13,9 +13,9 @@ type SlotPanel = {
   devices: { id: number; title: string }[];
   issued?: { id: number; title: string; pending: boolean; failed?: boolean }[];
 };
-const endpoint = "/api/me/xui-devices";
+const endpoint = "/api/me/devices";
 const load = () => request(endpoint) as Promise<{ panels: SlotPanel[] }>;
-export function XuiSlots({ onIssued }: { onIssued: () => void }) {
+export function DeviceSlots({ onIssued }: { onIssued: () => void }) {
   const { t, error } = useUI();
   const [version, refresh] = useState(0);
   const { data, failure } = useResource(load, version);

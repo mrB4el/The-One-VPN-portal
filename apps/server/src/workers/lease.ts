@@ -6,10 +6,15 @@ type Outcome = "DONE" | "SUPERSEDED" | "FAILED" | "UNSUPPORTED" | "PENDING";
 export type Result = { status: Outcome; code?: string };
 
 // Claim in a single short statement. attempts is also a monotonically increasing fencing token.
-export async function claim(db: PrismaClient, backendId: number, action: "suspend" | "resync" | "provision") {
+export async function claim(db: PrismaClient, backendId: number,
+  ...request: [action: "resync" | "provision"] | [action: "suspend", scope: "device" | "assignment"]
+) {
+  const [action, scope] = request;
   const [job] = await db.$queryRaw<SyncJob[]>`
  UPDATE "SyncJob" SET status='RUNNING', attempts=attempts+1, "startedAt"=clock_timestamp()
  WHERE id=(SELECT id FROM "SyncJob" WHERE "backendId"=${backendId} AND action=${action}
+ -- Route before locking: the wrong worker must not spend an attempt or fail the job.
+ AND (action <> 'suspend' OR ("payloadJson" ? 'deviceId') = ${scope === "device"})
  AND ((status='PENDING' AND "availableAt"<=clock_timestamp()) OR
  (status='RUNNING' AND "startedAt" < clock_timestamp()-interval '60 seconds'))
  -- Do not accept absence while a provision for this device can still write.

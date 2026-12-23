@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { runtimeConfig } from "../services/setup.js";
-import { watchManaged } from "../workers/managed-xui.js";
+import { panelWorkers } from "../providers/panels/workers.js";
+import { panelRunner } from "../workers/panels.js";
 import { runLocalXui } from "../workers/xui.js";
 
 async function main() {
@@ -16,15 +17,16 @@ async function main() {
       const stop = new AbortController();
       process.once("SIGINT", () => stop.abort());
       process.once("SIGTERM", () => stop.abort());
-      if (!config.xuiProfiles?.length && !config.xuiTargets?.length) {
-        console.log("Worker idle: no XUI_PROFILES configured");
+      const workers = panelWorkers(db, config);
+      if (!workers.length) {
+        console.log("Worker idle: no panel workers configured");
         const { setTimeout } = await import("node:timers/promises");
         while (!stop.signal.aborted) await setTimeout(60000, undefined, { signal: stop.signal }).catch(e => {
           if (!stop.signal.aborted) throw e;
         });
         return;
       }
-      await watchManaged(db, config, stop.signal, (backendId, status) => {
+      await panelRunner(db, workers).watch(stop.signal, (backendId, status) => {
         if (status !== "IDLE")
           console.log(JSON.stringify({ backendId, status }));
       });

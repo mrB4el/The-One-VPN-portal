@@ -43,6 +43,7 @@ export async function subscriptionAccess(
           id: true,
           title: true,
           policy: true,
+          backend: { select: { kind: true } },
           protocol: true,
           backendId: true,
           desiredStatus: true,

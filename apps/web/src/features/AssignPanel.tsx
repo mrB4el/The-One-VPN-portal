@@ -14,7 +14,7 @@ export function AssignPanel({ id, name, busy, lock, cancel, done }: {
   done: (response: ActionResponse) => void;
 }) {
   const { t, error } = useUI();
-  const path = `/api/admin/xui/assignments/${id}`;
+  const path = `/api/admin/panels/assignments/${id}`;
   const load = useCallback(() => request(path) as Promise<{ panels: Option[] }>, [path]);
   const { data, failure } = useResource(load);
   const [chosen, choose] = useState<Option>();

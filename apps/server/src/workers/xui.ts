@@ -2,7 +2,7 @@ import type { Backend, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import { subscriptionAccess } from "../services/subscription-access.js";
-import { storeVlessSubscription, vlessAad, type SubscriptionBinding } from "../services/subscription.js";
+import { storeVlessSubscription, vlessAad, type SubscriptionBinding } from "../providers/panels/3xui/subscription.js";
 import { claim, lockLease, finishJob, MAX_ATTEMPTS, type Result } from "./lease.js";
 
 import { canReadPanel } from "../services/xui-policy.js";

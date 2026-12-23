@@ -194,7 +194,7 @@ it('explicit assignment requires ADMIN review and sends the selected revision', 
   const panel = {backendId:8,name:'Office',group:'vpn-users',revision:crypto.randomUUID()};
   const writes:unknown[] = [];
   vi.stubGlobal('fetch', async (url:string, init?:RequestInit) => {
-    if (url.endsWith('/xui/assignments/71')) {
+    if (url.endsWith('/panels/assignments/71')) {
       if(init?.method !== 'POST') return Response.json({panels:[panel]});
       writes.push(JSON.parse(String(init.body)));
       return Response.json({userId:71,backendId:8,jobsEnqueued:0});
@@ -558,6 +558,23 @@ it("lets only an administrator probe a registered 3X-UI profile", async () => {
   expect(host.textContent).toContain("VLESS #9");
 });
 
+import { Devices } from "../src/features/Devices";
+it("opens a file only on demand and drops its download on hide", async () => {
+  const fetchFile = vi.fn(async () => Response.json({format:"file",content:"fixture-only"}));
+  vi.stubGlobal("fetch",fetchFile);
+  const revoke = vi.fn();
+  const original = URL;
+  vi.stubGlobal("URL",class extends original { static createObjectURL=()=>"blob:fixture"; static revokeObjectURL=revoke; });
+  await act(async()=>root.render(<Devices allowed devices={[{id:7,title:"Lab",protocol:"demo",available:true,format:"file"}]}/>));
+  expect(fetchFile).not.toHaveBeenCalled();
+  expect(host.textContent).toContain("Показать файл");
+  await click("Показать файл");
+  expect(host.querySelector("a[download]")?.getAttribute("href")).toBe("blob:fixture");
+  expect(host.textContent).not.toContain("fixture-only");
+  await act(async()=>host.querySelector<HTMLButtonElement>(".device button")!.click());
+  expect(revoke).toHaveBeenCalledWith("blob:fixture");
+});
+
 it("refreshes a reserved device after issue without revealing its secret", async () => {
   vi.useFakeTimers();
   try {
@@ -569,7 +586,7 @@ it("refreshes a reserved device after issue without revealing its secret", async
     vi.stubGlobal("confirm", confirm);
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       if (url.endsWith("/access")) return Response.json({ allowed: true, status: issued ? "ACTIVE" : "PROVISIONING" });
-      if (url.endsWith("/xui-devices")) {
+      if (url.endsWith("/api/me/devices")) {
         if (init?.method === "POST") {
           reserved = true;
           return Response.json(device, { status: 201 });
@@ -616,7 +633,7 @@ it("explains pending device setup without offering a credential", async () => {
     Response.json(
       url.endsWith("/access")
         ? { allowed: true, status: "PROVISIONING" }
-        : url.endsWith("/xui-devices")
+        : url.endsWith("/api/me/devices")
           ? {
               panels: [
                 {
@@ -649,7 +666,7 @@ it("C1 shows platform steps and honest readiness without a subscription", async 
     Response.json(
       url.endsWith("/access")
         ? { allowed: true, status: "PROVISIONING" }
-        : url.endsWith("xui-devices")
+        : url.endsWith("/api/me/devices")
           ? {
               panels: [
                 {

@@ -6,7 +6,7 @@ import { vlessIdentity } from "../providers/panels/xui-identity.js";
 import { XuiClient } from "../providers/panels/xui.js";
 import { resolvePanel } from "../services/xui-policy.js";
 import { subscriptionAccess } from "../services/subscription-access.js";
-import { storeVlessSubscription } from "../services/subscription.js";
+import { storeVlessSubscription } from "../providers/panels/3xui/subscription.js";
 import { claim, lockLease, finishJob, MAX_ATTEMPTS, type Result } from "./lease.js";
 
 const plan = z.object({

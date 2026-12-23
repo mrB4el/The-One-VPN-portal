@@ -17,6 +17,7 @@ export interface Device {
   title: string;
   protocol: string;
   available: boolean;
+  format?: "file";
 }
 export interface Subscriptions {
   devices: Device[];
@@ -30,12 +31,17 @@ export const preview = () =>
   request("/api/me/identities/preview") as Promise<Preview>;
 export const subscriptions = () =>
   request("/api/me/subscriptions") as Promise<Subscriptions>;
-export async function reveal(id: number) {
+export async function reveal(id: number, format?: "file") {
   const data = (await request(
     `/api/me/subscriptions/${id}/reveal`,
     { method: "POST" },
     true,
-  )) as { url: string };
+  )) as { url?: string; format?: string; content?: string };
+  if (format === "file") {
+    if (data.format !== "file" || typeof data.content !== "string" || !data.content ||
+        new TextEncoder().encode(data.content).length > 65536) throw new Error();
+    return data.content;
+  }
   if (
     typeof data.url !== "string" ||
     !/^https:\/\/[^\s]+$/.test(data.url) ||

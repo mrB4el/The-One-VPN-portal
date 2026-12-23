@@ -18,6 +18,8 @@
   "none": "No devices yet",
   "unavailable": "Subscription unavailable",
   "reveal": "Show QR and link",
+  "showConfig": "Show file",
+  "downloadConfig": "Download configuration",
   "hide": "Hide",
   "private": "Keep this link and QR code private. They grant VPN access.",
   "copy": "Copy link",

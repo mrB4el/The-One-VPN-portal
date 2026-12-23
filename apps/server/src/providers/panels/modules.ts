@@ -1,5 +1,6 @@
 import type { Backend, Prisma } from "@prisma/client";
 import { z } from "zod";
+import { suspensionPolicy } from "./suspension.js";
 import { ApiError } from "../../errors.js";
 
 const counter = z.number().int().safe().nonnegative().nullable().optional();
@@ -7,10 +8,44 @@ const reading = z.object({
   enabled: z.boolean().optional(), online: counter, up: counter, down: counter,
 }).strip().refine(value => Object.values(value).some(v => v != null));
 
+type Access = Awaited<ReturnType<typeof import("../../services/subscription-access.js").subscriptionAccess>>;
+export interface SubscriptionContext {
+  userId: number;
+  device: Access["user"]["devices"][number];
+  assignment: Access["user"]["backendUsers"][number];
+  assignedGroup: Access["assignedGroup"];
+}
 export interface PanelModule {
+  // Selecting a delivery never opens a credential. Only the owner reveal calls open().
+  subscription?(context: SubscriptionContext): {kind: "url" | "file"; open(): string} | undefined;
+  readonly credentialsPrefix?: string;
+  reserved?(policy: string): boolean;
   readonly kind: string;
+  work?(panel: Backend): Promise<string>;
+  poll?(): Promise<{id:number}[]>;
+  adminRoutes?(app: import("fastify").FastifyInstance,
+    guard: ReturnType<typeof import("../../plugins/session-guard.js").makeSessionGuard>): void;
+  assignments?: {
+    options(tx: Prisma.TransactionClient, userId: number): Promise<{
+      backendId: number; revision: string; name: string; group: string;
+    }[]>;
+    request(tx: Prisma.TransactionClient, userId: number, actor: number,
+      data: {backendId: number; revision: string}): Promise<boolean>;
+  };
   /** Transaction-local planning only. Do not call upstream inside a login. */
   planLogin?(tx: Prisma.TransactionClient, userId: number): Promise<void>;
+  /** Local eligibility hint; ownership and permission are rechecked under lock. */
+  resyncRetry?(panel: Readonly<Backend>, error: string | null):
+    { provider: string; group: string; protocol: string } | undefined;
+  /** Only modules implementing the per-device provision/remove job contract. */
+  readonly devices?: {
+    legacyPath?: string;
+    resolve(panel: Readonly<Backend>): {
+      provider: string; group: string; limit: number; revision: string;
+      protocol: string; slotPrefix: string;
+      ownsIssued(id: number, policy: string): boolean;
+    } | undefined;
+  };
   readonly monitor?: {
     /** Local eligibility only. Inventory must never contact remote panels. */
     supports(panel: Readonly<Backend>): boolean;
@@ -22,6 +57,9 @@ export function createPanelModules(entries: readonly PanelModule[]) {
   const modules = new Map<string, PanelModule>();
   for (const entry of entries) {
     if (!entry.kind.trim() || modules.has(entry.kind)) throw new Error("Invalid or duplicate panel module");
+    if (entry.devices && suspensionPolicy(entry.kind).scope !== "device") {
+      throw new Error("Device suspension policy required before enabling device management");
+    }
     modules.set(entry.kind, entry);
   }
   function resolve(panel: Backend) {
@@ -29,8 +67,45 @@ export function createPanelModules(entries: readonly PanelModule[]) {
     return panel.enabled && monitor?.supports(panel) ? monitor : undefined;
   }
   return {
+    async work(panel: Backend) {
+      if (!panel.enabled) return "IDLE";
+      return modules.get(panel.kind)?.work?.(panel) ?? "UNSUPPORTED";
+    },
+    mountAdmin(...args: Parameters<NonNullable<PanelModule["adminRoutes"]>>) {
+      for (const entry of modules.values()) entry.adminRoutes?.(...args);
+    },
+    async assignmentOptions(tx: Prisma.TransactionClient, userId: number) {
+      const panels = [];
+      for (const entry of modules.values()) {
+        if (entry.assignments) panels.push(...await entry.assignments.options(tx, userId));
+      }
+      return panels.map(({backendId, revision, name, group}) => ({backendId, revision, name, group}));
+    },
+    async requestAssignment(tx: Prisma.TransactionClient, userId: number, actor: number,
+      data: {backendId: number; revision: string}) {
+      // Each adapter rechecks the locked panel kind, revision and membership before writing.
+      const row = await tx.backend.findUnique({where:{id:data.backendId},select:{kind:true, enabled:true}});
+      if (!row?.enabled) return false;
+      return modules.get(row.kind)?.assignments?.request(tx, userId, actor, data) ?? false;
+    },
     async planLogin(tx: Prisma.TransactionClient, userId: number) {
       for (const entry of modules.values()) await entry.planLogin?.(tx, userId);
+    },
+    resyncRetry(panel: Backend, error: string | null) {
+      if (panel.enabled) return modules.get(panel.kind)?.resyncRetry?.(panel, error);
+    },
+    deviceAliases: entries.flatMap(({kind, devices}) => devices?.legacyPath
+      ? [{kind, path: devices.legacyPath}] : []),
+    devicePolicy(panel: Backend) {
+      if (panel.enabled) return modules.get(panel.kind)?.devices?.resolve(panel);
+    },
+    reserved(kind: string, policy: string) {
+      return modules.get(kind)?.reserved?.(policy) ?? false;
+    },
+    subscription(context: SubscriptionContext) {
+      const { kind, credentialsRef } = context.assignment.backend;
+      if (entries.some(m => m.kind !== kind && m.credentialsPrefix && credentialsRef.startsWith(m.credentialsPrefix))) return;
+      return modules.get(kind)?.subscription?.(context);
     },
     capabilities(panel: Backend) {
       return resolve(panel) ? { monitoring: true } : undefined;

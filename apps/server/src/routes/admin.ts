@@ -1,6 +1,7 @@
 import { retryCandidate, retryJob } from "../services/job-retry.js";
 import { MAX_ATTEMPTS } from "../workers/lease.js";
 import { securityRoutes } from "./security.js";
+import { assignmentRoutes } from "./panel-assignments.js";
 import { setupRoutes } from "./setup.js";
 import { idpRoutes } from "./idp.js";
 import { brandingRoutes } from "./branding.js";
@@ -71,6 +72,7 @@ export async function adminRoutes(
   const sessionGuard = makeSessionGuard(db, config.cookieName, policyRevisions(config));
   brandingRoutes(app, deps, sessionGuard);
   securityRoutes(app, deps, sessionGuard);
+  assignmentRoutes(app, deps, sessionGuard, modules);
   setupRoutes(app, deps, sessionGuard);
   idpRoutes(app, deps, sessionGuard);
   const roleGuard = makeRoleGuard(["OPERATOR", "ADMIN"]);
@@ -217,11 +219,12 @@ export async function adminRoutes(
     if (!status.success) throw new ApiError("INVALID_REQUEST", "Invalid job status", 400);
     const where = status.data ? { status: status.data } : {};
     const jobs = await db.syncJob.findMany({
+      include: { backend: true },
       where,
       orderBy: { createdAt: "desc" },
       take: limit,
     });
-    const candidates = req.user?.role === "ADMIN" ? jobs.filter(retryCandidate) : [];
+    const candidates = req.user?.role === "ADMIN" ? jobs.filter(job => retryCandidate(modules, job)) : [];
     const latest = candidates.length ? await db.syncJob.groupBy({
       by: ["userId", "backendId"], _max: { id: true },
       where: { action: "resync", OR: candidates.map(({ userId, backendId }) => ({ userId, backendId })) },
@@ -230,7 +233,7 @@ export async function adminRoutes(
     return {
       jobs: jobs.map((j) => ({
         maxAttempts: MAX_ATTEMPTS,
-        retryCandidate: latestIds.has(j.id) && retryCandidate(j),
+        retryCandidate: latestIds.has(j.id) && retryCandidate(modules, j),
         id: j.id,
         userId: j.userId,
         backendId: j.backendId,
@@ -250,7 +253,7 @@ export async function adminRoutes(
     config: { rateLimit: { max: config.rateLimitStrictMax } },
   }, async req => {
     const id = parseId((req.params as Record<string, string>).id ?? "");
-    return db.$transaction(tx => retryJob(tx, config, id, req.user!.id));
+    return db.$transaction(tx => retryJob(tx, config, modules, id, req.user!.id));
   });
 
   app.get("/api/admin/audit", readOpts, async (req) => {

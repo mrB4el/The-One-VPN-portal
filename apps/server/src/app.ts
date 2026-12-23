@@ -11,13 +11,9 @@ import { meRoutes } from "./routes/me.js";
 import { adminRoutes } from "./routes/admin.js";
 import type { OidcService } from "./auth/flow.js";
 
-import { createPanelModules, type PanelModule } from "./providers/panels/modules.js";
-import { xuiModule } from "./providers/panels/3xui/module.js";
-import { xuiRoutes } from "./routes/xui.js";
+import { installPanels, type PanelDependencies } from "./providers/panels/builtins.js";
 
-export interface AppDeps {
-  panelModules?: readonly PanelModule[];
-  xuiFetch?: typeof fetch;
+export interface AppDeps extends PanelDependencies {
   directories?: import("./providers/directory/registry.js").Directories;
   config: AppConfig;
   db: PrismaClient;
@@ -55,11 +51,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   await healthRoutes(app, deps);
-  const modules = createPanelModules([xuiModule(deps), ...(deps.panelModules ?? [])]);
+  const modules = installPanels(deps);
   await authRoutes(app, deps, modules);
-  await meRoutes(app, deps);
+  await meRoutes(app, deps, modules);
   const guard = await adminRoutes(app, deps, modules);
-  xuiRoutes(app, deps, guard);
+  modules.mountAdmin(app, guard);
 
   return app;
 }

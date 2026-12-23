@@ -1,3 +1,4 @@
+import { suspensionKey } from "../providers/panels/suspension.js";
 import { z } from "zod";
 import type { Backend } from "@prisma/client";
 import { XuiClient } from "../providers/panels/xui.js";
@@ -130,7 +131,7 @@ export async function planXui(
           await tx.syncJob.create({
             data: {
               userId, backendId, action: "suspend",
-              idempotencyKey: `suspend:${row.id}:${row.version}:${device.id}`,
+              idempotencyKey: suspensionKey(row.id, row.version, device.id),
               payloadJson: { assignmentId: row.id, version: row.version, deviceId: device.id },
             },
           });

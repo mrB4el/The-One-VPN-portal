@@ -1,4 +1,4 @@
-import { deviceRoutes } from "./xui-devices.js";
+import { deviceRoutes } from "./devices.js";
 import { subscriptionRoutes } from "./subscriptions.js";
 import { policyRevisions } from "../services/policy.js";
 import type { FastifyInstance } from "fastify";
@@ -15,11 +15,13 @@ import { parseCsvList, providers } from "../config.js";
 export async function meRoutes(
   app: FastifyInstance,
   deps: AppDeps,
+  modules: import("../providers/panels/modules.js").PanelModules,
 ): Promise<void> {
   const guard = makeSessionGuard(deps.db, deps.config.cookieName, policyRevisions(deps.config));
 
-  subscriptionRoutes(app, deps, guard, rejectUserId);
-  deviceRoutes(app, deps, guard, rejectUserId);
+  subscriptionRoutes(app, deps, guard, rejectUserId, modules);
+  deviceRoutes(app, deps, guard, rejectUserId, modules);
+  for (const alias of modules.deviceAliases) deviceRoutes(app, deps, guard, rejectUserId, modules, alias);
 
   function rejectUserId(req: { query: unknown }): void {
     const query = req.query as Record<string, unknown>;

@@ -152,7 +152,7 @@ const icons = {
   idp: KeyRound,
 };
 const tabs = ["overview", "users", "panels", "jobs", "audit", "idp", "security", "brand"] as const;
-import { XuiEditor } from "../features/XuiEditor";
+import { PanelEditors, PanelWarnings, panelJobError } from "../providers/panels";
 export function AdminPage({
   manage,
 }: {
@@ -209,7 +209,7 @@ export function AdminPage({
           ) : tab === "panels" ? (
             <>
               <Panels revision={revision} />
-              {manage && <XuiEditor key={revision} refresh={refresh} />}
+              {manage && <PanelEditors key={revision} refresh={refresh} />}
             </>
           ) : tab === "jobs" ? (
             <Jobs {...{revision, manage, busy, lock, refresh}} />
@@ -750,9 +750,7 @@ function Panels({ revision }: { revision: number }) {
   if (!data) return <p role="status">{t("loading")}</p>;
   return (
     <section className="card">
-      {data.panels.some((p) => p.kind === "3xui") && (
-        <p className="notice">{t("adm_panelWarning")}</p>
-      )}
+      <PanelWarnings inventory={data.panels} />
       <Table
         columns={[
           "#",
@@ -857,8 +855,7 @@ function Jobs({ revision, manage, busy, lock, refresh }: {
             `${j.attempts} / ${j.maxAttempts}`,
             date(j.createdAt),
             date(j.completedAt),
-            j.lastError === "XUI_SUB_UNVERIFIED" ? t("c_unverified") :
-              j.lastError === "XUI_REVOCATION_UNVERIFIED" ? t("c_strictRefusal") : j.lastError ? t("adm_yes") : "—",
+            j.lastError ? t(panelJobError(j.lastError)) : "—",
             j.status === "PENDING" && j.attempts > 0 ? date(j.availableAt) : "—",
             manage && j.retryCandidate && j.action === "resync" && j.status === "FAILED" ?
               <button className="btn" disabled={busy || !!pending} onClick={() => {

@@ -6,30 +6,34 @@ import { ApiError } from "../errors.js";
 import { MAX_ATTEMPTS } from "../workers/lease.js";
 import { recordAudit } from "./audit.js";
 import { subscriptionAccess } from "./subscription-access.js";
-import { resolvePanel } from "./xui-policy.js";
+import type { PanelModules } from "../providers/panels/modules.js";
 
 const intent = z.object({ assignmentId: z.number().int().positive(), version: z.number().int().nonnegative() }).strict();
 const conflict = () => new ApiError("CONFLICT", "Job cannot be retried", 409);
 
-export function retryCandidate(job: SyncJob) {
+function exhaustedResync(job: SyncJob) {
   const prefix = `resync:${job.userId}:${job.backendId}:`;
   return job.action === "resync" && job.status === "FAILED" && job.completedAt !== null &&
-    job.attempts === MAX_ATTEMPTS && job.lastError === "XUI_SUB_UNVERIFIED" &&
+    job.attempts === MAX_ATTEMPTS &&
     job.idempotencyKey.startsWith(prefix) && z.string().uuid().safeParse(job.idempotencyKey.slice(prefix.length)).success &&
     intent.safeParse(job.payloadJson).success;
 }
 
+export function retryCandidate(modules: PanelModules, job: SyncJob & {backend: Backend}) {
+  return exhaustedResync(job) && !!modules.resyncRetry(job.backend, job.lastError);
+}
+
 // Keep the original terminal record and its fencing token. Serialize with admin resync
 // and the worker; a successor permanently supersedes this retry decision.
-export async function retryJob(tx: Prisma.TransactionClient, config: AppConfig, id: number, actorId: number) {
+export async function retryJob(tx: Prisma.TransactionClient, config: AppConfig, modules: PanelModules, id: number, actorId: number) {
   const source = await tx.syncJob.findUnique({ where: { id } });
   if (!source) throw new ApiError("NOT_FOUND", "Unknown job", 404);
-  if (!retryCandidate(source) || !config.subscriptionKeyHex) throw conflict();
+  if (!exhaustedResync(source)) throw conflict();
   const { userId, backendId } = source;
   await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "BackendUser" WHERE "userId"=${userId} AND "backendId"=${backendId} FOR UPDATE`;
   const [panel] = await tx.$queryRaw<Backend[]>`SELECT * FROM "Backend" WHERE id=${backendId} FOR SHARE`;
-  const policy = panel?.enabled && resolvePanel(config, panel)?.policy;
+  const policy = panel && modules.resyncRetry(panel, source.lastError);
   if (!policy || await tx.syncJob.findFirst({ where: {
     userId, backendId, action: "resync", OR: [{ id: { gt: id } }, { status: { in: ["RUNNING", "PENDING"] } }],
   } })) throw conflict();
@@ -41,7 +45,7 @@ export async function retryJob(tx: Prisma.TransactionClient, config: AppConfig, 
   const devices = user.devices.filter(d => d.backendId === backendId && d.backendResourceId === resource);
   const device = devices[0];
   if (!granted || user.role !== "USER" || !assignedGroup(policy.provider, policy.group) ||
-      !assignment?.lastSyncedAt || !resource || devices.length !== 1 || !device || device.protocol !== "VLESS" ||
+      !assignment?.lastSyncedAt || !resource || devices.length !== 1 || !device || device.protocol !== policy.protocol ||
       device.confirmedStatus !== "enabled" || device.desiredStatus !== "enabled" ||
       await tx.backendUser.count({ where: { backendId, externalResourceId: resource } }) !== 1) throw conflict();
   const job = await tx.syncJob.create({ data: {

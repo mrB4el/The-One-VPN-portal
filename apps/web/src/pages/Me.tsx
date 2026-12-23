@@ -10,7 +10,7 @@ import { SetupGuide } from "../features/SetupGuide";
 import { getAccess, type MeUser } from "../api";
 import { useUI } from "../ui";
 import { Identities } from "../features/Identities";
-import { XuiSlots } from "../features/XuiSlots";
+import { DeviceSlots } from "../features/DeviceSlots";
 import { Devices } from "../features/Devices";
 import { subscriptions } from "../features/portal";
 import { useResource } from "../features/useResource";
@@ -99,7 +99,7 @@ export function MePage({ user }: { user: MeUser }) {
             </dl>
           </section>
           {user.role === "USER" && (active || pending) && (
-            <XuiSlots key={revision} onIssued={refresh} />
+            <DeviceSlots key={revision} onIssued={refresh} />
           )}
           <section className="card">
             <h2>

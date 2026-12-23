@@ -86,10 +86,10 @@ function openSecret(key: string | undefined, settings: Settings, secret: string)
   return Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString("utf8");
 }
 
-import { refreshTokens } from "./xui-tokens.js";
+import { refreshPanels } from "../providers/panels/configuration.js";
 export async function runtimeConfig(db: PrismaClient, env: NodeJS.ProcessEnv = process.env): Promise<AppConfig> {
   const config = await identityConfig(db, env);
-  await refreshTokens(db, config);
+  await refreshPanels(db, config);
   return config;
 }
 

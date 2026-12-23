@@ -7,7 +7,7 @@ import { PrismaClient } from "@prisma/client";
 import { runtimeConfig, setupAdmin } from "./services/setup.js";
 import { createLogger } from "./logger.js";
 import { buildApp } from "./app.js";
-import { refreshTokens } from "./services/xui-tokens.js";
+import { refreshPanels } from "./providers/panels/configuration.js";
 
 
 async function main(): Promise<void> {
@@ -30,7 +30,7 @@ async function main(): Promise<void> {
   const timer = setInterval(() => {
     if (running) return;
     running = true;
-    void Promise.allSettled([cleanup(), expireDirectoryAccess(db), refreshTokens(db, config)]).then(results => {
+    void Promise.allSettled([cleanup(), expireDirectoryAccess(db), refreshPanels(db, config)]).then(results => {
       running = false;
       if (results.some(r => r.status === "rejected")) logger.error("Directory expiry, session cleanup or panel refresh failed");
     });

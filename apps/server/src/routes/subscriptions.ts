@@ -1,4 +1,4 @@
-import { decryptSubscription, vlessAad } from "../services/subscription.js";
+import type { PanelModules } from "../providers/panels/modules.js";
 import type { FastifyInstance } from "fastify";
 import type { Prisma } from "@prisma/client";
 import type { AppDeps } from "../app.js";
@@ -8,7 +8,6 @@ import {
   type makeSessionGuard,
 } from "../plugins/session-guard.js";
 import { recordAudit } from "../services/audit.js";
-import { canReadPanel } from "../services/xui-policy.js";
 import { subscriptionAccess } from "../services/subscription-access.js";
 
 export function subscriptionRoutes(
@@ -16,23 +15,15 @@ export function subscriptionRoutes(
   { db, config }: AppDeps,
   guard: ReturnType<typeof makeSessionGuard>,
   reject: (req: { query: unknown }) => void,
+  modules: PanelModules,
 ) {
-  const key = config.subscriptionKeyHex;
   async function snapshot(tx: Prisma.TransactionClient, userId: number) {
     const { user, granted, assignedGroup } = await subscriptionAccess(config, tx, userId);
-    const devices = user.devices.filter(d=>!d.policy.startsWith("xui-slot:")).map((d) => {
-      const assignment = user.backendUsers.find(b => b.backendId === d.backendId && b.lastSyncedAt && canReadPanel(config,b.backend,assignedGroup));
-      let aad: string | undefined;
-      if (key && granted && assignment && d.desiredStatus === "enabled" && d.confirmedStatus === "enabled") {
-        if (d.protocol.toUpperCase() === "CSQTT" && d.subscriptionCiphertext?.startsWith("v1.")) {
-          aad = `vpn:v1:${userId}:${d.backendId}:${d.id}`;
-        } else if (d.protocol === "VLESS" && assignment.backend.kind === "3xui" &&
-            d.subscriptionCiphertext?.startsWith("v2.") && d.backendResourceId) {
-          aad = vlessAad({ userId, backendId: d.backendId, deviceId: d.id,
-            assignmentId: assignment.id, version: assignment.version, externalResourceId: d.backendResourceId });
-        }
-      }
-      return { ...d, aad, available: aad !== undefined };
+    const devices = user.devices.filter(d => !modules.reserved(d.backend.kind, d.policy)).map(device => {
+      const assignment = user.backendUsers.find(b => b.backendId === device.backendId && b.lastSyncedAt);
+      const delivery = granted && assignment && device.desiredStatus === "enabled" && device.confirmedStatus === "enabled"
+        ? modules.subscription({userId, device, assignment, assignedGroup}) : undefined;
+      return { id: device.id, title: device.title, protocol: device.protocol, delivery };
     });
     const lastSyncedAt = user.backendUsers.reduce<Date | null>(
       (last, b) =>
@@ -48,11 +39,12 @@ export function subscriptionRoutes(
     const { devices, lastSyncedAt } = await snapshot(db, req.user!.id);
     return {
       lastSyncedAt,
-      devices: devices.map(({ id, title, protocol, available }) => ({
+      devices: devices.map(({ id, title, protocol, delivery }) => ({
         id,
         title,
         protocol,
-        available,
+        available: !!delivery,
+        ...(delivery?.kind === "file" ? {format:"file"} : {}),
       })),
     };
   });
@@ -82,11 +74,13 @@ export function subscriptionRoutes(
         )
           throw new ApiError("SESSION_EXPIRED", "Session expired", 401);
         const device = (await snapshot(tx, owner)).devices.find(
-          (d) => String(d.id) === id && d.available,
+          (d) => String(d.id) === id && d.delivery,
         );
-        if (!device?.aad || !key)
+        if (!device?.delivery)
           throw new ApiError("NOT_FOUND", "Subscription unavailable", 404);
-        const url = decryptSubscription(key, device.subscriptionCiphertext!, device.aad);
+        const value = device.delivery.open();
+        if (!value || Buffer.byteLength(value) > (device.delivery.kind === "file" ? 65536 : 2048))
+          throw new ApiError("BACKEND_UNAVAILABLE", "Invalid subscription", 503);
         await recordAudit(tx, {
           actorType: "user",
           actorId: String(owner),
@@ -95,7 +89,7 @@ export function subscriptionRoutes(
           targetId: id,
           success: true,
         });
-        return { url };
+        return device.delivery.kind === "file" ? {format:"file", content:value} : {url:value};
       });
     },
   );

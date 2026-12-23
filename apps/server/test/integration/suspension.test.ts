@@ -31,6 +31,34 @@ it("xui gate refuses even a purported proof without contacting the adapter", asy
     await db.backend.update({where:{id:f.backend.id}, data:{kind:"worker-fixture"}});
   }
 });
+it("keeps per-device intents out of assignment leases, including on repeated blocks", async () => {
+  const f = await fixture();
+  const userId = f.user.id, backendId = f.backend.id;
+  try {
+    await db.backend.update({where:{id:backendId},data:{kind:"3xui"}});
+    f.backend.kind = "3xui";
+    await db.syncJob.delete({where:{idempotencyKey:f.key}});
+    const issued = [];
+    for (const policy of ["a", "b", "reserved"]) {
+      const device = await db.vpnDevice.create({data:{userId, backendId, protocol:"VLESS", policy,
+        title:policy, backendResourceId:policy === "reserved" ? null : randomUUID()}});
+      if (device.backendResourceId) issued.push(device.id);
+    }
+    const block = () => db.$transaction(tx => enqueueSuspensions(tx,userId));
+    expect((await block()).jobsEnqueued).toBe(2);
+    expect((await block()).jobsEnqueued).toBe(0);
+    expect(await f.run()).toBe("IDLE");
+    const rows = await db.syncJob.findMany({where:{userId, backendId},orderBy:{id:"asc"}});
+    expect(rows).toMatchObject(issued.map(deviceId => ({
+      status:"PENDING", attempts:0, idempotencyKey:`${f.key}:${deviceId}`,
+      payloadJson:{assignmentId:f.row.id,version:1,deviceId},
+    })));
+    expect(f.inspect).not.toHaveBeenCalled();
+  } finally {
+    await db.backend.update({where:{id:backendId},data:{kind:"worker-fixture"}});
+  }
+});
+
 async function fixture() {
   const backend = await db.backend.create({
     data: {
