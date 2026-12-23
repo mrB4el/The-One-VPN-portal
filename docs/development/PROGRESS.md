@@ -220,6 +220,8 @@ docker compose up -d --build
 
 ## 7. Change log
 
+- 2026-12-23 — 1.2.0 release candidate: UI CI 51235735085 passed. Aligned package versions, release workflow, upgrade instructions and changelog. Additive XuiToken table; preserve pgdata and keys.
+
 - 2026-12-23 — v1.1.2: tag CI 51115976947, three GHCR manifests and release verified; main 340a04d CI 51234443043 passed. Coolify IMAGE_TAG only, footer 1.1.2 and healthz 200 ok.
 - 2026-12-23 — 1.2.0 UI: system type, grouped navigation, login disclosure, platform picker inspired by [Open UI](https://github.com/21ar/open-ui/blob/main/guides/shots/0342/DESIGN.md). Built workspace, web 48/48; disposable Edge demo 320/375/390/1360 px, keyboard, touch, reduced motion, selected hover and page overflow checked. Not deployed. Next: release gates for 1.2.0.
 

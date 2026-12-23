@@ -4,7 +4,7 @@ Use `docker-compose.coolify.yml` from the repository root or paste it into a Com
 SQL is embedded in the images. No repository preservation or host SQL mounts are needed.
 Use a dedicated PostgreSQL volume. Never attach a shared cluster. Back up the DB and keys before upgrades.
 
-1. Set `IMAGE_TAG=1.1.1` or a newer matching release of all three GHCR images
+1. Set `IMAGE_TAG=1.2.0` or a newer matching release of all three GHCR images
    (`the-one-vpn-portal`, `the-one-vpn-portal-web`, `the-one-vpn-portal-db-init`).
    Grant Coolify pull access to any private packages. When upgrading, keep the same
    resource, `pgdata` and credentials. Remove obsolete custom mounts at `/init.sql`,
@@ -53,7 +53,7 @@ changes only the display name and editor revision, even if the panel is disabled
 When no profiles are registered, the catalog is read-only. Endpoints and service credentials
 remain operator-managed by default.
 
-**Optional portal-managed token (1.2.0 development).** After applying migration
+**Optional portal-managed token (1.2.0).** After applying migration
 `20261222140000_xui_token` and the managed XUI grants, set `managedToken: true`
 in the approved HTTPS profile object in `XUI_PROFILES` (JSON: `"managedToken":true`).
 Leave its `XUI_<ID>_TOKEN` empty on both API and worker. Keep the existing independent

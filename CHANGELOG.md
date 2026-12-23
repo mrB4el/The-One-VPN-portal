@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-23
+
+Upgrade all three images together with `IMAGE_TAG=1.2.0`. Back up PostgreSQL and retain existing keys. The migration adds `XuiToken`; managed tokens are opt-in. Selective revocation of active tunnels on 3X-UI 3.12.0 remains unverified.
+
 ### Changed
 - Refreshed sign-in, account and admin navigation with neutral surfaces, system typography and a segmented platform picker. Published accent colors still apply.
 
