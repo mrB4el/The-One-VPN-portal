@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, KeyRound } from "lucide-react";
+import { ArrowRight, ChevronDown, KeyRound } from "lucide-react";
 import { ApiClientError, loginUrl, request } from "../api";
 import { providers } from "../features/portal";
 import { useResource } from "../features/useResource";
@@ -44,7 +44,7 @@ export function LoginPage({ changed }: { changed: boolean }) {
           <p role="alert">{t("noProviders")}</p>
         )}
         <details className="local-login" open={data?.providers?.length === 0}>
-          <summary>{t("localLogin")}</summary>
+          <summary>{t("localLogin")}<ChevronDown size={18} aria-hidden="true" /></summary>
           <form method="post" onSubmit={async event => {
             event.preventDefault();
             if (busy) return;

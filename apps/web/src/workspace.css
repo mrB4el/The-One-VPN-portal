@@ -1,27 +1,4 @@
 /* Portal workspace: retain the deployment palette and OS contrast preferences. */
-.personal .access {
-  position: relative;
-  overflow: hidden;
-  background: linear-gradient(112deg, var(--card) 26%, var(--tint));
-}
-.personal .access::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: repeating-radial-gradient(
-    ellipse at 115% 0,
-    transparent 0 15px,
-    var(--accent) 16px,
-    transparent 17px 26px
-  );
-  opacity: 0.12;
-  mask-image: linear-gradient(90deg, transparent 43%, black);
-}
-.access-top,
-.facts {
-  position: relative;
-}
 .personal .facts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -96,19 +73,27 @@
 .platforms {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
+  padding: 4px;
+  border-radius: calc(var(--radius) * .75);
+  background: var(--bg);
   margin-bottom: 16px;
 }
 .platforms .btn {
   padding: 8px 11px;
+  flex: 1 1 auto;
+  border-color: transparent;
+  background: transparent;
   font-size: 0.86rem;
   gap: 5px;
 }
-.platforms [aria-pressed="true"],
-.rail [aria-current="page"] {
-  background: var(--tint);
+.platforms .btn[aria-pressed="true"] {
+  background: var(--card);
   color: var(--accent);
-  border-color: var(--accent);
+  box-shadow: 0 1px 5px #0002;
+}
+@media (forced-colors: active) {
+  .platforms [aria-pressed="true"], .rail [aria-current="page"] { text-decoration: underline; }
 }
 .setup ol {
   padding: 0;
@@ -183,8 +168,12 @@
   gap: 6px;
   position: sticky;
   top: 24px;
-  padding-right: 16px;
-  border-right: 1px solid var(--border);
+  padding: 6px;
+  background: var(--card);
+  border-radius: var(--radius);
+}
+@media (min-width: 1101px) and (min-height: 650px) {
+  .rail { top: 96px; max-height: calc(100dvh - 116px); overflow: auto; }
 }
 .rail p {
   margin: 8px 12px 12px;
@@ -198,9 +187,9 @@
   text-align: left;
 }
 .rail .btn[aria-current="page"] {
-  background: var(--tint);
+  background: var(--accent);
+  color: var(--card);
   box-shadow: none;
-  border-color: var(--border);
 }
 .admin .metrics .card {
   padding: 18px;
@@ -233,7 +222,7 @@
     flex-wrap: wrap;
     position: static;
     border: 0;
-    padding: 0;
+    padding: 6px;
   }
   .rail p {
     display: none;
@@ -324,7 +313,9 @@
   }
 }
 .local-login {margin-top:1.5rem}
-.local-login summary {cursor:pointer; color:var(--muted)}
+.local-login summary {min-height:44px; color:var(--text); font-weight:600}
+.local-login summary svg {color:var(--muted)}
+.local-login input:read-only {background:var(--bg); color:var(--muted)}
 .local-login form {display:grid; gap:1rem; margin-top:1rem}
 .local-login input,.oidc-setup label input:not([type=checkbox]) {display:block; width:100%; min-width:0; margin-top:.4rem; padding:.7rem; border:1px solid var(--border); border-radius:8px; background:transparent; color:inherit}
 .oidc-setup label:has(input:not([type=checkbox])) {display:block; width:min(100%,36rem)}

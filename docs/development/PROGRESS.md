@@ -4,9 +4,9 @@
 > can pick up the work cold, without re-deriving context. Keep the "Current state"
 > snapshot at the top accurate; move finished items from *Open issues* into *Done*.
 
-- **Last updated:** 2026-12-22 (UTC+7)
+- **Last updated:** 2026-12-23 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** 1.2.0 managed-token hardening on `develop` (in-flight commit); 1.1.2 and 1.2.0 not released. Published baseline v1.1.1.
+- **Commit status:** `main` v1.1.2 deployed; `develop` includes managed token hardening and visual refresh for unreleased 1.2.0.
 
 ---
 
@@ -42,7 +42,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | Item | Status |
 |---|---|
 | Managed XUI devices | Distinct policies and claim-safe cancellation; two-device issue/reveal and account block tested with a panel mock. Real tunnel isolation remains unverified. |
-| Coolify | Disposable Docker stack passed with managed profile and baseline redeploy. Paired server/web image publication gated on CI. Check live IdP/panel separately. |
+| Coolify | v1.1.2: web, API and Postgres healthy. Worker running without verified job. Live IdP and panel not exercised. |
 | Account refresh | Pending devices: bounded metadata polling; explicit reveal only. Web 41/41, server 272/272, workspace built. Real panel E2E pending. |
 | Toolchain | node **v22.24.0**, pnpm **9.15.9** (nvm, WSL). `node-linker=hoisted` → `node_modules` at repo root |
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
@@ -220,7 +220,10 @@ docker compose up -d --build
 
 ## 7. Change log
 
-- 2026-12-22 — Token race and multi-worker checks: concurrent same-revision saves while first probe is delayed yield one 200 and one 409; two independent watcher processes on the same PostgreSQL pick up the rotated token without restart, and both evict on corrupt row and recover. Real 3X-UI 3.12.0 TLS stand passed (activation, rotation, degraded, recovery). Multi-process caveat: each process refreshes on its own 2 s worker cycle or a read/timer; a stale read can install an older token briefly until the next refresh. Server 280/280, web 48/48, typecheck, builds, Coolify smoke passed. Next: finalize 1.2.0 release.
+- 2026-12-23 — v1.1.2: tag CI 51115976947, three GHCR manifests and release verified; main 340a04d CI 51234443043 passed. Coolify IMAGE_TAG only, footer 1.1.2 and healthz 200 ok.
+- 2026-12-23 — 1.2.0 UI: system type, grouped navigation, login disclosure, platform picker inspired by [Open UI](https://github.com/21ar/open-ui/blob/main/guides/shots/0342/DESIGN.md). Built workspace, web 48/48; disposable Edge demo 320/375/390/1360 px, keyboard, touch, reduced motion, selected hover and page overflow checked. Not deployed. Next: release gates for 1.2.0.
+
+- 2026-12-22 — Token race and multi-worker checks: concurrent same-revision saves while first probe is delayed yield one 200 and one 409; two concurrent watcher loops in one Node process with separate Prisma clients on the same PostgreSQL pick up the rotated token without restart, and both evict on corrupt row and recover. Real 3X-UI 3.12.0 TLS stand passed (activation, rotation, degraded, recovery). Multi-process caveat: each process refreshes on its own 2 s worker cycle or a read/timer; a stale read can install an older token briefly until the next refresh. Server 280/280, web 48/48, typecheck, builds, Coolify smoke passed. Next: finalize 1.2.0 release.
 
 - 2026-12-22 — Review follow-up: reproduced stale admin probe and HTTP 500 after a committed token write. Refresh before probe/enable; return revision and `activationPending` if readback cannot confirm activation. UI directs admins to refresh instead of resubmitting. Server 280/280, web 48/48, typecheck, builds and isolated TLS rotation passed. No live provisioning claims. Next: concurrent rotations and multi-worker delivery checks.
 

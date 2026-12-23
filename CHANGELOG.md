@@ -6,6 +6,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- Refreshed sign-in, account and admin navigation with neutral surfaces, system typography and a segmented platform picker. Published accent colors still apply.
+
 ### Added
 - Optional `managedToken: true` for approved 3X-UI profiles. Administrators can activate and rotate a verified API token without redeploying. Requires the `XuiToken` migration and managed grants.
 - VPN panels: verify registered 3X-UI connections before OIDC setup, inspect version and eligible VLESS counts, and rename panels without contacting them or invalidating worker intents.
