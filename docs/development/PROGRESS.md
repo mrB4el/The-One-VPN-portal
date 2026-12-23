@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-23 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `develop` · 1.3.0 candidate, panel changes committed in 72efc43. Verify publication and deployment separately.
+- **Commit status:** `develop` · v1.3.0 released and deployed; production verified at portal.mcc-soft.de.
 
 ---
 
@@ -55,7 +55,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-20: **SMOKE OK**, migrations **10/10**, legacy data preserved, runtime session policy, branding, IdP, link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | C2 complete locally: Edge 1360/375, [browser acceptance](../../README.md#c2-browser-acceptance-windows), real API, disposable PG, simulated issuer and panel. Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
 | Panel modules | [ADR-0009](../adr/0009-panel-modules.md): login, monitoring, suspension scope, retry, devices, assignment, subscription, worker dispatch and UI registration. 3X-UI managed; swg read-only. |
-| Git | 1.3.0 candidate; promote main after verified publication of all three images. |
+| Git | v1.3.0 published; main at fb4f231; Coolify IMAGE_TAG=1.3.0 deployed. |
 
 ---
 
@@ -220,6 +220,11 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+### 2026-12-23 — 1.3.0 released and deployed
+- Commits 72efc43 and fb4f231 pushed; annotated v1.3.0, main fb4f231.
+- CI 51314406304 success; three GHCR manifests 1.3.0 verified; GitHub Release published. Coolify IMAGE_TAG updated to 1.3.0 only; deployed and verified health, origin preflight and served v1.3.0. B2.8 unchanged.
+
 
 ### 2026-12-23 — Release candidate 1.3.0
 - Aligned package versions, release workflow, changelog and Coolify image tag. No Compose, database migration or grant changes from 1.2.0.
