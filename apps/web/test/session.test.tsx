@@ -53,6 +53,35 @@ it('clears private views on expiry after boot', async () => {
 });
 
 import { AdminPage } from '../src/pages/Admin';
+it('opens admin overview, isolates audit failures and links to jobs', async () => {
+  let broken = false;
+  const createdAt = '2026-12-23T12:00:00Z';
+  vi.stubGlobal('fetch', async (url:string) => {
+    if (url.endsWith('/summary')) return Response.json({total:18,blocked:1,pending:4,failed:2});
+    if (url.endsWith('/panels')) return Response.json({panels:[
+      {id:1,name:'Berlin',enabled:true,assignments:7,queued:3,issues:0},
+      {id:2,name:'Oslo',enabled:false,assignments:5,queued:1,issues:2}]});
+    if (url.endsWith('/audit?limit=5')) return broken ? new Response(null,{status:503}) :
+      Response.json({events:[{id:1,action:'panel.rename',success:false,createdAt,metadata:{detail:'private'}}]});
+    if (url.endsWith('/jobs?limit=3')) return Response.json({jobs:[{id:11,action:'sync',status:'RUNNING',createdAt}]});
+    return Response.json({jobs:[]});
+  });
+  await act(async()=>root.render(<AdminPage manage onSignOut={async()=>{}}/>));
+  const current = () => host.querySelector('.rail [aria-current=page]')?.textContent;
+  expect(current()).toBe('Обзор');
+  const overview = () => host.querySelector('.overview')!;
+  for (const text of ['Berlin','Oslo','Назначений: 12','Отключена','panel.rename','В работе'])
+    expect(overview().textContent).toContain(text);
+  expect(overview().textContent).not.toContain('private');
+  broken = true;
+  await click('Обновить');
+  expect(overview().querySelector('[role=alert]')).toBeTruthy();
+  expect(overview().textContent).not.toContain('panel.rename');
+  expect(overview().textContent).toContain('Berlin');
+  await click('Все задачи');
+  expect(current()).toBe('Задачи');
+});
+
 async function openAdmin(total = 1) {
   const row = {id: 42, displayName:'Test Admin', email:null, status:'ACTIVE', groups:[], devices:[], recentJobs:[], backendUsers:[]};
   const fetcher = vi.fn(async (url: string, _init?: RequestInit) => {
@@ -152,6 +181,7 @@ it('explicit assignment requires ADMIN review and sends the selected revision', 
   });
   const render = async (manage:boolean) => {
     await act(async()=>root.render(<AdminPage key={String(manage)} manage={manage} onSignOut={async()=>{}}/>));
+    if (manage) await click('Пользователи');
     await click('Детали');
   };
   await render(false);
@@ -429,6 +459,7 @@ it("requires a deliberate replacement when the saved inbound disappeared", async
   const panel = {...group, id: 1, name: "Lab", enabled: false, limit: 1, profile: "office", inboundId: 7, revision: "rev"};
   const saved: unknown[] = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/admin/panels")) return Response.json({panels: []});
     if (url.endsWith("/xui") && init.method === "POST") saved.push(JSON.parse(String(init.body)));
     return Response.json(url.endsWith("/probe")
       ? {version: "3.12.0", total: 1, inbounds: [{id: 9, port: 443}]}
@@ -454,6 +485,7 @@ it("renames an offline panel without enabling it or sending its policy", async (
   const writes: unknown[] = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     if (init.method === "POST") writes.push([url.split("/").pop(), JSON.parse(String(init.body))]);
+    if (url.endsWith("/admin/panels")) return Response.json({panels: []});
     return Response.json({panels: [{id: 4, name: "Offline", enabled:false, revision:"rev", profile:"gone"}],
       profiles: ["office"], groups: [], users: [], total: 0});
   });

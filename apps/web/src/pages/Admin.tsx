@@ -23,6 +23,7 @@ import { IdpEditor } from "../features/IdpEditor";
 import { AssignPanel } from "../features/AssignPanel";
 import { BrandEditor } from "../features/BrandEditor";
 import {
+  LayoutDashboard,
   ShieldCheck,
   KeyRound,
   Palette,
@@ -63,6 +64,62 @@ function Summary({ revision }: { revision: number }) {
   );
 }
 
+const recentJobs = () => getAdminJobs(undefined, 3);
+const recentEvents = () => getAdminAudit(5);
+type Destination = "panels" | "jobs" | "audit";
+
+function Overview({ revision, go }: { revision: number; go: (tab: Destination) => void }) {
+  const { t, date } = useUI();
+  const panels = useResource(getAdminPanels, revision);
+  const jobs = useResource(recentJobs, revision);
+  const audit = useResource(recentEvents, revision);
+  const servers = panels.data?.panels;
+  const heading = (tab: Destination, title: string) => (
+    <div className="overview-head">
+      <h3>{t(title)}</h3>
+      <button className="btn" onClick={() => go(tab)}>{t("adm_open_" + tab)}</button>
+    </div>
+  );
+  return (
+    <div className="overview">
+      <section className="card">
+        {heading("panels", "adm_panels")}
+        {!servers ? <State failure={panels.failure} /> : !servers.length ? <p>{t("adm_empty")}</p> : <>
+          <p>{t("adm_assignments")}: <strong>{servers.reduce((n, p) => n + p.assignments, 0)}</strong>
+            {" · "}{t("adm_enabledCount")}: <strong>{servers.filter(p => p.enabled).length} / {servers.length}</strong></p>
+          <small>{t("adm_snapshot")}</small>
+          <ul>{servers.slice(0, 5).map(p => (
+            <li key={p.id}>
+              <div><strong>{p.name}</strong><small>{t("adm_assignments")}: {p.assignments} · {t("adm_panelQueued")}: {p.queued}</small></div>
+              <span className={p.enabled ? "on" : "off"}>{t(p.enabled ? "adm_panelEnabled" : "adm_off")}</span>
+            </li>
+          ))}</ul>
+        </>}
+      </section>
+      <section className="card">
+        {heading("jobs", "adm_recent")}
+        {!jobs.data?.jobs ? <State failure={jobs.failure} /> : !jobs.data.jobs.length ? <p>{t("adm_empty")}</p> :
+          <ul>{jobs.data.jobs.map(j => (
+            <li key={j.id}>
+              <div><strong>#{j.id} · {j.action}</strong><small>{date(j.createdAt)}</small></div>
+              <span className={j.status === "FAILED" ? "issue" : ""}>{t("adm_" + j.status)}</span>
+            </li>
+          ))}</ul>}
+      </section>
+      <section className="card">
+        {heading("audit", "adm_events")}
+        {!audit.data?.events ? <State failure={audit.failure} /> : !audit.data.events.length ? <p>{t("adm_empty")}</p> :
+          <ul>{audit.data.events.map(e => (
+            <li key={e.id}>
+              <div><strong>{e.action}</strong><small>{date(e.createdAt)}</small></div>
+              <span className={e.success ? "on" : "issue"}>{t(e.success ? "adm_success" : "adm_error")}</span>
+            </li>
+          ))}</ul>}
+      </section>
+    </div>
+  );
+}
+
 const jobStates = [
   "PENDING",
   "RUNNING",
@@ -72,6 +129,7 @@ const jobStates = [
   "SUPERSEDED",
 ];
 const icons = {
+  overview: LayoutDashboard,
   users: UsersRound,
   panels: Server,
   jobs: ListChecks,
@@ -80,7 +138,7 @@ const icons = {
   security: ShieldCheck,
   idp: KeyRound,
 };
-const tabs = ["users", "panels", "jobs", "audit", "idp", "security", "brand"] as const;
+const tabs = ["overview", "users", "panels", "jobs", "audit", "idp", "security", "brand"] as const;
 import { XuiEditor } from "../features/XuiEditor";
 export function AdminPage({
   manage,
@@ -89,7 +147,7 @@ export function AdminPage({
   onSignOut: () => Promise<void>;
 }) {
   const { t } = useUI();
-  const [tab, go] = useState<(typeof tabs)[number]>("users");
+  const [tab, go] = useState<(typeof tabs)[number]>(manage ? "overview" : "users");
   const [revision, refresh] = React.useReducer((n) => n + 1, 0);
   const [busy, lock] = useState(false);
   return (
@@ -125,7 +183,9 @@ export function AdminPage({
         <div className="workbody">
           <Summary revision={revision} />
           <h2>{t(tab === "brand" ? "c_brand" : "adm_" + tab)}</h2>
-          {tab === "security" && manage ? (
+          {tab === "overview" ? (
+            <Overview revision={revision} go={go} />
+          ) : tab === "security" && manage ? (
             <SecurityEditor key={revision} {...{busy, lock}} />
           ) : tab === "idp" && manage ? (
             <IdpEditor key={revision} {...{busy, lock}} />

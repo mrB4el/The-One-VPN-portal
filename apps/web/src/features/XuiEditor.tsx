@@ -105,11 +105,11 @@ function Editor({
     (g) => g.group === draft.group && g.provider === draft.provider,
   );
   return (
-    <section className="card admin-panel">
+    <section className="card admin-panel panel-editor">
       <h2>3X-UI · Strict</h2>
       <p className="notice">{t("x_strict")}</p>
       {targets.map(({ id, revision, unavailable }) => (
-        <div className="toolbar" key={id}>
+        <div className="toolbar panel-row" key={id}>
           <strong>{id}</strong>
           {unavailable ? <span role="alert">{t("x_tokenUnavailable")}</span> : connecting !== id ? (
             <button type="button" className="btn" disabled={busy} onClick={() => { notify(""); connect(id); }}>
@@ -141,7 +141,7 @@ function Editor({
         </div>
       ))}
       {panels.map((p) => (
-        <div className="toolbar" key={p.id}>
+        <div className="toolbar panel-row" key={p.id}>
           {renaming === p.id ? (
             <form className="toolbar" onSubmit={e => {
               e.preventDefault();
@@ -160,8 +160,8 @@ function Editor({
           ) : <><strong>{p.name}</strong>
             {profiles.length > 0 && <button className="btn" disabled={busy} onClick={() => { notify(""); rename(p.id); }}>{t("x_rename")}</button>}
           </>}
-          <span>{t(p.enabled ? "x_enabled" : "x_disabled")}</span>
-          <span>
+          <span className="panel-state" data-enabled={p.enabled}>{t(p.enabled ? "x_enabled" : "x_disabled")}</span>
+          <span className="panel-meta">
             {p.profile} · VLESS #{p.inboundId} · {p.provider} / {p.group}
           </span>
           <button

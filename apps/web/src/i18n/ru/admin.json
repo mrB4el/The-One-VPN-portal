@@ -1,4 +1,13 @@
 {
+  "adm_overview": "Обзор",
+  "adm_open_panels": "Все панели",
+  "adm_open_jobs": "Все задачи",
+  "adm_open_audit": "Весь журнал",
+  "adm_assignments": "Назначений",
+  "adm_enabledCount": "Включено панелей",
+  "adm_snapshot": "Назначения и настройки портала не показывают, кто сейчас подключён к VPN.",
+  "adm_off": "Отключена",
+  "adm_events": "Последние события",
   "adm_total": "Всего пользователей",
   "adm_blocked": "Заблокированы вручную",
   "adm_pending": "В очереди",

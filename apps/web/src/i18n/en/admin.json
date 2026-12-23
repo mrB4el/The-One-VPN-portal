@@ -1,4 +1,13 @@
 {
+  "adm_overview": "Overview",
+  "adm_open_panels": "All panels",
+  "adm_open_jobs": "All jobs",
+  "adm_open_audit": "Full audit log",
+  "adm_assignments": "Assignments",
+  "adm_enabledCount": "Enabled panels",
+  "adm_snapshot": "Portal assignments and settings do not show who is currently connected to the VPN.",
+  "adm_off": "Disabled",
+  "adm_events": "Recent events",
   "adm_total": "Total users",
   "adm_blocked": "Admin blocks",
   "adm_pending": "Queued jobs",

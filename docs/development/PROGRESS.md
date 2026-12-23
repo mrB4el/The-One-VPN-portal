@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-23 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `main` v1.1.2 deployed; `develop` includes managed token hardening and visual refresh for unreleased 1.2.0.
+- **Commit status:** `main` and `develop` at v1.2.0 (ea9378d); admin UI follow-up in working tree.
 
 ---
 
@@ -42,7 +42,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | Item | Status |
 |---|---|
 | Managed XUI devices | Distinct policies and claim-safe cancellation; two-device issue/reveal and account block tested with a panel mock. Real tunnel isolation remains unverified. |
-| Coolify | v1.1.2: web, API and Postgres healthy. Worker running without verified job. Live IdP and panel not exercised. |
+| Coolify | v1.2.0: web, API and Postgres healthy. Worker running without verified job. Live IdP and panel not exercised. |
 | Account refresh | Pending devices: bounded metadata polling; explicit reveal only. Web 41/41, server 272/272, workspace built. Real panel E2E pending. |
 | Toolchain | node **v22.24.0**, pnpm **9.15.9** (nvm, WSL). `node-linker=hoisted` → `node_modules` at repo root |
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
@@ -219,6 +219,13 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+### 2026-12-23 — Admin overview (local)
+- Admin starts on Overview; operators keep Users. Panel assignments are not live sessions. Independent reads for panels, three jobs and five events. No schema changes.
+- Web typecheck, 49 tests, disposable C2 and Edge at 320/375/390/1360 px in both themes passed. Not deployed.
+
+- 2026-12-23 — Admin UI follow-up: refreshed table rows, form controls and XUI editor. Web 48/48, workspace build, disposable C2 and Edge (320/375/390/1360, both themes, users/panels/branding) passed. C2 previously expected two suspensions for one issued device: now checks both disabled assignments and the one pending job by device, assignment and version. No worker dispatch. Next: review before release.
+- 2026-12-23 — v1.2.0 released (tag CI 51237823513); verified three manifests, main, Coolify config unchanged except IMAGE_TAG, public footer, health and CORS preflight.
 
 - 2026-12-23 — 1.2.0 release candidate: UI CI 51235735085 passed. Aligned package versions, release workflow, upgrade instructions and changelog. Additive XuiToken table; preserve pgdata and keys.
 

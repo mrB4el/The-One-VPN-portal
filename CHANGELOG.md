@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Admin overview with VPN assignments, panel configuration, recent jobs and audit events.
+
+### Changed
+- Admin tables use grouped mobile rows; settings and 3X-UI panels have clearer status and focus indicators.
+
 ## [1.2.0] - 2026-12-23
 
 Upgrade all three images together with `IMAGE_TAG=1.2.0`. Back up PostgreSQL and retain existing keys. The migration adds `XuiToken`; managed tokens are opt-in. Selective revocation of active tunnels on 3X-UI 3.12.0 remains unverified.

@@ -252,6 +252,54 @@
   }
 }
 
+.panel-editor .notice {
+  padding: 12px 16px;
+  border: none;
+  border-inline-start: 3px solid var(--accent);
+  border-radius: calc(var(--radius) * .5);
+  background: var(--bg);
+  font-size: .94rem;
+}
+.panel-editor .panel-row {
+  padding-block: 16px;
+  margin: 0;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.panel-row strong { margin-inline-end: auto; }
+.panel-row .panel-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: .9rem;
+  color: var(--muted);
+}
+.panel-state::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.panel-state[data-enabled="true"]::before { background: var(--ok); }
+.panel-meta { flex-basis: 100%; color: var(--muted); font-size: .9rem; }
+.panel-row form.toolbar { margin: 0; align-items: end; min-width: 0; }
+.panel-row label { display: grid; gap: 6px; min-width: 0; }
+.panel-editor form.query {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  margin: 20px 0 0;
+  gap: 16px;
+}
+.panel-editor .query p { grid-column: 1/-1; margin: 0; overflow-wrap: anywhere; }
+.panel-editor .query label { min-width: 0; }
+.panel-editor .query :is(input,select) { width: 100%; }
+@media (max-width: 540px) {
+  .panel-editor .panel-row { gap: 12px; }
+  .panel-row > strong, .panel-row form, .panel-row label { width: 100%; }
+  .panel-row .btn { flex: 1 1 auto; }
+}
 .studio fieldset {border:0; margin:0; padding:0; min-width:0}
 .brand-asset {min-width:0; padding:12px; background:var(--tint); border-radius:12px}
 .asset-picker {position:relative; overflow:hidden; margin-block:6px; justify-self:start}
@@ -276,12 +324,7 @@
   grid-column: 1/-1;
 }
 .studio textarea {
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--text);
-  font: inherit;
-  padding: 12px;
+  font-family: inherit;
   resize: vertical;
   min-width: 0;
 }
@@ -319,3 +362,34 @@
 .local-login form {display:grid; gap:1rem; margin-top:1rem}
 .local-login input,.oidc-setup label input:not([type=checkbox]) {display:block; width:100%; min-width:0; margin-top:.4rem; padding:.7rem; border:1px solid var(--border); border-radius:8px; background:transparent; color:inherit}
 .oidc-setup label:has(input:not([type=checkbox])) {display:block; width:min(100%,36rem)}
+
+.overview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.overview .card:first-child {grid-column: 1 / -1}
+.overview-head, .overview li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.overview-head {flex-wrap: wrap}
+.overview-head h3, .overview ul {margin: 0; padding: 0}
+.overview-head .btn {min-height: 44px; color: var(--accent)}
+.overview p {margin: 10px 0 4px}
+.overview small {display: block; color: var(--muted); margin-top: 4px}
+.overview li {padding: 14px 0; border-top: 1px solid var(--border)}
+.overview li:first-child {margin-top: 12px}
+.overview li:last-child {padding-bottom: 0}
+.overview li span {font-size: .85rem; text-align: right; max-width: 46%; flex: none}
+.overview .on {color: var(--ok)}
+.overview .off {color: var(--muted)}
+.overview .issue {color: var(--error)}
+@media (max-width: 1020px) {
+  .overview {grid-template-columns: minmax(0, 1fr)}
+}

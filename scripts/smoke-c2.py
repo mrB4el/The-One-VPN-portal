@@ -83,6 +83,10 @@ with sync_playwright() as pw:
       COMMIT;""")
     admin = login('Администратор',1360)
     try:
+        expect(admin.locator('.rail [aria-current=page]')).to_have_text('Обзор')
+        expect(admin.locator('.overview')).to_contain_text('Тестовая панель')
+        expect(admin.locator('.overview section:last-child li').first).to_be_visible()
+        click('Пользователи')
         admin.locator('tr').filter(has_text='Employee Two').get_by_role('button',name='Детали').click()
         click('Назначить панель')
         click('Тестовая панель · employees')
@@ -118,7 +122,18 @@ with sync_playwright() as pw:
         assert sql("""SELECT count(*) FROM "User" WHERE status='DISABLED' AND NOT "adminBlocked"
                        AND NOT "enabledByPolicy" AND "disabledReason"='REAUTH_REQUIRED'""") == '2'
         assert sql("""SELECT count(*) FROM "SyncJob" WHERE action='resume'""") == '0'
-        assert sql("""SELECT count(*) FROM "SyncJob" WHERE action='suspend'""") == '2'
+        # Both assignments are disabled, but only the first employee has an issued device.
+        assert sql("""SELECT count(*) FROM "BackendUser" WHERE "desiredStatus"='disabled'
+                      AND "userId" IN (SELECT id FROM "User" WHERE subject IN ('employee','employee-two'))""") == '2'
+        assert sql("""SELECT count(*) FROM "SyncJob" WHERE action='suspend'""") == '1'
+        assert sql("""SELECT count(*) FROM "SyncJob" j
+                      JOIN "VpnDevice" d ON d.id=(j."payloadJson"->>'deviceId')::int
+                        AND d."userId"=j."userId" AND d."backendId"=j."backendId"
+                      JOIN "BackendUser" a ON a.id=(j."payloadJson"->>'assignmentId')::int
+                        AND a."userId"=j."userId" AND a."backendId"=j."backendId"
+                        AND a.version=(j."payloadJson"->>'version')::int
+                      WHERE j.action='suspend' AND j.status='PENDING'
+                        AND d."backendResourceId"='demo-existing'""") == '1'
         click('Аудит')
         expect(admin.get_by_text('admin.job.retry',exact=True)).to_be_visible()
         snapshot('audit')
