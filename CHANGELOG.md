@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- Logout no longer requires `UPDATE` privileges on the `Session` table. The
+  restricted runtime role can now delete the user's session and write the
+  `auth.logout` audit event without returning HTTP 500.
+
 ## [1.4.0] - 2026-12-23
 
 Upgrade all three images together with `IMAGE_TAG=1.4.0`. No new database migration from 1.3.0. Back up PostgreSQL and retain existing credentials and keys. Revocation of a device now uses global sweep: removing it ends its active session via the panel's Xray restart, briefly interrupting other clients (they auto-reconnect).

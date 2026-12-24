@@ -4,9 +4,9 @@
 > can pick up the work cold, without re-deriving context. Keep the "Current state"
 > snapshot at the top accurate; move finished items from *Open issues* into *Done*.
 
-- **Last updated:** 2026-12-23 (UTC+7)
+- **Last updated:** 2026-12-24
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `develop` · v1.4.0 released; production still on v1.3.0 (deployment pending).
+- **Commit status:** `develop` and `main` contain the post-1.4.0 logout permission fix; next release is pending.
 
 ---
 
@@ -19,7 +19,7 @@ Authoritative spec: the ТЗ (pasted in session) + `docs/adr/0001-stack.md`.
 profile on first login → check membership against allowed VPN groups → issue only the
 user's own VPN config + subscription link → revoke access when the IdP deactivates /
 removes the account or the user leaves the allowed group. Multi-panel design: see [ADR-0002](../adr/0002-panel-adapters.md).
-swgPanel (CSQTT only) awaits upstream API support. Active research: 3X-UI. Dataplane, VPN servers and statistics stay with the
+swgPanel (CSQTT only) awaits upstream API support. Managed 3X-UI is implemented with real revocation measurements; dataplane, VPN servers and statistics stay with the
 backend systems.
 
 **Hard constraints (ТЗ §25) — do not violate:**
@@ -42,12 +42,12 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | Item | Status |
 |---|---|
 | Managed XUI devices | Distinct policies and claim-safe cancellation; two-device issue/reveal and account block tested with a panel mock. Real tunnel isolation remains unverified. |
-| Coolify | v1.2.0: web, API and Postgres healthy. Worker running without verified job. Live IdP and panel not exercised. |
-| Account refresh | Pending devices: bounded metadata polling; explicit reveal only. Web 41/41, server 272/272, workspace built. Real panel E2E pending. |
+| Coolify | v1.4.0 stack is documented and smoke-tested. The post-release logout fix is not included in the v1.4.0 image. Live IdP E2E and production panel jobs still require staged verification. |
+| Account refresh | Pending devices use bounded metadata polling and explicit reveal. Current release: web 57/57, server 315/315. Real panel E2E pending. |
 | Toolchain | node **v22.24.0**, pnpm **9.15.9** (nvm, WSL). `node-linker=hoisted` → `node_modules` at repo root |
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
-| Managed 3X-UI | [B2.9 ADMIN editor](../environment.md#managed-3x-ui-profiles-strict) with pinned server profiles, C2.2 explicit ADMIN assignment requests, B2.10 group assignment + opt-in watcher, B2.11 local reservations only, B2.12 Strict refusal, B2.13 split tests. No active device rotation, provisioning or selective termination. |
+| Managed 3X-UI | Pinned profiles, ADMIN assignment, managed tokens, explicit worker, device issue/rotation/removal and owner reveal are wired and tested with mocks plus an isolated real 3.12.0 panel. Active-session termination uses measured global sweep; selective termination is not available upstream. |
 | 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8/B2.15 [isolated revocation](#8-3x-ui-adapter-research): `clients/bulkDel` hot-removes the user (new connections denied 0 s), then `restartXrayOnClientDisable` decides the sweep. **Decision: global sweep** (`true`, default) — revocation ends the target's active session via one delayed Xray restart; brief disruption of others accepted (auto-reconnect). `false` = optional deny-only alternative. No built-in isolated *termination*; fork out of scope. |
 | `oidc.test.ts` | ✅ two signed issuers, missing JWKS, pause/resume; bad-signature case now rejected (§4.1 resolved) |
 | Full Vitest | 1.4.0: server 315/315 (26 files, disposable PostgreSQL), web 57/57; typecheck and builds passed. |
@@ -55,7 +55,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-20: **SMOKE OK**, migrations **10/10**, legacy data preserved, runtime session policy, branding, IdP, link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | C2 complete locally: Edge 1360/375, [browser acceptance](../../README.md#c2-browser-acceptance-windows), real API, disposable PG, simulated issuer and panel. Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
 | Panel modules | [ADR-0009](../adr/0009-panel-modules.md): login, monitoring, suspension scope, retry, devices, assignment, subscription, worker dispatch and UI registration. 3X-UI managed; swg read-only. Device modules require a worker handler. |
-| Git | v1.4.0 published; main advancement and Coolify IMAGE_TAG=1.4.0 deployment pending. |
+| Git | v1.4.0 published. The logout runtime-permission fix is merged to `develop` and `main` and needs the next release image. |
 
 ---
 
@@ -162,18 +162,20 @@ is green (suite 7/7; full suite 69/69). The assertion was **not** weakened.
 - ✅ `pnpm build` **exit 0**.
 - ✅ Docker image, Compose and `prisma migrate status` verified on disposable DB, not the dev database.
 
-### 4.4 Deliverables not produced
+### 4.4 Remaining deliverables and operational debt
 - ~~§26 report~~ ✅ written: [REPORT-001.md](REPORT-001.md) (8-point format, stages 1–2).
 - ~~Git commit~~ ✅ `89e7cea` (stage 2 drafts) + `bcdd767` (REVIEW-003 fixes), user-committed.
-- **Worker B1** — single-job `suspend` processor tested with injected adapters ([outbox](../outbox.md)). Not running in API. No real panel client, scheduler, provisioning, resume or resync yet.
+- Worker: managed 3X-UI has a separate opt-in worker for `suspend`, `provision` and `resync`. Real production job execution and lost-event recovery still need end-to-end staging.
+- swgPanel/CSQTT: read-only legacy support exists; a scoped service API for new issuance and verified active revocation is still required.
+- Operations: production-style backup/restore, rollback rehearsal, real IdP pairing and multi-panel failure testing remain acceptance gates.
 
 ---
 
 ## 5. Next steps (suggested order)
 
-C first slice: [UI demo](../../README.md#local-ui-demo-git-bash--wsl), employee quotas/OS guides, admin navigation and filtering of recent events, [validated config export](../web-branding.md), C3 server-side branding publication with optimistic writes, versioned reset and [PNG logo + favicon](../web-branding.md#c31--изображения-в-редакторе). [C3.2 IdP controls](../multi-oidc.md) and [C3.3 web session limits](../environment.md#web-session-limit-c33) verified locally, including combined C3 smoke. Next: staging verification with real IdPs. C1 real per-device keys and rotation remain blocked by B2.8. Do not equate public branding export with server configuration.
+C first slice is implemented locally: [UI demo](../../README.md#local-ui-demo-git-bash--wsl), employee quotas/OS guides, admin navigation, [validated config export](../web-branding.md), C3 server-side branding, [C3.2 IdP controls](../multi-oidc.md) and [C3.3 web session limits](../environment.md#web-session-limit-c33). Real IdP staging and real device issuance remain the next acceptance step. Device keys and rotation are implemented; the remaining panel limitation is the 3X-UI global-sweep revocation mode, not local key creation.
 
-B2.8 resolved (2026-12-23): revocation uses **global sweep** — `clients/bulkDel` denies new connections immediately, then the panel's default `restartXrayOnClientDisable=true` ends the target's active session via one delayed Xray restart; the brief drop of other clients is accepted (auto-reconnect). `restartXrayOnClientDisable=false` remains an optional deny-only alternative. No built-in isolated termination; fork out of scope. Device issue/rotate/remove are wired and unblocked. SWG: see [source review](../swg-panel.md); agree on a scoped panel extension and isolated test deployment. No real endpoint assumed. A/admin local integration passed. Connected: `GET /api/admin/summary`, `GET /api/admin/users?q=...&status=ACTIVE&sort=displayName&dir=asc&limit=20&offset=0`. Verify two real IdPs on staging; use linkOnly for overlapping populations. See [specification](../specification.md) for worker, CSQTT issuance and live tunnel revocation.
+B2.8 is resolved (2026-12-23): revocation uses **global sweep** — `clients/bulkDel` denies new connections immediately, then the panel's default `restartXrayOnClientDisable=true` ends the target's active session via one delayed Xray restart; the brief drop of other clients is accepted (auto-reconnect). `restartXrayOnClientDisable=false` remains an optional deny-only alternative. No built-in isolated termination exists; a panel fork is out of scope. Device issue/rotate/remove are wired. SWG still needs a scoped panel extension and isolated test deployment. Prioritise: (1) release the logout fix, (2) exercise two real IdPs with `linkOnly`, (3) run real 3X-UI E2E including block, lost worker result and recovery, (4) rehearse backup/restore and rollback, (5) agree and implement the swgPanel contract.
 
 ---
 
@@ -220,6 +222,20 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+### 2026-12-24 — Logout runtime permissions and status refresh
+- Fixed `POST /auth/logout` for the restricted runtime role. Session deletion no
+  longer takes a `FOR UPDATE` lock that required `UPDATE` on the `Session` table;
+  it holds the existing user-row lock, deletes by session and owner, and keeps
+  exactly one `auth.logout` audit event. Merged to `develop` and `main`; awaiting
+  the next image release.
+- Latest targeted verification: server typecheck, 168/168 unit tests and 15/15
+  PostgreSQL session integration tests. The v1.4.0 full-release snapshot remains
+  315/315 server and 57/57 web tests.
+- Refreshed the implementation status: managed 3X-UI provisioning, worker and
+  deletion are implemented; global-sweep revocation is the documented panel
+  constraint. The remaining acceptance debt is real IdP/panel E2E, swgPanel
+  write operations, and backup/restore rehearsal.
 
 ### 2026-12-23 — 1.4.0 released
 - Panel probe reports the live revocation mode; revocation now uses global sweep (device removal ends the active session via the panel's Xray restart; brief disruption of others accepted). Web panel registry validates kinds and device modules require a worker handler; unknown job errors render as a safe label. No new migration from 1.3.0. Release tag v1.4.0; Coolify deployment pending.
