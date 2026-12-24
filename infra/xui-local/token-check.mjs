@@ -28,7 +28,7 @@ try {
   const status = await fetch(base+'/panel/api/server/status',{headers:{authorization:'Bearer '+first},redirect:'error'});
   check(status.ok);
   const {panelGuid:guid, panelVersion} = (await status.json()).obj;
-  check(guid && panelVersion === '3.12.0');
+  check(guid && panelVersion === process.argv[1]);
   stage = 'startup';
   const env = {DATABASE_URL:process.env.DATABASE_URL, PUBLIC_URL:origin, SUBSCRIPTION_KEY_HEX:key(),
     XUI_PRIMARY_KEY:key(), XUI_PROFILES:JSON.stringify([{id:'primary',guid,base,subBase:'https://sub.invalid/links/',managedToken:true}])};

@@ -48,9 +48,9 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
 | Managed 3X-UI | Pinned profiles, ADMIN assignment, managed tokens, explicit worker, device issue/rotation/removal and owner reveal are wired and tested with mocks plus an isolated real 3.12.0 panel. Global sweep remains the default. See §7 for version-specific measurements. |
-| 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8/B2.15 [isolated revocation](#8-3x-ui-adapter-research): `clients/bulkDel` hot-removes the user (new connections denied 0 s), then `restartXrayOnClientDisable` decides the sweep. **Decision: global sweep** (`true`, default) — revocation ends the target's active session via one delayed Xray restart; brief disruption of others accepted (auto-reconnect). `false` = optional deny-only alternative. No built-in isolated *termination*; fork out of scope. |
+| 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8/B2.15 [isolated revocation](#8-3x-ui-adapter-research): `clients/bulkDel` hot-removes the user (new connections denied 0 s), then `restartXrayOnClientDisable` decides the sweep. **Decision: global sweep** (`true`, default) — revocation ends the target's active session via one delayed Xray restart; brief disruption of others accepted (auto-reconnect). `false` leaves sessions open on 3.12.0. On stock 3.13.0 the tested VLESS/TCP target closed without dropping the control; see §7. |
 | `oidc.test.ts` | ✅ two signed issuers, missing JWKS, pause/resume; bad-signature case now rejected (§4.1 resolved) |
-| Full Vitest | 1.4.0: server 315/315 (26 files, disposable PostgreSQL), web 57/57; typecheck and builds passed. |
+| Full Vitest | 1.5.0 tag: server 316/316 (26 files, disposable PostgreSQL), web 60/60; typecheck and builds passed. |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-20: **SMOKE OK**, migrations **10/10**, legacy data preserved, runtime session policy, branding, IdP, link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | C2 complete locally: Edge 1360/375, [browser acceptance](../../README.md#c2-browser-acceptance-windows), real API, disposable PG, simulated issuer and panel. Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
@@ -222,6 +222,11 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+### 2026-12-25 — Adapter regression gates after 1.5.0 tag
+
+- Both digest-pinned images passed `smoke-token.py --version <version>` with two running watchers, replacement, denial of the old token and recovery. Added both runs to CI. The same image selector drives both lifecycle tests, re-run successfully. No runtime changes.
+- Disposable 3.13.0: REST MCP flag matched disabled and enabled states; monitor denied access to settings. Unit tests cover independently malformed flags. Full server: 319/319. Compose verified gateway version 1.5.0 and privileges before and after removing the XUI profile on the same disposable volume.
 
 ### 3.13.0 REST and MCP
 

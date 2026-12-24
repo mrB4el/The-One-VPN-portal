@@ -68,6 +68,14 @@ try:
     assert 'worker' in dc('ps','--services','--status','running').splitlines()
     def fetch(path):
         return dc('exec','-T','web','wget','-qO-','http://127.0.0.1:8080'+path)
+    expected_version = json.loads((root / 'apps/server/package.json').read_text(encoding='utf8'))['version']
+
+    def check_health():
+        health = json.loads(fetch('/healthz'))
+        assert health['status'] == 'ok' and health['version'] == expected_version
+        assert type(health['uptimeSeconds']) is int and health['uptimeSeconds'] >= 0
+        print('Gateway health version:', expected_version, flush=True)
+
     html = fetch('/me')
     assert '<div id="root">' in html and fetch('/') == html
     assert fetch(re.search(r'src="(/assets/[^" ]+.js)"', html)[1])
@@ -97,7 +105,7 @@ if ((await fetch(base+'/api/me',{headers})).status !== 401) throw Error('stale s
 if (!(await post('/auth/local',{username:'admin',password:newPassword})).ok) throw Error('new login');
 """)
     print('Local admin, password rotation, session revocation and confidential OIDC setup OK', flush=True)
-    assert 'ok' in fetch('/healthz').lower()
+    check_health()
     for path, code in [('/api/me',401),('/auth/callback',404),('/assets/missing.js',404)]:
         result = dc('exec','-T','web','wget','-SO-','http://127.0.0.1:8080'+path,check=False)
         assert str(code) in result.split('HTTP/')[-1][:12], (path,result[:100])
@@ -141,7 +149,7 @@ await db.$disconnect();
     dc('up','--pull','never','-d','--wait','--wait-timeout','100')
     assert json.loads(fetch('/api/providers'))['providers'][0]['id'] == 'default'
     assert 'worker' not in dc('ps','--services').splitlines()
-    assert 'ok' in fetch('/healthz').lower()
+    check_health()
     assert dc('exec','-T','postgres','psql','-U','portal','-Atc',
               """SELECT has_any_column_privilege('portal_runtime','"Backend"','INSERT') OR
                  has_any_column_privilege('portal_runtime','"XuiToken"','SELECT,INSERT,UPDATE')""") == 'f'

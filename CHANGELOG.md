@@ -6,6 +6,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- CI checks managed token rotation against both supported panel releases and verifies the gateway version with and without the worker.
+
 ## [1.5.0] - 2026-12-25
 
 Upgrade all three portal images together (`IMAGE_TAG=1.5.0`). No schema or

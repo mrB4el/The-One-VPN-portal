@@ -8,10 +8,12 @@ import subprocess
 import time
 from pathlib import Path
 
+from panel_fixture import panel_fixture
+
 root = Path(__file__).resolve().parents[2]
 name = 'rotation-' + secrets.token_hex(8)
 image = 'portal-test:' + name
-panel_image = 'ghcr.io/mhsanaei/3x-ui:v3.12.0'
+version, panel_image = panel_fixture(__doc__, '3.12.0')
 owned = []
 
 
@@ -70,7 +72,7 @@ try:
     first = mint()
     # The second CLI call must occur after the portal and watcher have both used the first token.
     proc = subprocess.Popen(['docker','exec','-i','-e','NODE_EXTRA_CA_CERTS=/tmp/ca.pem',fixture,
-                             'node','--input-type=module','-e',script], cwd=root, text=True,
+                             'node','--input-type=module','-e',script,version], cwd=root, text=True,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
         proc.stdin.write(json.dumps(first)+'\n')
@@ -79,7 +81,7 @@ try:
             line = proc.stdout.readline().strip()
             if line != step:
                 raise RuntimeError('failed at '+step+': '+(line if re.fullmatch('FAIL [a-z -]{1,60}', line) else 'no confirmation'))
-            print('3X-UI 3.12.0 TLS:',step,flush=True)
+            print('3X-UI', version, 'TLS:', step, flush=True)
             if step == 'activated':
                 second = mint()
                 if first == second:

@@ -24,10 +24,13 @@ def mint(scope):
     return re.search(r'^apiToken: (\S+)', raw, re.M)[1]
 
 
-def request(token, method=None, params=None):
+def request(token, method=None, params=None, *, settings=False):
     data = None if not method else json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': method,
                                                'params': params or {}}).encode()
-    req = http.Request(BASE + ('mcp' if method else 'server/status'), data, headers={
+    route = 'mcp' if method else 'server/status'
+    if settings:
+        route, data = 'setting/all', b'{}'
+    req = http.Request(BASE + route, data, headers={
         'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json',
         'Accept': 'application/json, text/event-stream'})
     try:
@@ -54,12 +57,16 @@ def probe(admin, enabled):
         else:
             raise RuntimeError('REST not ready')
         check(rest['obj']['panelVersion'] == '3.13.0', 'wrong version')
+        status, settings = request(admin, settings=True)
+        check(status == 200 and settings['success'] and settings['obj']['mcpEnable'] is enabled,
+              'REST MCP setting mismatch')
         if not enabled:
             check(request(admin, 'tools/list')[0] == 404, 'expected MCP disabled')
             print('REST 200; MCP disabled 404', flush=True)
             return
         monitor = mint('monitor')
         check(request(monitor)[0] == 200, 'monitor REST')
+        check(request(monitor, settings=True)[0] == 403, 'monitor settings scope')
         check(request(monitor, 'tools/list')[0] == 403, 'monitor scope')
         check(request('invalid', 'tools/list')[0] == 401, 'invalid credential')
         print('monitor REST 200; MCP monitor 403, invalid 401', flush=True)

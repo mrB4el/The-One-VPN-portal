@@ -91,6 +91,8 @@ jobs:
           persist-credentials: false
       - run: python3 infra/xui-local/smoke-lifecycle.py --version 3.12.0
       - run: python3 infra/xui-local/smoke-lifecycle.py --version 3.13.0
+      - run: python3 infra/xui-local/smoke-token.py --version 3.12.0
+      - run: python3 infra/xui-local/smoke-token.py --version 3.13.0
 
   changelog:
     name: Changelog gate

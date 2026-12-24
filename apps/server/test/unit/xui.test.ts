@@ -212,6 +212,16 @@ it("reports a global sweep when the removal restart is enabled", async () => {
   }
 });
 
+it.each([
+  [{ mcpEnable: "false", restartXrayOnClientDisable: 1 }, { mcpEnabled: false }],
+  [{ mcpEnable: "yes", restartXrayOnClientDisable: true }, { revocationIsolation: false }],
+  [{ mcpEnable: false, restartXrayOnClientDisable: "false" }, { mcpEnabled: false, revocationIsolation: true }],
+])("isolates malformed flags and discards private settings: %j", async (flags, expected) => {
+  const send = vi.fn(async () => Response.json({ success: true, obj: { ...flags, privateSetting: "discard" } }));
+  expect(await new XuiClient(endpoint, "test-token", send).diagnostics()).toEqual(expected);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
 it("returns unknown when the isolation setting cannot be read", async () => {
   for (const response of [
     Response.json({ success: false }, { status: 403 }),

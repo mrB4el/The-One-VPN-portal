@@ -4,7 +4,6 @@ Real-panel device-lifecycle E2E: provision / remove / block / lost-result recove
 (worker writes the client, loses the response or crashes, then recovers via readback).
 Only disposable Docker containers sharing a loopback namespace. No host ports.
 """
-import argparse
 import json
 import re
 import secrets
@@ -12,17 +11,12 @@ import subprocess
 import time
 from pathlib import Path
 
+from panel_fixture import panel_fixture
+
 root = Path(__file__).resolve().parents[2]
 name = 'lifecycle-' + secrets.token_hex(8)
 image = 'portal-test:' + name
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--version', choices=('3.12.0', '3.13.0'), default='3.13.0')
-version = parser.parse_args().version
-digests = {
-    '3.12.0': '5c7afa4188dcc2220b3f8a19993b0a8c8f9ff1804803259d3dad2595bc7c9ed5',
-    '3.13.0': 'd67f2c5eaf7e7fb137541cb747ff4879393558dc48c8d8746d085ea151c052b2',
-}
-panel_image = 'ghcr.io/mhsanaei/3x-ui@sha256:' + digests[version]
+version, panel_image = panel_fixture(__doc__, '3.13.0')
 owned = []
 
 
