@@ -4,6 +4,7 @@ Real-panel device-lifecycle E2E: provision / remove / block / lost-result recove
 (worker writes the client, loses the response or crashes, then recovers via readback).
 Only disposable Docker containers sharing a loopback namespace. No host ports.
 """
+import argparse
 import json
 import re
 import secrets
@@ -14,7 +15,14 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[2]
 name = 'lifecycle-' + secrets.token_hex(8)
 image = 'portal-test:' + name
-panel_image = 'ghcr.io/mhsanaei/3x-ui:v3.12.0'
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--version', choices=('3.12.0', '3.13.0'), default='3.13.0')
+version = parser.parse_args().version
+digests = {
+    '3.12.0': '5c7afa4188dcc2220b3f8a19993b0a8c8f9ff1804803259d3dad2595bc7c9ed5',
+    '3.13.0': 'd67f2c5eaf7e7fb137541cb747ff4879393558dc48c8d8746d085ea151c052b2',
+}
+panel_image = 'ghcr.io/mhsanaei/3x-ui@sha256:' + digests[version]
 owned = []
 
 
@@ -55,6 +63,13 @@ try:
       openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout /etc/x-ui/key -out /etc/x-ui/crt \
         -subj /CN=localhost -addext subjectAltName=IP:127.0.0.1
       ./x-ui setting -webCert=/etc/x-ui/crt -webCertKey=/etc/x-ui/key
+      python3 - <<'PY'
+import sqlite3
+with sqlite3.connect('/etc/x-ui/x-ui.db') as db:
+    for key, value in [('subCertFile', '/etc/x-ui/crt'), ('subKeyFile', '/etc/x-ui/key'), ('subPath', '/links/')]:
+        db.execute('DELETE FROM settings WHERE key=?', (key,))
+        db.execute('INSERT INTO settings (key,value) VALUES (?,?)', (key, value))
+PY
       exec ./x-ui''')
     for _ in range(60):
         if 'accepting connections' in docker('exec', db, 'pg_isready', '-h', '127.0.0.1', optional=True) and \
@@ -71,24 +86,21 @@ try:
     docker('exec', fixture, '../../node_modules/.bin/prisma', 'migrate', 'deploy')
     script = Path(__file__).with_name('lifecycle-check.mjs').read_text(encoding='utf8')
     first = mint()
-    proc = subprocess.Popen(['docker', 'exec', '-i', '-e', 'NODE_EXTRA_CA_CERTS=/tmp/ca.pem', fixture,
-                             'node', '--input-type=module', '-e', script], cwd=root, text=True,
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    steps = ['probe', 'provision', 'rotate', 'remove', 'block', 'lost-result', 'lost-lease', 'PASS']
     try:
-        proc.stdin.write(json.dumps(first) + '\n')
-        proc.stdin.flush()
-        for step in ('provision', 'remove', 'block', 'lost-result', 'lost-lease', 'PASS'):
-            line = proc.stdout.readline().strip()
-            if line != step:
-                detail = line[5:] if line.startswith('FAIL ') else ('no confirmation (got: ' + line + ')')
-                raise RuntimeError('failed at ' + step + ': ' + detail)
-            print('3X-UI 3.12.0 E2E:', step, flush=True)
-        if proc.wait(timeout=15):
-            raise RuntimeError('fixture exit')
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
+        proc = subprocess.run(['docker', 'exec', '-i', '-e', 'NODE_EXTRA_CA_CERTS=/tmp/ca.pem', fixture,
+                               'node', '--input-type=module', '-e', script, version], cwd=root, text=True,
+                              input=json.dumps(first) + '\n', stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=150)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('lifecycle fixture timed out') from None
+    lines = proc.stdout.splitlines()
+    for index, step in enumerate(steps):
+        if lines[index:index+1] != [step]:
+            raise RuntimeError('no confirmation at ' + step)
+        print('3X-UI', version, 'E2E:', step, flush=True)
+    if proc.returncode or lines != steps:
+        raise RuntimeError('unexpected fixture exit or output')
 finally:
     for cid in reversed(owned):
         docker('rm', '-fv', cid, optional=True)

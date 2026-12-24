@@ -7,22 +7,10 @@ portal configuration, the admin setup flow, access issuance and the background w
 
 ## 1. Panel prerequisites
 
-- **3X-UI `v3.12.0`** — the portal is pinned to this version.
-- **Admin-scope API token** (not `node-sync`): device removal/revocation deletes
-  clients on the panel, which requires admin scope. Mint it on the panel:
-  ```bash
-  ./x-ui setting -getApiToken=true -tokenScope=admin -tokenName=portal
-  # prints: apiToken: <token>
-  ```
-- **Panel GUID** — the unique instance id. The status endpoint returns it:
-  ```bash
-  curl -s https://panel.example.org/panel/api/server/status -H "Authorization: Bearer <token>"
-  # → {"success":true,"obj":{"panelGuid":"932c80ee-…","panelVersion":"3.12.0",…}}
-  ```
-- **A local, enabled VLESS inbound** — its `id` is selected in the admin UI later.
-- **Subscription base URL** — the address the panel serves subscription links from
-  (only needed when the portal delivers subscriptions). It must be **HTTPS**; the only
-  plain-HTTP exception is the loopback stand `http://127.0.0.1:2053`.
+- **3X-UI 3.12.0 or 3.13.0** only. The portal uses REST. On 3.13.0 leave MCP off unless another integration needs it. Check connection displays the setting, not endpoint reachability. Never give an AI client the portal token.
+- Create a dedicated **admin** API token in the panel. `node-sync` cannot call `clients/bulkDel`. Reissuing an existing token can invalidate it.
+- Read `obj.panelGuid` and `obj.panelVersion` from authenticated `GET <base>/panel/api/server/status`. Include the panel path prefix in `base`. Use a protected HTTP client; do not log the response or token.
+- Enable a local VLESS inbound and the subscription service. Set the actual HTTPS subscription path with a trailing slash. The worker expects a base64-encoded single VLESS link as `text/plain`, without redirects.
 
 ## 2. Portal configuration
 
@@ -35,7 +23,7 @@ portal configuration, the admin setup flow, access issuance and the background w
 - `id` — short, unique profile name.
 - `base` — panel base URL.
 - `guid` — panel GUID (identity binding).
-- `subBase` — subscription base (optional).
+- `subBase` — required HTTPS subscription base, including the actual path.
 
 Secrets are separate environment variables — never in the JSON, in Git or in `VITE_*`:
 
@@ -72,17 +60,11 @@ Run the worker as a separate process — without it queued jobs never execute:
 node dist/cli/xui-worker.js --watch-managed
 ```
 
-## 6. Revocation semantics
+## 6. Revocation
 
-The panel's `restartXrayOnClientDisable` setting decides how removing a client behaves
-(measured in PROGRESS §8, B2.15):
+Deletion denies new connections and invalidates the subscription. With `restartXrayOnClientDisable=true` (default), a delayed Xray restart also interrupts unrelated clients. With `false`, the existing VLESS/TCP stream persisted on 3.12.0 but closed after about two seconds on our stock 3.13.0 stand without dropping the control stream. This is not a guarantee for other cores or transports. The portal never changes this setting.
 
-- `true` (default) — **global sweep**: the removed device's active session ends via one
-  delayed Xray restart; other clients briefly reconnect.
-- `false` — **deny-only**: new connections and the subscription die immediately and
-  others are untouched, but an already-open session persists until the client reconnects.
-
-The **Check connection** probe reports the live mode as information.
+[Evidence and MCP decision](./development/PROGRESS.md#3130-rest-and-mcp)
 
 ## Security notes
 

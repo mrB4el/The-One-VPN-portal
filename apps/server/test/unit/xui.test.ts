@@ -12,6 +12,11 @@ it("authenticates under the panel prefix without returning private fields", asyn
     headers: expect.objectContaining({ authorization: "Bearer test-token" }),
   }));
 });
+it("accepts the verified 3.13.0 REST contract without MCP", async () => {
+  const send = vi.fn(async () => Response.json({ ...ok, obj: { ...ok.obj, panelVersion: "3.13.0" } }));
+  expect(await new XuiClient(endpoint, "test-token", send).status()).toEqual({ panelVersion: "3.13.0" });
+  expect(send).toHaveBeenCalledTimes(1);
+});
 it("requires HTTPS except for the exact local stand", async () => {
   const send = vi.fn(async () => Response.json(ok));
   for (const url of ["http://panel.invalid", "http://127.0.0.1:2053.evil", "http://127.0.0.1:2054",
@@ -43,7 +48,7 @@ it("rejects unsafe responses without echoing diagnostics", async () => {
 });
 
 it("refuses an unreviewed release", async () => {
-  const send = async () => Response.json({ ...ok, obj: { panelVersion: "3.13.0" } });
+  const send = async () => Response.json({ ...ok, obj: { panelVersion: "3.13.1" } });
   await expect(new XuiClient(endpoint, "test-token", send).status())
     .rejects.toMatchObject({ code: "BACKEND_UNSUPPORTED", message: "XUI_VERSION", retryable: false });
 });
@@ -192,7 +197,7 @@ it("reports isolated revocation when the panel disables the removal restart", as
   const send = vi.fn(async () =>
     Response.json({ success: true, msg: "", obj: { restartXrayOnClientDisable: false } }));
   const client = new XuiClient(endpoint, "test-token", send);
-  await expect(client.revocationIsolation()).resolves.toBe(true);
+  await expect(client.diagnostics()).resolves.toEqual({ revocationIsolation: true });
   expect(send).toHaveBeenCalledWith(endpoint + "panel/api/setting/all", expect.objectContaining({
     method: "POST",
   }));
@@ -203,7 +208,7 @@ it("reports a global sweep when the removal restart is enabled", async () => {
   for (const value of [true, "true"]) {
     const send = vi.fn(async () =>
       Response.json({ success: true, msg: "", obj: { restartXrayOnClientDisable: value } }));
-    await expect(new XuiClient(endpoint, "test-token", send).revocationIsolation()).resolves.toBe(false);
+    await expect(new XuiClient(endpoint, "test-token", send).diagnostics()).resolves.toEqual({ revocationIsolation: false });
   }
 });
 
@@ -214,6 +219,6 @@ it("returns unknown when the isolation setting cannot be read", async () => {
     Response.json({ success: true, msg: "", obj: { restartXrayOnClientDisable: "maybe" } }),
   ]) {
     const send = vi.fn(async () => response);
-    await expect(new XuiClient(endpoint, "test-token", send).revocationIsolation()).resolves.toBeUndefined();
+    await expect(new XuiClient(endpoint, "test-token", send).diagnostics()).resolves.toEqual({});
   }
 });

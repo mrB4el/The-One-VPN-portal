@@ -501,6 +501,21 @@ it("confirms isolated revocation when the panel never restarts on removal", asyn
   expect(host.querySelector("[role=alert]")).toBeNull();
 });
 
+it.each([[true, "MCP is enabled"], [false, "MCP is disabled"], [undefined, "MCP status unavailable"]] as const)(
+  "reports MCP setting %s without promising session termination", async (mcpEnabled, label) => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  vi.stubGlobal("fetch", async (url: string) => Response.json(url.endsWith("/probe")
+    ? { version: "3.13.0", mcpEnabled, total: 1, inbounds: [{ id: 9, port: 443 }], revocationIsolation: true }
+    : { panels: [], profiles: ["office"], groups: [], users: [], total: 0 }));
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+    <AdminPage manage onSignOut={async () => {}} /></Shell>));
+  await click("VPN panels");
+  await click("Check connection");
+  expect(host.textContent).toContain(label);
+  expect(host.textContent).not.toContain("deny-only");
+  expect(host.textContent).toContain("No global restart");
+});
+
 it("requires a deliberate replacement when the saved inbound disappeared", async () => {
   vi.spyOn(navigator, "language", "get").mockReturnValue("en");
   document.body.append(host);

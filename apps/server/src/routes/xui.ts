@@ -55,8 +55,9 @@ export function xuiRoutes(
           r.enable && r.protocol === "vless" && r.nodeId === null && r.port > 0,
       )
       .map(({ id, port }) => ({ id, port }));
-    const revocationIsolation = await client.revocationIsolation();
-    return { version, total: rows.length, inbounds, revocationIsolation };
+    const { revocationIsolation, mcpEnabled } = await client.diagnostics();
+    return { version, total: rows.length, inbounds, revocationIsolation,
+      ...(version === "3.13.0" ? { mcpEnabled } : {}) };
   }
   app.get("/api/admin/xui", { preHandler }, async () => {
     const rows = await db.backend.findMany({

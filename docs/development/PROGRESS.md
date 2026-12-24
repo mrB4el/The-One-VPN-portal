@@ -4,7 +4,7 @@
 > can pick up the work cold, without re-deriving context. Keep the "Current state"
 > snapshot at the top accurate; move finished items from *Open issues* into *Done*.
 
-- **Last updated:** 2026-12-24
+- **Last updated:** 2026-12-25
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
 - **Commit status:** v1.4.1 released (logout permission fix) and deployed to Coolify; production verified at portal.mcc-soft.de.
 
@@ -41,13 +41,13 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 
 | Item | Status |
 |---|---|
-| Managed XUI devices | Distinct policies and claim-safe cancellation; two-device issue/reveal and account block tested with a panel mock. Real tunnel isolation remains unverified. |
+| Managed XUI devices | Real 3.12.0 and 3.13.0 probe, issue, reveal, rotation, removal, two-device block and recovery passed. See §7 for tunnel measurements. |
 | Coolify | v1.4.0 stack is documented and smoke-tested. v1.4.1 contains the logout fix. Live IdP E2E and production panel jobs still require staged verification. |
-| Account refresh | Pending devices use bounded metadata polling and explicit reveal. Current release: web 57/57, server 315/315. Real panel E2E pending. |
+| Account refresh | Pending devices use bounded metadata polling and explicit reveal. 1.5.0 candidate: web 60/60, server 316/316. |
 | Toolchain | node **v22.24.0**, pnpm **9.15.9** (nvm, WSL). `node-linker=hoisted` → `node_modules` at repo root |
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
-| Managed 3X-UI | Pinned profiles, ADMIN assignment, managed tokens, explicit worker, device issue/rotation/removal and owner reveal are wired and tested with mocks plus an isolated real 3.12.0 panel. Active-session termination uses measured global sweep; selective termination is not available upstream. |
+| Managed 3X-UI | Pinned profiles, ADMIN assignment, managed tokens, explicit worker, device issue/rotation/removal and owner reveal are wired and tested with mocks plus an isolated real 3.12.0 panel. Global sweep remains the default. See §7 for version-specific measurements. |
 | 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8/B2.15 [isolated revocation](#8-3x-ui-adapter-research): `clients/bulkDel` hot-removes the user (new connections denied 0 s), then `restartXrayOnClientDisable` decides the sweep. **Decision: global sweep** (`true`, default) — revocation ends the target's active session via one delayed Xray restart; brief disruption of others accepted (auto-reconnect). `false` = optional deny-only alternative. No built-in isolated *termination*; fork out of scope. |
 | `oidc.test.ts` | ✅ two signed issuers, missing JWKS, pause/resume; bad-signature case now rejected (§4.1 resolved) |
 | Full Vitest | 1.4.0: server 315/315 (26 files, disposable PostgreSQL), web 57/57; typecheck and builds passed. |
@@ -222,6 +222,15 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+### 3.13.0 REST and MCP
+
+2026-12-25 · Portal 1.5.0 candidate. [Upstream](https://github.com/MHSanaei/3x-ui/releases/tag/v3.13.0) `522ad1e4b1da642e3acb3c22af0e920b585ca5ce`. README: “This project is intended for personal use only. Please do not use it for illegal purposes or in a production environment.”
+
+- Keep REST. The [MCP implementation](https://github.com/MHSanaei/3x-ui/blob/v3.13.0/internal/web/mcp/tools_clients.go) re-enters existing routes including `clients/bulkDel`. It does not replace ownership checks or job readback. The admin probe reads only two flags from the existing settings request. No MCP client, credentials or new permissions needed.
+- Isolated `smoke-mcp.py`: default 404; monitor REST status 200 but MCP 403, invalid bearer 401; enabled admin catalog 44 tools, status GUID matched REST. Only status was called. Reproduce: `docker run --rm -i --network none --tmpfs /etc/x-ui -e XUI_INIT_WEB_BASE_PATH=/ --entrypoint python3 ghcr.io/mhsanaei/3x-ui:v3.13.0 - < infra/xui-local/smoke-mcp.py`.
+- `python3 infra/xui-local/smoke-lifecycle.py --version 3.13.0` and `--version 3.12.0`: PASS with actual TLS subscriptions, injected HTTP routes, worker and disposable DB. Users, sessions and assignments seeded; no live IdP. Web 60 passed; server 316 passed; builds and typechecks passed.
+- `smoke-revoke.py` (same Docker flags, `- false 3.13.0` or `- true 3.13.0`): stock Xray 26.12.22 VLESS/TCP, two pre-warmed streams. New connections denied immediately. Removed socket closed after 1.98 s in both modes (timeout alone is not closure). With restart off, control survived 35 s; on, control dropped at 22.74 s, one pending restart, reconnect OK. 3.12.0 off: both persisted. Do not extrapolate to other transports. No panel settings changed outside the fixture.
 
 ### 2026-12-24 — Real-panel device-lifecycle E2E (infra/xui-local)
 

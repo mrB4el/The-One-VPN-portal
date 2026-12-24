@@ -266,33 +266,28 @@ export class XuiClient {
     return { panelVersion };
   }
 
-  // Best-effort read of the panel's revocation isolation knob. `true` means the
-  // panel applies client removal without a global core restart (isolated denial);
-  // `false` means removal schedules a restart that briefly drops every client.
-  // `undefined` means the token cannot read settings (node-sync scope) or the
-  // panel did not report the field. Never throws: connectivity is validated by
-  // the primary probe, not this secondary diagnostic.
-  async revocationIsolation(signal?: AbortSignal): Promise<boolean | undefined> {
+  // One optional REST read. Never forward the settings object or contact MCP.
+  async diagnostics(signal?: AbortSignal): Promise<{ revocationIsolation?: boolean; mcpEnabled?: boolean }> {
     try {
-      const data = await this.request("setting/all", "{}", signal);
-      const parsed = z.object({
+      const flag = z.union([z.boolean(), z.enum(["true", "false"])])
+        .transform(value => value === true || value === "true").optional().catch(undefined);
+      const { obj } = z.object({
         success: z.literal(true),
-        obj: z.object({
-          restartXrayOnClientDisable: z.union([z.boolean(), z.enum(["true", "false"])]).optional(),
-        }).passthrough(),
-      }).safeParse(data);
-      const value = parsed.success ? parsed.data.obj.restartXrayOnClientDisable : undefined;
-      if (value === undefined) return undefined;
-      return !(value === true || value === "true");
+        obj: z.object({ restartXrayOnClientDisable: flag, mcpEnable: flag }),
+      }).parse(await this.request("setting/all", "{}", signal));
+      return {
+        ...(obj.restartXrayOnClientDisable === undefined ? {} : { revocationIsolation: !obj.restartXrayOnClientDisable }),
+        ...(obj.mcpEnable === undefined ? {} : { mcpEnabled: obj.mcpEnable }),
+      };
     } catch {
-      return undefined;
+      return {};
     }
   }
 
   private async checkedStatus(signal?: AbortSignal) {
     const parsed = statusEnvelope.safeParse(await this.request("server/status", undefined, signal));
     if (!parsed.success) throw failure("XUI_RESPONSE");
-    if (parsed.data.obj.panelVersion !== "3.12.0") {
+    if (!["3.12.0", "3.13.0"].includes(parsed.data.obj.panelVersion)) {
       throw new ApiError("BACKEND_UNSUPPORTED", "XUI_VERSION", 501);
     }
     return parsed.data.obj;

@@ -132,10 +132,13 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
       read: async () => ({online:0, privateField:"internal-only"}),
     }}], xuiFetch: async url => {
     calls++;
+    if (String(url).endsWith("/setting/all")) return Response.json({success:true,obj:{
+      mcpEnable: true, restartXrayOnClientDisable: false, privateSetting: "do-not-return",
+    }});
     if (String(url).endsWith("/clients/onlines")) return Response.json({success:true,obj:["fixture-private","other","other"]});
     const row = { id: 9, port: 443, enable: true, protocol: "vless", settings: "sensitive" };
     return Response.json({ success: true, obj: String(url).endsWith("/status")
-      ? { panelGuid: guid, panelVersion: "3.12.0" } : [row, {...row, id: 10, enable: false}, {...row,id:7,port:444,up:256,down:512,clientStats:[{email:"fixture-private"}]}] }, {status});
+      ? { panelGuid: guid, panelVersion: "3.13.0" } : [row, {...row, id: 10, enable: false}, {...row,id:7,port:444,up:256,down:512,clientStats:[{email:"fixture-private"}]}] }, {status});
   }});
   try {
     const password = randomBytes(24).toString("hex");
@@ -149,7 +152,7 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
     expect((await app.inject({...post, headers: {cookie}})).statusCode).toBe(403);
     expect((await app.inject({...post, payload: {...post.payload, base: profile.base}})).statusCode).toBe(400);
     expect(calls).toBe(0);
-    expect((await app.inject(post)).json()).toEqual({version: "3.12.0", total: 3, inbounds: [{id:9,port:443},{id:7,port:444}]});
+    expect((await app.inject(post)).json()).toEqual({version: "3.13.0", mcpEnabled: true, revocationIsolation: true, total: 3, inbounds: [{id:9,port:443},{id:7,port:444}]});
     const policy = {profile: profile.id, guid, inboundId: 7, provider: "default", group: "staff",
       limit: 1, revision: "8ec55ad6-84d0-41f3-914c-2a83bf073408"};
     const backend = await db.backend.create({data: {kind:"3xui", name:"Office inventory test",

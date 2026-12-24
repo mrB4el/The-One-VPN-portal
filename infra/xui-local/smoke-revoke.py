@@ -1,4 +1,4 @@
-"""Disposable 3X-UI 3.12.0 isolation probe for B2.8.
+"""Disposable 3X-UI 3.12.0 / 3.13.0 isolation probe for B2.8.
 
 Answers two questions with long-lived (persistent) client sessions, not reconnect
 probes:
@@ -10,7 +10,7 @@ The panel's `restartXrayOnClientDisable` setting decides whether removal schedul
 a full core restart. Run both values to contrast hot-apply vs forced-restart:
 
   docker run --rm -i --network none --tmpfs /etc/x-ui -e XUI_INIT_WEB_BASE_PATH=/ \
-    --entrypoint python3 ghcr.io/mhsanaei/3x-ui:v3.12.0 - < infra/xui-local/smoke-revoke.py <false|true>
+    --entrypoint python3 ghcr.io/mhsanaei/3x-ui:v3.13.0 - true 3.13.0 < infra/xui-local/smoke-revoke.py
 
 Exit 0 means the run completed and the isolation result is printed; the caller
 decides the gate. Never target a configured DB or IdP; this is loopback/tmpfs only.
@@ -34,6 +34,9 @@ from pathlib import Path
 HOST = "127.0.0.1"
 PANEL = "http://127.0.0.1:2053/panel/api/"
 DB = Path("/etc/x-ui/x-ui.db")
+VERSION = sys.argv[2] if len(sys.argv) > 2 else "3.12.0"
+if VERSION not in ("3.12.0", "3.13.0"):
+    raise ValueError("unsupported fixture version")
 RESTART_ON_DISABLE = sys.argv[1] if len(sys.argv) > 1 else "false"
 
 
@@ -54,7 +57,9 @@ def ping_persistent(sock):
         sock.settimeout(1)
         sock.sendall(b"X")
         return sock.recv(1) == b"X"
-    except OSError:
+    except socket.timeout as exc:
+        raise RuntimeError("persistent stream stalled; termination unproven") from exc
+    except (BrokenPipeError, ConnectionResetError):
         return False
 
 
@@ -127,12 +132,12 @@ def main():
                            {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
         with opener.open(req, timeout=4) as response:
             data = json.load(response)
-        check(data.get("success") is True, path.split("/")[0] + " operation rejected: " + str(data.get("msg")))
+        check(data.get("success") is True, path.split("/")[0] + " operation rejected")
         return data.get("obj")
 
     def ready():
         try:
-            return api("server/status")["panelVersion"] == "3.12.0"
+            return api("server/status")["panelVersion"] == VERSION
         except OSError:
             return False
 
@@ -153,7 +158,7 @@ def main():
         configs["inbounds"].append({"tag": name, "listen": HOST, "port": 18081 + i, "protocol": "tunnel",
                                     "settings": {"rewriteAddress": HOST, "port": 18080, "network": "tcp"}})
         configs["outbounds"].append({"tag": name, "protocol": "vless", "settings": {
-            "vnext": [{"address": HOST, "port": 18443, "users": [{"id": cid, "encryption": "none"}]}]}})
+            "address": HOST, "port": 18443, "id": cid, "encryption": "none"}})
         configs["routing"]["rules"].append({"type": "field", "inboundTag": [name], "outboundTag": name})
     binary = next(Path("/app/bin").glob("xray-linux-*"))
     agent = sp.Popen([str(binary), "run", "-c", "stdin:"], stdin=sp.PIPE, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
@@ -170,6 +175,11 @@ def main():
     subject = socket.create_connection((HOST, 18081))
     control = socket.create_connection((HOST, 18082))
     check(ping_persistent(subject) and ping_persistent(control), "persistent streams not up before delete")
+
+    # Prove both sockets carry traffic beyond the initial handshake window.
+    for _ in range(24):
+        time.sleep(0.25)
+        check(ping_persistent(subject) and ping_persistent(control), "unstable baseline")
 
     def rows():
         return {c["email"]: c for c in api("inbounds/list")[0]["settings"]["clients"]}
@@ -191,28 +201,46 @@ def main():
         time.sleep(0.5)
     print("subject new-connection denied after (s):", denial, flush=True)
 
-    # Watch the two persistent sessions for 35 s; record first loss only.
-    subject_loss = control_loss = None
+    # At most one outstanding byte per stream. A stalled read is NOT a close.
+    def observe(sock, label):
+        pending = False
+        stalled = False
+        while time.monotonic() - start < 35:
+            try:
+                sock.settimeout(1)
+                if not pending:
+                    sock.sendall(b"X")
+                    pending = True
+                if sock.recv(1) != b"X":
+                    return round(time.monotonic() - start, 2)
+                pending = False
+                time.sleep(0.25)
+            except socket.timeout:
+                if not stalled:
+                    print(label, "stalled (not EOF)", flush=True)
+                    stalled = True
+            except (BrokenPipeError, ConnectionResetError):
+                return round(time.monotonic() - start, 2)
+        return "stalled" if pending or stalled else None
+
+    from concurrent.futures import ThreadPoolExecutor
     start = time.monotonic()
-    while time.monotonic() - start < 35:
-        if subject_loss is None and not ping_persistent(subject):
-            subject_loss = round(time.monotonic() - start, 2)
-        if control_loss is None and not ping_persistent(control):
-            control_loss = round(time.monotonic() - start, 2)
-        time.sleep(0.25)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        subject_loss, control_loss = pool.map(observe, [subject, control], ["subject", "control"])
     print("subject persistent-session loss (s):", subject_loss, flush=True)
     print("control persistent-session loss (s):", control_loss, flush=True)
     print("restarts_after_delete:", len(restarts) - del_baseline, flush=True)
 
-    control_alive = ping_persistent(control)
+    control_alive = fresh(18082)
     print("control reconnectable after window:", control_alive, flush=True)
 
+    check(denial is not None and not fresh(18081) and control_alive, "reconnect gate failed")
     subject.close()
     control.close()
     check(panel.poll() is None and agent.poll() is None, "unexpected process exit")
     print("setting restartXrayOnClientDisable:", RESTART_ON_DISABLE, flush=True)
     print("ISOLATION:", "PASS" if control_loss is None and len(restarts) - del_baseline == 0 else "FAIL", flush=True)
-    print("TERMINATION:", "terminated" if subject_loss is not None else "persisted", flush=True)
+    print("TERMINATION:", "terminated" if isinstance(subject_loss, float) else subject_loss or "persisted", flush=True)
 
 
 if __name__ == "__main__":

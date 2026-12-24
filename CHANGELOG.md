@@ -6,7 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-25
+
+Upgrade all three portal images together (`IMAGE_TAG=1.5.0`). No schema or
+credential changes. No panel upgrade required. Keep MCP disabled unless another
+integration needs it. Removal may restart Xray and interrupt unrelated clients.
+
 ### Added
+- Support for exactly 3X-UI 3.13.0 alongside 3.12.0. Other releases remain blocked.
+- Check connection reports the MCP setting on 3.13.0 via REST, without enabling MCP or invoking tools.
+- Real TLS subscription, owner rotation and removal, two-device block and recovery checks on both panel versions.
+- English and Russian onboarding guides under `docs/connecting-xui*.md`.
 - `/healthz` now returns the deployed application `version` alongside `status` and `uptimeSeconds`, for easy machine parsing.
 
 ## [1.4.1] - 2026-12-24
