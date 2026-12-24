@@ -158,8 +158,7 @@ export async function logoutSession(
 ): Promise<boolean> {
   return db.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
-    const locked = await tx.$queryRaw<{id:string}[]>`SELECT id FROM "Session" WHERE id = ${sessionId}::uuid FOR UPDATE`;
-    const deleted = locked.length > 0 ? await tx.session.deleteMany({ where: { id: sessionId } }) : { count: 0 };
+    const deleted = await tx.session.deleteMany({ where: { id: sessionId, userId } });
     if (deleted.count > 0) await recordAudit(tx, {
       actorType: "user", actorId: String(userId), action: "auth.logout", success: true,
     });
