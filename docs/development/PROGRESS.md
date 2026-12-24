@@ -228,6 +228,15 @@ docker compose up -d --build
 - Both digest-pinned images passed `smoke-token.py --version <version>` with two running watchers, replacement, denial of the old token and recovery. Added both runs to CI. The same image selector drives both lifecycle tests, re-run successfully. No runtime changes.
 - Disposable 3.13.0: REST MCP flag matched disabled and enabled states; monitor denied access to settings. Unit tests cover independently malformed flags. Full server: 319/319. Compose verified gateway version 1.5.0 and privileges before and after removing the XUI profile on the same disposable volume.
 
+### 2026-12-25 — OPEN BUG: first VPN issue stalls in PROVISIONING (live finding)
+
+- **Symptom:** oleg.lobanov@mcc-soft.de (user #3) logged in via SSO, group `vpn-users` matched, panel `3xui` assigned, reserved device `Mobile`. Worker claimed the `provision` job and finished it `SUPERSEDED / STALE_INTENT`; no client created on 3X-UI, no subscription issued.
+- **Root cause:** new policy-allowed users are created with `User.status = "PROVISIONING"` (`services/identity.ts`), and no code anywhere promotes PROVISIONING → ACTIVE. But `services/subscription-access.ts` returns `granted = eligible && status === "ACTIVE"`, and `workers/xui-provision.ts` requires `granted` in its validity check; `providers/panels/3xui/subscription.ts::storeVlessSubscription` also filters `user.status = "ACTIVE"`. Deadlock: PROVISIONING user cannot be provisioned, and nothing else ever sets ACTIVE.
+- **Why tests missed it:** integration tests (`http.test.ts::seedUser`) always seed users as `ACTIVE`; only `identity.test.ts` covers PROVISIONING creation, and nothing covers the PROVISIONING → provision path.
+- **Fix direction (not implemented yet):** allow the provision path for policy-eligible PROVISIONING users and move the user to ACTIVE atomically when the first device is issued/sealed; add a regression test starting from a PROVISIONING user; verify requirements for `granted` semantics in subscriptions/resync; release as v1.5.1.
+- **Live state:** device `Mobile` still reserved (`desiredStatus=requested`, no backendResourceId), job SUPERSEDED. No production DB edits made. After the fix, user can cancel and re-reserve, or the job may need re-enqueue.
+- **Unrelated observations (live):** 3X-UI v3.13.0, REST probe OK, 3 eligible VLESS inbounds (1/8443, 2/14375, 6/50254); MCP enabled on panel but portal uses REST only; restartXrayOnClientDisable=true (global sweep). Portal v1.5.0 deployed, Coolify env updated (XUI_PROFILES, XUI_PRIMARY_TOKEN, XUI_PRIMARY_KEY, COMPOSE_PROFILES=xui) and restarted; API/web healthy, worker running.
+
 ### 3.13.0 REST and MCP
 
 2026-12-25 · Portal 1.5.0 candidate. [Upstream](https://github.com/MHSanaei/3x-ui/releases/tag/v3.13.0) `522ad1e4b1da642e3acb3c22af0e920b585ca5ce`. README: “This project is intended for personal use only. Please do not use it for illegal purposes or in a production environment.”
