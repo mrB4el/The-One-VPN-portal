@@ -269,7 +269,7 @@ function Editor({
             <p role="status">{t("x_revocationUnknown")}</p>
           )}
           {report && report.revocationIsolation === false && (
-            <p role="alert">{t("x_revocationSweep")}</p>
+            <p role="status">{t("x_revocationSweep")}</p>
           )}
           {report && report.revocationIsolation === true && (
             <p role="status">{t("x_revocationIsolated")}</p>

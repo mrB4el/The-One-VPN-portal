@@ -485,7 +485,7 @@ it("flags a panel that restarts Xray on removal", async () => {
     <AdminPage manage onSignOut={async () => {}} /></Shell>));
   await click("VPN panels");
   await click("Check connection");
-  expect(host.querySelector("[role=alert]")?.textContent).toContain("restartXrayOnClientDisable=false");
+  expect(host.textContent).toContain("Revocation ends the session");
 });
 
 it("confirms isolated revocation when the panel never restarts on removal", async () => {
@@ -497,7 +497,7 @@ it("confirms isolated revocation when the panel never restarts on removal", asyn
     <AdminPage manage onSignOut={async () => {}} /></Shell>));
   await click("VPN panels");
   await click("Check connection");
-  expect(host.textContent).toContain("Revocation is isolated");
+  expect(host.textContent).toContain("Revocation is deny-only");
   expect(host.querySelector("[role=alert]")).toBeNull();
 });
 

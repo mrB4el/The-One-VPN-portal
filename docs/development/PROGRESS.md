@@ -48,7 +48,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
 | Managed 3X-UI | [B2.9 ADMIN editor](../environment.md#managed-3x-ui-profiles-strict) with pinned server profiles, C2.2 explicit ADMIN assignment requests, B2.10 group assignment + opt-in watcher, B2.11 local reservations only, B2.12 Strict refusal, B2.13 split tests. No active device rotation, provisioning or selective termination. |
-| 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8/B2.15 [isolated revocation](#8-3x-ui-adapter-research): `clients/bulkDel` hot-removes the user (new connections denied 0 s), but the `restartXrayOnClientDisable` knob is deny-or-restart — `false` = isolated denial with the open session persisting, `true` (default) = one delayed global restart that drops everyone. No built-in isolated *termination*; fork out of scope. No production dispatch. |
+| 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8/B2.15 [isolated revocation](#8-3x-ui-adapter-research): `clients/bulkDel` hot-removes the user (new connections denied 0 s), then `restartXrayOnClientDisable` decides the sweep. **Decision: global sweep** (`true`, default) — revocation ends the target's active session via one delayed Xray restart; brief disruption of others accepted (auto-reconnect). `false` = optional deny-only alternative. No built-in isolated *termination*; fork out of scope. |
 | `oidc.test.ts` | ✅ two signed issuers, missing JWKS, pause/resume; bad-signature case now rejected (§4.1 resolved) |
 | Full Vitest | 1.3.0 + panel UI follow-up + B2.15: server 315/315 (26 files, disposable PostgreSQL), web 57/57; typecheck and builds passed. |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
@@ -173,7 +173,7 @@ is green (suite 7/7; full suite 69/69). The assertion was **not** weakened.
 
 C first slice: [UI demo](../../README.md#local-ui-demo-git-bash--wsl), employee quotas/OS guides, admin navigation and filtering of recent events, [validated config export](../web-branding.md), C3 server-side branding publication with optimistic writes, versioned reset and [PNG logo + favicon](../web-branding.md#c31--изображения-в-редакторе). [C3.2 IdP controls](../multi-oidc.md) and [C3.3 web session limits](../environment.md#web-session-limit-c33) verified locally, including combined C3 smoke. Next: staging verification with real IdPs. C1 real per-device keys and rotation remain blocked by B2.8. Do not equate public branding export with server configuration.
 
-B2.8: 3X-UI has no built-in isolated *termination* of an active session — `RemoveUser` only denies new connections; killing an open session needs a full core restart (drops everyone) or a fork. B2.15 measured both: `restartXrayOnClientDisable=false` passes the isolation gate as isolated *denial* (open session persists until the client reconnects); `true` terminates but is not isolated. Decision pending: ship isolated denial vs. global sweep. No automatic provisioning or resume. SWG: see [source review](../swg-panel.md); agree on a scoped panel extension and isolated test deployment. No real endpoint assumed. A/admin local integration passed. Connected: `GET /api/admin/summary`, `GET /api/admin/users?q=...&status=ACTIVE&sort=displayName&dir=asc&limit=20&offset=0`. Verify two real IdPs on staging; use linkOnly for overlapping populations. See [specification](../specification.md) for worker, CSQTT issuance and live tunnel revocation.
+B2.8 resolved (2026-12-23): revocation uses **global sweep** — `clients/bulkDel` denies new connections immediately, then the panel's default `restartXrayOnClientDisable=true` ends the target's active session via one delayed Xray restart; the brief drop of other clients is accepted (auto-reconnect). `restartXrayOnClientDisable=false` remains an optional deny-only alternative. No built-in isolated termination; fork out of scope. Device issue/rotate/remove are wired and unblocked. SWG: see [source review](../swg-panel.md); agree on a scoped panel extension and isolated test deployment. No real endpoint assumed. A/admin local integration passed. Connected: `GET /api/admin/summary`, `GET /api/admin/users?q=...&status=ACTIVE&sort=displayName&dir=asc&limit=20&offset=0`. Verify two real IdPs on staging; use linkOnly for overlapping populations. See [specification](../specification.md) for worker, CSQTT issuance and live tunnel revocation.
 
 ---
 
@@ -836,8 +836,9 @@ Existing streams initially continued. At 28.11 s both stopped echoing, coinciden
 `pending_restart`, `clients_removed`, Xray PID 38 → 96. Control could reconnect. After
 resume both connected with the original credentials. Timings are observations, not an SLA.
 **Exit 1 is the failed isolation gate**, not a passing test. Do not mask it or use a global
-restart as targeted revocation. No reliable active-session proof; keep automatic suspension
-disabled until a scoped, verified alternative exists. Other transports and versions untested.
+restart as targeted revocation. No reliable active-session proof; automatic suspension
+stays disabled pending a scoped, verified alternative. Superseded by the B2.15 decision
+(global sweep accepted). Other transports and versions untested.
 
 ### B2.15 — isolated revocation is deny-or-restart, not both (measured 3.12.0)
 
@@ -873,4 +874,10 @@ active session. The choice is (a) isolated denial — new connections and the su
 die immediately, others unaffected, but a currently-open tunnel survives until the client
 reconnects — via `restartXrayOnClientDisable=false`; or (b) forceful termination via a
 global restart that briefly drops every client. A fork/patch is out of scope per the
-vendor-modification policy. This is a product decision: isolated denial vs. global sweep.
+vendor-modification policy.
+
+**Decision (2026-12-23): global sweep.** Revocation kills the removed client's active
+session via the panel's default `restartXrayOnClientDisable=true` (one delayed full Xray
+restart, measured ~28 s); the brief disruption of other clients is accepted because they
+auto-reconnect with unchanged credentials. The probe reports the live mode as information,
+and `restartXrayOnClientDisable=false` remains an optional deny-only alternative.
