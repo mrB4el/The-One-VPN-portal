@@ -52,7 +52,7 @@ function Editor({
   const [connecting, connect] = useState<string>();
   const [busy, lock] = useState(false);
   const [message, notify] = useState("");
-  type Report = { version: string; total: number; inbounds: { id: number; port: number }[] };
+  type Report = { version: string; total: number; inbounds: { id: number; port: number }[]; revocationIsolation?: boolean };
   const [report, list] = useState<Report>();
   const ports = report?.inbounds;
   function edit(p: Panel) {
@@ -265,6 +265,15 @@ function Editor({
             {t("x_probe")}
           </button>
           {report && <p role="status">3X-UI {report.version} · {t("x_connected")} {report.inbounds.length}/{report.total}</p>}
+          {report && report.revocationIsolation === undefined && (
+            <p role="status">{t("x_revocationUnknown")}</p>
+          )}
+          {report && report.revocationIsolation === false && (
+            <p role="alert">{t("x_revocationSweep")}</p>
+          )}
+          {report && report.revocationIsolation === true && (
+            <p role="status">{t("x_revocationIsolated")}</p>
+          )}
           {missing && !draft.inboundId && <p role="alert">VLESS #{previous.inboundId} {t("x_missing")}</p>}
           {ports &&
             (ports.length ? (

@@ -47,16 +47,16 @@ export function xuiRoutes(
     config: { rateLimit: { max: config.rateLimitStrictMax } },
   };
   async function probe(p: Profile) {
-    const { version, rows } = await new XuiClient(p.base, p.token, xuiFetch).inventory(
-      p.guid,
-    );
+    const client = new XuiClient(p.base, p.token, xuiFetch);
+    const { version, rows } = await client.inventory(p.guid);
     const inbounds = rows
       .filter(
         (r) =>
           r.enable && r.protocol === "vless" && r.nodeId === null && r.port > 0,
       )
       .map(({ id, port }) => ({ id, port }));
-    return { version, total: rows.length, inbounds };
+    const revocationIsolation = await client.revocationIsolation();
+    return { version, total: rows.length, inbounds, revocationIsolation };
   }
   app.get("/api/admin/xui", { preHandler }, async () => {
     const rows = await db.backend.findMany({

@@ -6,6 +6,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- The 3X-UI panel probe now reports the revocation isolation mode (`restartXrayOnClientDisable`): isolated denial vs. a removal-triggered global Xray restart, so operators can verify the panel before enabling device revocation.
+
 ### Fixed
 - Unknown panel job and assignment errors now show a localized safe failure label instead of a boolean value. Web panel registrations are validated statically, and device-enabled modules require a worker handler.
 

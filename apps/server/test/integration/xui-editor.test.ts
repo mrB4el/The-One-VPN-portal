@@ -44,7 +44,7 @@ it("activates only approved targets, verifies before rotation and persists no pl
     expect(calls).toBe(0);
     const saved = await app.inject(post);
     expect(saved.statusCode).toBe(200);
-    expect(calls).toBe(2);
+    expect(calls).toBe(3);
     const revision = saved.json().revision;
     expect((await catalog()).json().profiles).toEqual([target.id]);
     expect((await app.inject(post)).statusCode).toBe(409);

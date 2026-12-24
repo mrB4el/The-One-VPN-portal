@@ -472,7 +472,33 @@ it("diagnoses a panel before any OIDC group exists", async () => {
   await click("Check connection");
   expect(host.textContent).toContain("3.12.0");
   expect(host.textContent).toContain("VLESS #9");
+  expect(host.textContent).toContain("Revocation mode could not be read");
   expect(host.textContent).not.toContain("Save and enable");
+});
+
+it("flags a panel that restarts Xray on removal", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  vi.stubGlobal("fetch", async (url: string) => Response.json(url.endsWith("/probe")
+    ? { version: "3.12.0", total: 1, inbounds: [{ id: 9, port: 443 }], revocationIsolation: false }
+    : { panels: [], profiles: ["office"], groups: [], users: [], total: 0 }));
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+    <AdminPage manage onSignOut={async () => {}} /></Shell>));
+  await click("VPN panels");
+  await click("Check connection");
+  expect(host.querySelector("[role=alert]")?.textContent).toContain("restartXrayOnClientDisable=false");
+});
+
+it("confirms isolated revocation when the panel never restarts on removal", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  vi.stubGlobal("fetch", async (url: string) => Response.json(url.endsWith("/probe")
+    ? { version: "3.12.0", total: 1, inbounds: [{ id: 9, port: 443 }], revocationIsolation: true }
+    : { panels: [], profiles: ["office"], groups: [], users: [], total: 0 }));
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+    <AdminPage manage onSignOut={async () => {}} /></Shell>));
+  await click("VPN panels");
+  await click("Check connection");
+  expect(host.textContent).toContain("Revocation is isolated");
+  expect(host.querySelector("[role=alert]")).toBeNull();
 });
 
 it("requires a deliberate replacement when the saved inbound disappeared", async () => {

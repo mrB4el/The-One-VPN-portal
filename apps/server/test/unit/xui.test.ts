@@ -187,3 +187,33 @@ it("does not enumerate inbounds on a different panel", async () => {
   ).rejects.toThrow("XUI_PANEL");
   expect(send).toHaveBeenCalledTimes(1);
 });
+
+it("reports isolated revocation when the panel disables the removal restart", async () => {
+  const send = vi.fn(async () =>
+    Response.json({ success: true, msg: "", obj: { restartXrayOnClientDisable: false } }));
+  const client = new XuiClient(endpoint, "test-token", send);
+  await expect(client.revocationIsolation()).resolves.toBe(true);
+  expect(send).toHaveBeenCalledWith(endpoint + "panel/api/setting/all", expect.objectContaining({
+    method: "POST",
+  }));
+  expect(JSON.parse(String((send.mock.calls[0]?.[1] as RequestInit)?.body))).toEqual({});
+});
+
+it("reports a global sweep when the removal restart is enabled", async () => {
+  for (const value of [true, "true"]) {
+    const send = vi.fn(async () =>
+      Response.json({ success: true, msg: "", obj: { restartXrayOnClientDisable: value } }));
+    await expect(new XuiClient(endpoint, "test-token", send).revocationIsolation()).resolves.toBe(false);
+  }
+});
+
+it("returns unknown when the isolation setting cannot be read", async () => {
+  for (const response of [
+    Response.json({ success: false }, { status: 403 }),
+    Response.json({ success: true, msg: "", obj: {} }),
+    Response.json({ success: true, msg: "", obj: { restartXrayOnClientDisable: "maybe" } }),
+  ]) {
+    const send = vi.fn(async () => response);
+    await expect(new XuiClient(endpoint, "test-token", send).revocationIsolation()).resolves.toBeUndefined();
+  }
+});

@@ -3,7 +3,7 @@ import { vlessIdentity, type VlessAssignment } from "./xui-identity.js";
 import { z } from "zod";
 import { ApiError } from "../../errors.js";
 
-type MutationPath = "clients/add" | `clients/update/${string}` | "clients/bulkDel";
+type MutationPath = "clients/add" | `clients/update/${string}` | "clients/bulkDel" | "setting/all";
 
 const statusEnvelope = z.object({
   success: z.literal(true),
@@ -117,7 +117,7 @@ export class XuiClient {
         headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), authorization: `Bearer ${this.#token}`, accept: "application/json" },
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
-      const data = await readJson(response, path === "inbounds/list" ? 1024 * 1024 : 64 * 1024);
+      const data = await readJson(response, path === "inbounds/list" || path === "setting/all" ? 1024 * 1024 : 64 * 1024);
       if (signal?.aborted) throw failure("XUI_CANCELLED");
       return data;
     } catch (error) {
@@ -264,6 +264,29 @@ export class XuiClient {
   async status() {
     const { panelVersion } = await this.checkedStatus();
     return { panelVersion };
+  }
+
+  // Best-effort read of the panel's revocation isolation knob. `true` means the
+  // panel applies client removal without a global core restart (isolated denial);
+  // `false` means removal schedules a restart that briefly drops every client.
+  // `undefined` means the token cannot read settings (node-sync scope) or the
+  // panel did not report the field. Never throws: connectivity is validated by
+  // the primary probe, not this secondary diagnostic.
+  async revocationIsolation(signal?: AbortSignal): Promise<boolean | undefined> {
+    try {
+      const data = await this.request("setting/all", "{}", signal);
+      const parsed = z.object({
+        success: z.literal(true),
+        obj: z.object({
+          restartXrayOnClientDisable: z.union([z.boolean(), z.enum(["true", "false"])]).optional(),
+        }).passthrough(),
+      }).safeParse(data);
+      const value = parsed.success ? parsed.data.obj.restartXrayOnClientDisable : undefined;
+      if (value === undefined) return undefined;
+      return !(value === true || value === "true");
+    } catch {
+      return undefined;
+    }
   }
 
   private async checkedStatus(signal?: AbortSignal) {

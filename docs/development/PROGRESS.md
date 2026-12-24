@@ -50,7 +50,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | Managed 3X-UI | [B2.9 ADMIN editor](../environment.md#managed-3x-ui-profiles-strict) with pinned server profiles, C2.2 explicit ADMIN assignment requests, B2.10 group assignment + opt-in watcher, B2.11 local reservations only, B2.12 Strict refusal, B2.13 split tests. No active device rotation, provisioning or selective termination. |
 | 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8/B2.15 [isolated revocation](#8-3x-ui-adapter-research): `clients/bulkDel` hot-removes the user (new connections denied 0 s), but the `restartXrayOnClientDisable` knob is deny-or-restart — `false` = isolated denial with the open session persisting, `true` (default) = one delayed global restart that drops everyone. No built-in isolated *termination*; fork out of scope. No production dispatch. |
 | `oidc.test.ts` | ✅ two signed issuers, missing JWKS, pause/resume; bad-signature case now rejected (§4.1 resolved) |
-| Full Vitest | 1.3.0 + panel UI follow-up: server 312/312 (26 files, disposable PostgreSQL), web 55/55; typecheck and builds passed. |
+| Full Vitest | 1.3.0 + panel UI follow-up + B2.15: server 315/315 (26 files, disposable PostgreSQL), web 57/57; typecheck and builds passed. |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-20: **SMOKE OK**, migrations **10/10**, legacy data preserved, runtime session policy, branding, IdP, link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | C2 complete locally: Edge 1360/375, [browser acceptance](../../README.md#c2-browser-acceptance-windows), real API, disposable PG, simulated issuer and panel. Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
@@ -220,6 +220,11 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+### 2026-12-23 — Revocation isolation visible in the panel probe
+- `XuiClient.revocationIsolation()` reads the panel's `restartXrayOnClientDisable` setting (best-effort, admin-scope); the **VPN panels → Check connection** probe now returns `revocationIsolation` and the editor renders isolated / global-restart / unreadable, so an operator sees whether removal is isolated before enabling device revocation.
+- Removed the stale "withheld until selective live termination passes" wording; documented the `restartXrayOnClientDisable=false` requirement for isolated revocation in `docs/environment.md`.
+- Disposable server 315/315, web 57/57, typecheck and builds passed. No schema change, deployment or release.
 
 ### 2026-12-23 — Panel UI registry and safe job errors (local)
 - Shared web panel registry now uses a static validated factory; a reference provider renders its editor and warning through the common components without provider checks in shared pages. Duplicate kinds are refused.
