@@ -162,5 +162,7 @@ jobs:
           assert notes
           Path('notes.md').write_text(notes)
           PY
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "The One VPN Portal ${GITHUB_REF_NAME#v}" --notes-file notes.md --latest
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && \
+            echo "Release $GITHUB_REF_NAME already exists; skipping create." || \
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "The One VPN Portal ${GITHUB_REF_NAME#v}" --notes-file notes.md --latest
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json url,tagName,isDraft
