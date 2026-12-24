@@ -1,6 +1,12 @@
 # ADR-0002 — Multiple VPN panel families
 
-Status: Accepted design, 2026-12-16. Adapters are not implemented yet.
+Status: Accepted design, 2026-12-16. Updated 2026-12-24.
+
+The common panel module registry is implemented. Managed 3X-UI supports
+monitoring, assignment, device issuance, subscription delivery and verified
+revocation by client deletion. swgPanel currently supports read-only access to
+existing CSQTT subscriptions; new issuance and active revocation still await a
+scoped upstream API.
 
 The portal owns identity, access policy, jobs and audit. Panels own the data
 plane. A deployment may use multiple instances of the same or different panels.
