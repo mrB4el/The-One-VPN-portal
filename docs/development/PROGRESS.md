@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-23 (UTC+7)
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `develop` · v1.3.0 released and deployed; production verified at portal.mcc-soft.de.
+- **Commit status:** `develop` · v1.4.0 released; production still on v1.3.0 (deployment pending).
 
 ---
 
@@ -50,12 +50,12 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | Managed 3X-UI | [B2.9 ADMIN editor](../environment.md#managed-3x-ui-profiles-strict) with pinned server profiles, C2.2 explicit ADMIN assignment requests, B2.10 group assignment + opt-in watcher, B2.11 local reservations only, B2.12 Strict refusal, B2.13 split tests. No active device rotation, provisioning or selective termination. |
 | 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8/B2.15 [isolated revocation](#8-3x-ui-adapter-research): `clients/bulkDel` hot-removes the user (new connections denied 0 s), then `restartXrayOnClientDisable` decides the sweep. **Decision: global sweep** (`true`, default) — revocation ends the target's active session via one delayed Xray restart; brief disruption of others accepted (auto-reconnect). `false` = optional deny-only alternative. No built-in isolated *termination*; fork out of scope. |
 | `oidc.test.ts` | ✅ two signed issuers, missing JWKS, pause/resume; bad-signature case now rejected (§4.1 resolved) |
-| Full Vitest | 1.3.0 + panel UI follow-up + B2.15: server 315/315 (26 files, disposable PostgreSQL), web 57/57; typecheck and builds passed. |
+| Full Vitest | 1.4.0: server 315/315 (26 files, disposable PostgreSQL), web 57/57; typecheck and builds passed. |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-20: **SMOKE OK**, migrations **10/10**, legacy data preserved, runtime session policy, branding, IdP, link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | C2 complete locally: Edge 1360/375, [browser acceptance](../../README.md#c2-browser-acceptance-windows), real API, disposable PG, simulated issuer and panel. Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
 | Panel modules | [ADR-0009](../adr/0009-panel-modules.md): login, monitoring, suspension scope, retry, devices, assignment, subscription, worker dispatch and UI registration. 3X-UI managed; swg read-only. Device modules require a worker handler. |
-| Git | v1.3.0 published; main at fb4f231; Coolify IMAGE_TAG=1.3.0 deployed. |
+| Git | v1.4.0 published; main advancement and Coolify IMAGE_TAG=1.4.0 deployment pending. |
 
 ---
 
@@ -220,6 +220,9 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+### 2026-12-23 — 1.4.0 released
+- Panel probe reports the live revocation mode; revocation now uses global sweep (device removal ends the active session via the panel's Xray restart; brief disruption of others accepted). Web panel registry validates kinds and device modules require a worker handler; unknown job errors render as a safe label. No new migration from 1.3.0. Release tag v1.4.0; Coolify deployment pending.
 
 ### 2026-12-23 — Revocation isolation visible in the panel probe
 - `XuiClient.revocationIsolation()` reads the panel's `restartXrayOnClientDisable` setting (best-effort, admin-scope); the **VPN panels → Check connection** probe now returns `revocationIsolation` and the editor renders isolated / global-restart / unreadable, so an operator sees whether removal is isolated before enabling device revocation.
