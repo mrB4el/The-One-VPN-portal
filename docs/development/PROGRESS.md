@@ -223,6 +223,11 @@ docker compose up -d --build
 
 ## 7. Change log
 
+### 2026-12-24 — Real-panel device-lifecycle E2E (infra/xui-local)
+
+- Added `infra/xui-local/smoke-lifecycle.py` + `lifecycle-check.mjs`: a disposable 3X-UI v3.12.0 panel (loopback TLS, no host ports) driven by the real worker. Covers provision, device removal, admin block (suspend), and both lost-result recoveries — a lost `clients/add` response (readback resolves inline, no duplicate) and a lost lease (stale RUNNING job re-claimed after a simulated crash; the already-written client is idempotently adopted).
+- Run: `python3 infra/xui-local/smoke-lifecycle.py` (needs Docker Desktop).
+
 ### 2026-12-24 — v1.4.1 released and deployed
 - Tag v1.4.1 (3fb06c5) published; three GHCR images 1.4.1 verified; GitHub Release created. Coolify IMAGE_TAG updated 1.4.0 → 1.4.1 and redeployed (healthz ok, served bundle updated). Release job made idempotent on re-run (db0a63a).
 
