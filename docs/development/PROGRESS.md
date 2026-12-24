@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-24
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `develop` and `main` contain the post-1.4.0 logout permission fix; next release is pending.
+- **Commit status:** `1.4.1` release preparation contains the post-1.4.0 logout permission fix and refreshed status documentation.
 
 ---
 
@@ -42,7 +42,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | Item | Status |
 |---|---|
 | Managed XUI devices | Distinct policies and claim-safe cancellation; two-device issue/reveal and account block tested with a panel mock. Real tunnel isolation remains unverified. |
-| Coolify | v1.4.0 stack is documented and smoke-tested. The post-release logout fix is not included in the v1.4.0 image. Live IdP E2E and production panel jobs still require staged verification. |
+| Coolify | v1.4.0 stack is documented and smoke-tested. v1.4.1 contains the logout fix. Live IdP E2E and production panel jobs still require staged verification. |
 | Account refresh | Pending devices use bounded metadata polling and explicit reveal. Current release: web 57/57, server 315/315. Real panel E2E pending. |
 | Toolchain | node **v22.24.0**, pnpm **9.15.9** (nvm, WSL). `node-linker=hoisted` → `node_modules` at repo root |
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
@@ -55,7 +55,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-20: **SMOKE OK**, migrations **10/10**, legacy data preserved, runtime session policy, branding, IdP, link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | C2 complete locally: Edge 1360/375, [browser acceptance](../../README.md#c2-browser-acceptance-windows), real API, disposable PG, simulated issuer and panel. Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
 | Panel modules | [ADR-0009](../adr/0009-panel-modules.md): login, monitoring, suspension scope, retry, devices, assignment, subscription, worker dispatch and UI registration. 3X-UI managed; swg read-only. Device modules require a worker handler. |
-| Git | v1.4.0 published. The logout runtime-permission fix is merged to `develop` and `main` and needs the next release image. |
+| Git | v1.4.0 published. v1.4.1 release preparation includes the logout runtime-permission fix. |
 
 ---
 
@@ -227,8 +227,8 @@ docker compose up -d --build
 - Fixed `POST /auth/logout` for the restricted runtime role. Session deletion no
   longer takes a `FOR UPDATE` lock that required `UPDATE` on the `Session` table;
   it holds the existing user-row lock, deletes by session and owner, and keeps
-  exactly one `auth.logout` audit event. Merged to `develop` and `main`; awaiting
-  the next image release.
+  exactly one `auth.logout` audit event. Merged to `develop` and `main` and
+  included in release preparation for v1.4.1.
 - Latest targeted verification: server typecheck, 168/168 unit tests and 15/15
   PostgreSQL session integration tests. The v1.4.0 full-release snapshot remains
   315/315 server and 57/57 web tests.

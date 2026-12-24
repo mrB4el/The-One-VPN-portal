@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-24
+
+Upgrade all three images together with `IMAGE_TAG=1.4.1`. No database migration
+or configuration change is required from 1.4.0.
+
 ### Fixed
 - Logout no longer requires `UPDATE` privileges on the `Session` table. The
   restricted runtime role can now delete the user's session and write the
