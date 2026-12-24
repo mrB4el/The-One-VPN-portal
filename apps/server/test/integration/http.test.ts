@@ -164,6 +164,7 @@ describe("health & session guards", () => {
     const res = await app.inject({ method: "GET", url: "/healthz" });
     expect(res.statusCode).toBe(200);
     expect(res.json().status).toBe("ok");
+    expect(res.json().version).toMatch(/^\d+\.\d+\.\d+/);
   });
 
   it("GET /api/me without a session is 401 SESSION_REQUIRED", async () => {

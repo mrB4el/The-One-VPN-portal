@@ -6,6 +6,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- `/healthz` now returns the deployed application `version` alongside `status` and `uptimeSeconds`, for easy machine parsing.
+
 ## [1.4.1] - 2026-12-24
 
 Upgrade all three images together with `IMAGE_TAG=1.4.1`. No database migration
