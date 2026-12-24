@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-24
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** `1.4.1` release preparation contains the post-1.4.0 logout permission fix and refreshed status documentation.
+- **Commit status:** v1.4.1 released (logout permission fix) and deployed to Coolify; production verified at portal.mcc-soft.de.
 
 ---
 
@@ -55,7 +55,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-20: **SMOKE OK**, migrations **10/10**, legacy data preserved, runtime session policy, branding, IdP, link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | C2 complete locally: Edge 1360/375, [browser acceptance](../../README.md#c2-browser-acceptance-windows), real API, disposable PG, simulated issuer and panel. Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
 | Panel modules | [ADR-0009](../adr/0009-panel-modules.md): login, monitoring, suspension scope, retry, devices, assignment, subscription, worker dispatch and UI registration. 3X-UI managed; swg read-only. Device modules require a worker handler. |
-| Git | v1.4.0 published. v1.4.1 release preparation includes the logout runtime-permission fix. |
+| Git | v1.4.1 published; main at 3fb06c5; Coolify IMAGE_TAG=1.4.1 deployed. |
 
 ---
 
@@ -222,6 +222,9 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+### 2026-12-24 — v1.4.1 released and deployed
+- Tag v1.4.1 (3fb06c5) published; three GHCR images 1.4.1 verified; GitHub Release created. Coolify IMAGE_TAG updated 1.4.0 → 1.4.1 and redeployed (healthz ok, served bundle updated). Release job made idempotent on re-run (db0a63a).
 
 ### 2026-12-24 — Logout runtime permissions and status refresh
 - Fixed `POST /auth/logout` for the restricted runtime role. Session deletion no
