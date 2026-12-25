@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-25
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** v1.7.0 release candidate: LucX-UI CSQTT/AWG 3.1 support. Last confirmed deployment: v1.6.0.
+- **Commit status:** v1.7.0 released and deployed to Coolify; production `/healthz` confirmed 1.7.0.
 
 ---
 
@@ -55,7 +55,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-20: **SMOKE OK**, migrations **10/10**, legacy data preserved, runtime session policy, branding, IdP, link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | C2 complete locally: Edge 1360/375, [browser acceptance](../../README.md#c2-browser-acceptance-windows), real API, disposable PG, simulated issuer and panel. Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
 | Panel modules | [ADR-0009](../adr/0009-panel-modules.md): login, monitoring, suspension scope, retry, devices, assignment, subscription, worker dispatch and UI registration. 3X-UI managed; swg read-only. Device modules require a worker handler. |
-| Git | v1.7.0 release candidate on develop, based on 31bc484. |
+| Git | v1.7.0 published (tag v1.7.0, commit e9ae405) and deployed to Coolify; production confirms 1.7.0. |
 
 ---
 
