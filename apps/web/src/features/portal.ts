@@ -1,4 +1,5 @@
 import { request } from "../api";
+import { validDeviceLink } from "../providers/device-links";
 export interface Provider {
   id: string;
   name: string;
@@ -31,7 +32,7 @@ export const preview = () =>
   request("/api/me/identities/preview") as Promise<Preview>;
 export const subscriptions = () =>
   request("/api/me/subscriptions") as Promise<Subscriptions>;
-export async function reveal(id: number, format?: "file") {
+export async function reveal({id, protocol, format}: Device) {
   const data = (await request(
     `/api/me/subscriptions/${id}/reveal`,
     { method: "POST" },
@@ -44,7 +45,7 @@ export async function reveal(id: number, format?: "file") {
   }
   if (
     typeof data.url !== "string" ||
-    !/^https:\/\/[^\s]+$/.test(data.url) ||
+    !validDeviceLink(protocol, data.url) ||
     new TextEncoder().encode(data.url).length > 2048
   )
     throw new Error();

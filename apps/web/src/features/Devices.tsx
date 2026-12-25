@@ -14,7 +14,7 @@ function Secret({ device, hide }: { device: Device; hide: () => void }) {
   useEffect(() => {
     let live = true;
     let download: string | undefined;
-    request.current ??= reveal(device.id, device.format);
+    request.current ??= reveal(device);
     request.current.then(
       (value) => {
         if (!live) return;
@@ -124,7 +124,7 @@ export function Devices({
               )}
             </div>
             {allowed && d.available && visible === d.id && (
-              <Secret key={d.format ?? "url"} device={d} hide={hide} />
+              <Secret key={`${d.protocol}:${d.format ?? "url"}`} device={d} hide={hide} />
             )}
           </div>
         ))

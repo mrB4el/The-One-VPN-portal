@@ -728,6 +728,27 @@ it("lets only an administrator probe a registered 3X-UI profile", async () => {
 });
 
 import { Devices } from "../src/features/Devices";
+it("reveals a CSQTT URI as QR and text only on demand", async () => {
+  const url = "csqtt://" + "Ab9_-".repeat(90);
+  const fetchLink = vi.fn(async () => Response.json({url}));
+  vi.stubGlobal("fetch",fetchLink);
+  await act(async()=>root.render(<Devices allowed devices={[{id:7,title:"Lab",protocol:"CSQTT",available:true}]}/>));
+  expect(fetchLink).not.toHaveBeenCalled();
+  const toggle = host.querySelector<HTMLButtonElement>(".device button")!;
+  await act(async()=>toggle.click());
+  expect(host.querySelector("code")?.textContent).toBe(url);
+  expect(host.querySelector('svg[role="img"]')).not.toBeNull();
+  expect(host.querySelector("a")).toBeNull();
+  await act(async()=>toggle.click());
+  expect(host.textContent).not.toContain(url);
+});
+it.each([["VLESS","csqtt://"+"a".repeat(64)],["CSQTT","csqtt://bad"],["CSQTT","javascript:alert(1)"],["CSQTT","csqtt://"+"a".repeat(2041)]])("rejects mismatched or unsafe device links for %s",async(protocol,url)=>{
+  vi.stubGlobal("fetch",async()=>Response.json({url}));
+  await act(async()=>root.render(<Devices allowed devices={[{id:7,title:"Lab",protocol,available:true}]}/>));
+  await act(async()=>host.querySelector<HTMLButtonElement>(".device button")!.click());
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(host.textContent).not.toContain(url);
+});
 it("opens a file only on demand and drops its download on hide", async () => {
   const fetchFile = vi.fn(async () => Response.json({format:"file",content:"fixture-only"}));
   vi.stubGlobal("fetch",fetchFile);

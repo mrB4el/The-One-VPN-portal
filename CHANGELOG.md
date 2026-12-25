@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.11.1] - 2026-12-25
+
+- Fix QR and text reveal for existing CSQTT devices. Accept bounded `csqtt://` payloads only for CSQTT, without navigating to them. HTTPS and file delivery are unchanged. No migration or key rotation.
+
 ## [1.11.0] - 2026-12-25
 
 Upgrade all three images together (`IMAGE_TAG=1.11.0`); no database migration.
