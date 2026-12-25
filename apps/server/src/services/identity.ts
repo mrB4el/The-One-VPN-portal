@@ -3,7 +3,7 @@ import { ApiError } from "../errors.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { ClaimsView, Role } from "../types.js";
 import type { PolicyDecision } from "./policy.js";
-import { evaluateAccess, resolveRole } from "./policy.js";
+import { evaluateAccess, refreshedRole, resolveRole } from "./policy.js";
 import { enqueueSuspensions } from "./outbox.js";
 import { isWebEligible } from "./session.js";
 import { recordAudit } from "./audit.js";
@@ -35,7 +35,7 @@ export async function findOrCreateUser(
   // see the normalized (deduped, sorted) group list, or [] when the
   // IdP did not deliver a complete claims set.
   const groups = claims.groupsComplete ? normalizeGroups(claims.groups) : [];
-  const role = resolveRole(groups, opts.roleMap);
+  const mappedRole = resolveRole(groups, opts.roleMap);
 
   // One interactive transaction: lookup, create/update, session
   // revocation, group sync, and audit are all-or-nothing.
@@ -83,6 +83,8 @@ export async function findOrCreateUser(
       allowedGroups: opts.allowedGroups,
     });
 
+    const roles = refreshedRole(veto ? "USER" : mappedRole, decision.allowed, existing?.adminBaseRole ?? null);
+    const { role } = roles;
     async function finish(userId: number, created: boolean) {
       if (opts.login && !decision.allowed) {
         await recordAudit(tx, {
@@ -172,7 +174,7 @@ export async function findOrCreateUser(
         displayName: claims.displayName,
         email: claims.email ?? null,
         externalId: claims.externalId ?? existing.externalId,
-        role: veto ? "USER" : role,
+        ...roles,
         policyRevision: opts.revision ?? null,
         enabledByPolicy: decision.allowed,
         status: nextStatus,

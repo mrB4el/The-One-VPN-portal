@@ -1,7 +1,7 @@
 import { directoryFields, directoryVeto } from "./directory-status.js";
 import type { PrismaClient } from "@prisma/client";
 import { LOCAL_ISSUER, LOCAL_REVISION, type AppConfig, providers, parseCsvList, parseRoleMap } from "../config.js";
-import { evaluateAccess, policyRevision, resolveRole } from "./policy.js";
+import { evaluateAccess, policyRevision, refreshedRole, resolveRole } from "./policy.js";
 import { enqueueSuspensions } from "./outbox.js";
 import { recordAudit } from "./audit.js";
 import { isWebEligible } from "./session.js";
@@ -51,7 +51,7 @@ export async function refreshPolicies(db: PrismaClient, cfg: AppConfig) {
         await tx.session.deleteMany({where: {userId: id}});
         await tx.user.update({where: {id}, data: {
           policyRevision: revision, enabledByPolicy: allowed,
-          role: allowed ? resolveRole(groups, roles) : "USER",
+          ...refreshedRole(allowed ? resolveRole(groups, roles) : "USER", allowed, user.adminBaseRole),
           ...(!allowed && {disabledReason: "REAUTH_REQUIRED",
             status: user.adminBlocked ? "BLOCKED" : user.status === "REVOKE_PENDING" ? "REVOKE_PENDING" : "DISABLED"}),
         }});

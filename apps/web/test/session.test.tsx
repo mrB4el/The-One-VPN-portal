@@ -938,3 +938,25 @@ it('offers local admin login without a provider', async () => {
   expect(host.textContent).toContain('PUBLIC_URL');
   expect(host.textContent).not.toContain('Проверьте пароль');
 });
+
+it('portal admin grant requires admin confirmation and refreshes role',async()=>{
+ const fetcher=await openAdmin();
+ const original=fetcher.getMockImplementation()!;
+ const writes:unknown[]=[];
+ const updatedAt='2026-12-25T00:00:00.000Z';
+ fetcher.mockImplementation(async(url,init)=>{
+   if(url.endsWith('/42/admin-rights')){
+     writes.push(JSON.parse(String(init?.body)));
+     return Response.json({userId:42,role:'ADMIN',manualAdmin:true});
+   }
+   if(url.endsWith('/42'))return Response.json({id:42,displayName:'Test Admin',role:writes.length?'ADMIN':'USER',manualAdmin:!!writes.length,canChangeAdmin:true,updatedAt,groups:[],backendUsers:[],devices:[],recentJobs:[]});
+   return original(url,init);
+ });
+ await click('Детали');expect(host.textContent).not.toContain('Назначить администратором');
+ await act(async()=>root.render(<AdminPage manage onSignOut={async()=>{}}/>));
+ expect(host.textContent).toContain('Назначить администратором');
+ await click('Назначить администратором');expect(writes).toHaveLength(0);
+ expect(host.querySelector('[role=alertdialog]')?.textContent).toContain('Test Admin');
+ await click('Подтвердить');expect(writes).toEqual([{grant:true,expectedUpdatedAt:updatedAt}]);
+ await click('Детали');expect(host.textContent).toContain('Снять права администратора');
+});

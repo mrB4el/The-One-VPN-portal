@@ -28,7 +28,7 @@ async function enforce(tx: Prisma.TransactionClient, userId: number, previous?: 
   await tx.session.deleteMany({where:{userId}});
   const status = user.adminBlocked ? "BLOCKED" : user.status === "REVOKE_PENDING" ? "REVOKE_PENDING" : "DISABLED";
   const disabledReason = user.adminBlocked ? "admin.block" : reason;
-  await tx.user.update({where:{id:userId},data:{enabledByPolicy:false,status,disabledReason,role:"USER"}});
+  await tx.user.update({where:{id:userId},data:{enabledByPolicy:false,status,disabledReason,role:"USER",adminBaseRole:null}});
   const {jobsEnqueued} = await enqueueSuspensions(tx,userId);
   if (user.enabledByPolicy || jobsEnqueued || user.disabledReason !== disabledReason) {
     await recordAudit(tx,{actorType:"system",action:"directory.denied",targetType:"user",

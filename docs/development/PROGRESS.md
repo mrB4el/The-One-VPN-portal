@@ -12,6 +12,12 @@
 
 ---
 
+**2026-12-25 · Working tree, not deployed:** LucX 3.12.0-lucx.431 mixed inventory.
+Authenticated browser GETs succeeded; `cover`, `tproxy`, `gateway` reproduced XUI_RESPONSE
+locally. Accept only on that release for inventory, monitoring and state reads; no new
+assignment targets. Restored a damaged callback test fixture. Server 336/336, typecheck
+and build passed. After rollout retry registration with the service token; not yet verified.
+
 ## 0. What this project is
 
 Self-service **VPN Control Plane** — an identity/provisioning panel, not a dataplane.
@@ -43,6 +49,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 
 | Item | Status |
 |---|---|
+| Portal administrators | Uncommitted on 482a05e. Apply `20261225110000_manual_admin` before API rollout; publish SPA separately. [Usage](../../README.md#portal-administrators). |
 | Managed XUI devices | Real 3.12.0 and 3.13.0 probe, issue, reveal, rotation, removal, two-device block and recovery passed. See §7 for tunnel measurements. |
 | Coolify | v1.7.0 deployed and confirmed by production `/healthz`. Owner dashboard previously confirmed one issued VLESS connection; live LucX issuance and the full multi-profile UI path still need staged verification. |
 | Account refresh | Pending devices use bounded metadata polling and explicit reveal. Latest 1.7.0 snapshot: web 61/61, server 329/329. |
@@ -224,6 +231,14 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+- **2026-12-25 — Portal roles**: Full server 335/335 (28 files, disposable PostgreSQL), web 64/64 (5 files, jsdom), workspace build passed. Compose --upgrade 13/13 migrations and healthy restart. Browser and production not tested.
+
+- **2026-12-25 — Portal roles**: ADMIN-only POST /api/admin/users/:id/admin-rights and RU/EN confirmation in user details. Focused PostgreSQL test passed: stale and competing updates, role persistence, session invalidation, audit.
+
+- **2026-12-25 — Portal roles**: RED: admin-rights POST absent (404); no grant button in detail. Added nullable User.adminBaseRole migration, existing table grants cover the column.
+
+- **2026-12-25 — Portal roles**: Working tree on 482a05e: test local ADMIN grant/revoke separately from IdP role and eligibility. No production writes.
 
 ### 2026-12-25 — Adapter regression gates after 1.5.0 tag
 

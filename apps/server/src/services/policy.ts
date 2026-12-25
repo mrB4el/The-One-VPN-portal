@@ -75,3 +75,11 @@ export function policyRevision(cfg: AppConfig | ProviderConfig): string {
   const source = hash(["claims-v1", cfg.oidcIssuerUrl, cfg.oidcClientId, cfg.oidcGroupsClaim, cfg.oidcScopes]);
   return `${source}:${hash(["policy-v1", cfg.vpnAllowedGroups, cfg.groupRoleMap])}`;
 }
+
+// A local grant never overrides eligibility. Drop it when access is denied
+// or the IdP itself becomes authoritative for ADMIN (no dormant elevation).
+export function refreshedRole(base: Role, allowed: boolean, previous: Role | null) {
+  return allowed && previous != null && base !== "ADMIN"
+    ? { role: "ADMIN" as const, adminBaseRole: base }
+    : { role: base, adminBaseRole: null };
+}

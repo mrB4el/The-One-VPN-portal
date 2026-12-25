@@ -9,6 +9,7 @@ import {
   getAdminUser,
   blockUser,
   changeHold,
+  changeAdminRights,
   unblockUser,
   resyncUser,
   type ActionResponse,
@@ -268,6 +269,7 @@ function State({ failure }: { failure: unknown }) {
 }
 const actions = { block: blockUser, unblock: unblockUser, sync: resyncUser };
 type Action = keyof typeof actions;
+type DetailAction = Action | "grant" | "revoke";
 const size = 20;
 const statuses = [
   "PROVISIONING",
@@ -313,7 +315,7 @@ function UsersTab({
 
   const [id, select] = useState<number>();
   const [result, report] = useState<{
-    action: Action | "requested";
+    action: DetailAction | "requested";
     response: ActionResponse;
   }>();
   function changePage(next: number) {
@@ -325,7 +327,9 @@ function UsersTab({
     <section className="card admin-panel">
       {result && (
         <p className="notice" role="status">
-          <strong>
+          {result.action === "grant" || result.action === "revoke" ? (
+            <strong>#{result.response.userId} · {t("adm_" + result.action + "Done")}</strong>
+          ) : <><strong>
             #{result.response.userId} · {t("adm_" + result.action)}
           </strong>{" "}
           {result.response.status && t("status_" + result.response.status)} ·{" "}
@@ -334,7 +338,7 @@ function UsersTab({
           {result.response.note &&
             result.response.jobsEnqueued === 0 &&
             t(result.action === "sync" ? "adm_noEnabled" : "adm_none")}{" "}
-          {result.action === "unblock" && t("adm_reauth")} {t("adm_warning")}
+          {result.action === "unblock" && t("adm_reauth")} {t("adm_warning")}</>}
         </p>
       )}
       {id !== undefined && (
@@ -584,23 +588,28 @@ function Detail({
   busy: boolean;
   lock: (v: boolean) => void;
   close: () => void;
-  done: (action: Action | "requested", response: ActionResponse) => void;
+  done: (action: DetailAction | "requested", response: ActionResponse) => void;
 }) {
   const { t, date, error } = useUI();
   const load = useCallback(() => getAdminUser(id), [id]);
   const { data: u, failure } = useResource(load, revision);
   const [assigning, setAssigning] = useState(false);
-  const [pending, ask] = useState<Action>();
+  const [pending, ask] = useState<DetailAction>();
   const [problem, setProblem] = useState<unknown>();
   const ref = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
     ref.current?.focus();
   }, []);
-  async function confirm(action: Action) {
-    if (busy) return;
+  async function confirm(action: DetailAction) {
+    if (busy || !u || u.id !== id) return;
     lock(true);
     setProblem(undefined);
     try {
+      if (action === "grant" || action === "revoke") {
+        if (!manage || !u.canChangeAdmin) return;
+        done(action, await changeAdminRights(u, action === "grant"));
+        return;
+      }
       const response = await actions[action](id);
       if (response.userId !== id) throw new Error();
       done(action, response);
@@ -633,6 +642,7 @@ function Detail({
           <p className="muted">
             IdP: {u.issuer} · Subject: {u.subject}
           </p>
+          <p>{t("adm_role")}: <strong>{u.role}</strong> {u.manualAdmin && t("adm_manual", {role:u.baseRole})}</p>
           {assigning && manage ? (
             <AssignPanel id={id} name={u.displayName} busy={busy} lock={lock}
               cancel={() => setAssigning(false)} done={response => done("requested", response)} />
@@ -642,7 +652,9 @@ function Detail({
                 {t("adm_" + pending)} · {u.displayName} (#{id})
               </strong>
               <p>
-                {t("adm_warning")} {pending === "unblock" && t("adm_reauth")}
+                {pending === "grant" || pending === "revoke"
+                  ? t("adm_" + pending + "Hint", {role:u.baseRole})
+                  : <>{t("adm_warning")} {pending === "unblock" && t("adm_reauth")}</>}
               </p>
               {problem != null && <p role="alert">{error(problem)}</p>}
               <div className="toolbar">
@@ -676,6 +688,11 @@ function Detail({
               <button className="btn" onClick={() => ask("sync")}>
                 {t("adm_sync")}
               </button>
+              {manage && u.canChangeAdmin && (
+                <button className="btn" disabled={busy} onClick={() => ask(u.manualAdmin ? "revoke" : "grant")}>
+                  {t(u.manualAdmin ? "adm_revoke" : "adm_grant")}
+                </button>
+              )}
               {manage && u.role === "USER" && (
                 <button className="btn" onClick={() => setAssigning(true)}>{t("c_assignPanel")}</button>
               )}

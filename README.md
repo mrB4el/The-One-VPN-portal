@@ -96,6 +96,12 @@ Implementation order is defined in the updated specification. Original phase lab
 - [ ] Phase 5 — independent web client, layouts, themes, branding and RU/EN localization
 - [ ] Phase 6 — hardening, backup/restore, deployment docs
 
+## Portal administrators
+
+Apply `20261225110000_manual_admin` before starting the updated API. In Admin → Users → Details, an ADMIN can grant or revoke local portal administrator rights for another account. Confirm the target by issuer and subject. Both actions end the target’s portal sessions and are audited. Sign in again with the primary provider. This does not change VPN panel permissions or terminate tunnels.
+
+Only eligible users and operators can be promoted. The grant survives eligible sign-ins; revocation restores the latest IdP role. If the IdP grants ADMIN itself, it takes over and the manual grant is removed. Manage that role at the IdP. The bootstrap administrator cannot be changed here. Portal administrators remain subject to login policy and existing restrictions on employee-only VPN operations.
+
 ## Bulk resync (Operator / Admin)
 
 In Users, select rows on one page, review the names and IDs, then confirm. Results are per user, not atomic. A queued job is not proof of VPN access. Only enabled, existing assignments are targeted. Retry unconfirmed requests before reloading or signing out: keys are held in memory only. After an interruption check Jobs and Audit before starting a new request. Users marked “Not sent” need a new selection.

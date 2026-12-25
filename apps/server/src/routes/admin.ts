@@ -6,6 +6,9 @@ import { setupRoutes } from "./setup.js";
 import { idpRoutes } from "./idp.js";
 import { brandingRoutes } from "./branding.js";
 import type { PanelModules } from "../providers/panels/modules.js";
+import { LOCAL_ISSUER } from "../config.js";
+import { directoryFields, directoryVeto } from "../services/directory-status.js";
+import { isWebEligible } from "../services/session.js";
 import { policyRevisions } from "../services/policy.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -69,7 +72,8 @@ export async function adminRoutes(
   modules: PanelModules,
 ) {
   const { config, db } = deps;
-  const sessionGuard = makeSessionGuard(db, config.cookieName, policyRevisions(config));
+  const revisions = policyRevisions(config);
+  const sessionGuard = makeSessionGuard(db, config.cookieName, revisions);
   brandingRoutes(app, deps, sessionGuard);
   securityRoutes(app, deps, sessionGuard);
   assignmentRoutes(app, deps, sessionGuard, modules);
@@ -158,11 +162,52 @@ export async function adminRoutes(
     };
   });
 
+  const identityCheck = { identities: { select: { ...directoryFields, issuer: true, subject: true } } } as const;
+  type Target = Prisma.UserGetPayload<{ include: typeof identityCheck }>;
+  function canChangeAdmin(actor: number, user: Target) {
+    if (actor === user.id || user.issuer === LOCAL_ISSUER) return false;
+    if (user.adminBaseRole !== null) return true; // Revocation must work even after a block.
+    return user.role !== "ADMIN" && isWebEligible(user) && revisions.get(user.issuer) === user.policyRevision &&
+      !directoryVeto(user.identities) && user.identities.some(i => !i.detachedAt && i.issuer === user.issuer && i.subject === user.subject);
+  }
+
+  app.post("/api/admin/users/:id/admin-rights", {
+    preHandler: [sessionGuard, makeRoleGuard(["ADMIN"]), csrfGuard],
+    config: { rateLimit: { max: config.rateLimitStrictMax } },
+  }, async req => {
+    const id = parseId((req.params as {id:string}).id);
+    const actor = req.user!.id;
+    const body = z.object({ grant: z.boolean(), expectedUpdatedAt: z.string().datetime() }).strict().safeParse(req.body);
+    if (!body.success || id > 2147483647) throw new ApiError("INVALID_REQUEST", "Invalid role change", 400);
+    const { grant, expectedUpdatedAt } = body.data;
+    return db.$transaction(async tx => {
+      // Order both locks identically even for simultaneous reciprocal revocations.
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id IN (${actor}, ${id}) ORDER BY id FOR UPDATE`;
+      const session = await tx.session.findUnique({where:{id:req.sessionId!}, include:{user:{include:identityCheck}}});
+      if (!session || session.userId !== actor || session.expiresAt <= new Date() || session.user.role !== "ADMIN" ||
+          !isWebEligible(session.user) || directoryVeto(session.user.identities) || revisions.get(session.user.issuer) !== session.user.policyRevision)
+        throw new ApiError("FORBIDDEN", "Administrator session changed", 403);
+      const user = await tx.user.findUnique({ where:{id}, include:identityCheck });
+      if (!user) throw new ApiError("USER_NOT_FOUND", "User not found", 404);
+      if (!canChangeAdmin(actor, user)) throw new ApiError("FORBIDDEN", "Protected or ineligible account", 403);
+      if (user.updatedAt.toISOString() !== expectedUpdatedAt || grant === (user.adminBaseRole !== null))
+        throw new ApiError("CONFLICT", "Refresh user before changing role", 409);
+      const role = grant ? "ADMIN" : user.adminBaseRole!;
+      await tx.user.update({where:{id}, data:{role, adminBaseRole:grant ? user.role : null,
+        updatedAt:new Date(Math.max(Date.now(), user.updatedAt.getTime()+1))}});
+      await tx.session.deleteMany({where:{userId:id}});
+      await recordAudit(tx, {actorType:"admin", actorId:String(actor), targetType:"user", targetId:String(id),
+        action:grant ? "admin.user.grant" : "admin.user.revoke", success:true, metadata:{from:user.role,to:role}});
+      return {userId:id,role,manualAdmin:grant};
+    });
+  });
+
   app.get("/api/admin/users/:id", readOpts, async (req) => {
     const id = parseId((req.params as Record<string, string>).id ?? "");
     const user = await db.user.findUnique({
       where: { id },
       include: {
+        ...identityCheck,
         groups: { include: { group: true } },
         backendUsers: true,
         devices: true,
@@ -179,6 +224,10 @@ export async function adminRoutes(
       displayName: user.displayName,
       email: user.email,
       role: user.role,
+      manualAdmin: user.adminBaseRole !== null,
+      baseRole: user.adminBaseRole ?? user.role,
+      canChangeAdmin: req.user!.role === "ADMIN" && canChangeAdmin(req.user!.id, user),
+      updatedAt: user.updatedAt,
       status: user.status,
       adminBlocked: user.adminBlocked,
       enabledByPolicy: user.enabledByPolicy,

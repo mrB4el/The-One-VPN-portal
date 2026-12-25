@@ -799,7 +799,7 @@ it.each([{ groupRoleMap: "ops:ADMIN" }, { vpnAllowedGroups: "different" }])(
 async function loginAuditCase(code: string) {
   const login = await app.inject({url:"/auth/login"});
   const handle = login.cookies.find(c => c.name === "portal_flow")!.value;
-  return app.inject({url:`/auth/callback?state=state-http-test&code=${code}`, headers:{cookie:`portal_flow=${handle}`}});
+  return app.inject({url:`/auth/callback?state=state-http-test&code=${code}`, headers:{cookie: `portal_flow=${handle}`}});
 }
 
 it("returns only disabled status on a verified alternate login, without issuing a session", async () => {
@@ -1808,7 +1808,7 @@ it('C3 branding publication serializes competing admins, rejects unsafe input an
  for(const role of ['USER','OPERATOR'] as const)expect((await app.inject({...post,...await credentials(role)})).statusCode).toBe(403);
  expect((await app.inject({...post,cookies:admin.cookies})).statusCode).toBe(403);
  const write=(settings:object|null,revision=0)=>app.inject({...post,...admin,payload:{settings,revision}});
- for(const bad of [{token:'hidden'},{productName:'<iframe>'},{supportUrl:'https://u:p@example.org/'},{instructionsUrl:'javascript:void(0)'},{light:'#ffffff'},{setupNotes:{ru:'<script>',en:''}}])expect((await write({...settings,...bad})).statusCode).toBe(400);
+ for(const bad of [{token:'hidden'},{productName:'<iframe>'},{supportUrl:'https://u:***@example.org/'},{instructionsUrl:'javascript:void(0)'},{light:'#ffffff'},{setupNotes:{ru:'<script>',en:''}}])expect((await write({...settings,...bad})).statusCode).toBe(400);
  const responses=await Promise.all([write(settings),write(settings)]);
  expect(responses.map(r=>r.statusCode).sort()).toEqual([200,409]);
  const saved=await read();expect(saved.headers['cache-control']).toContain('no-store');
@@ -1837,4 +1837,43 @@ it('C3 accepts bounded RGBA assets atomically and never logs pixels', async()=>{
   expect(JSON.stringify(audit)).not.toContain(settings.logoRgba.slice(0,40));
   expect((await post(null,revision+1)).statusCode).toBe(200);
   expect((await read()).settings).toBeNull();
+});
+
+it("portal admin grant survives login and revokes sessions on both transitions", async () => {
+  const admin = await seedUser("grant-admin", "ADMIN");
+  const target = await seedUser("grant-target", "USER");
+  const op = await seedUser("grant-op", "OPERATOR");
+  const auth = async (sessionId: string) => {
+    const cookies = { [cfg.cookieName]: sessionId };
+    return { cookies, headers: { "x-csrf-token": (await app.inject({url:"/api/me", cookies})).json().csrfToken } };
+  };
+  const a = await auth(admin.sessionId);
+  const id = target.userId;
+  const url = `/api/admin/users/${id}`;
+  const detail = async () => (await app.inject({url,...a})).json();
+  const payload = {grant:true, expectedUpdatedAt:(await detail()).updatedAt};
+  const post = {method:"POST" as const,url:url+"/admin-rights",payload};
+  for (const who of [target,op]) expect((await app.inject({...post,...await auth(who.sessionId)})).statusCode).toBe(403);
+  expect((await app.inject({...post,cookies:a.cookies})).statusCode).toBe(403);
+  for (const who of [admin,await seedUser("idp-admin","ADMIN")]) {
+    expect((await app.inject({...post,...a,url:`/api/admin/users/${who.userId}/admin-rights`})).statusCode).toBe(403);
+  }
+  const results = await Promise.all([1,2].map(()=>app.inject({...post,...a})));
+  expect(results.map(r=>r.statusCode).sort()).toEqual([200,409]);
+  expect(await db.session.count({where:{userId:id}})).toBe(0);
+  const {findOrCreateUser} = await import("../../src/services/identity.js");
+  const login = await findOrCreateUser(db,{issuer:ISSUER,subject:"grant-target",displayName:"Test",groups:["vpn-users"],active:true,groupsComplete:true},
+    {allowedGroups:["vpn-users"],roleMap:{"vpn-users":"OPERATOR"},revision:policyRevision(cfg)});
+  expect(login.role).toBe("ADMIN");
+  const promoted = await auth((await createSession(db,id,600)).id);
+  expect((await app.inject({url:"/api/me",...promoted})).json().user.role).toBe("ADMIN");
+  const user = await detail();
+  expect(user).toMatchObject({manualAdmin:true,role:"ADMIN",baseRole:"OPERATOR"});
+  const revoke = {...post,payload:{grant:false,expectedUpdatedAt:user.updatedAt}};
+  expect((await app.inject({...revoke,...promoted})).statusCode).toBe(403);
+  expect((await app.inject({...revoke,...a})).statusCode).toBe(200);
+  expect(await detail()).toMatchObject({role:"OPERATOR",manualAdmin:false});
+  expect((await app.inject({url:"/api/me",...promoted})).statusCode).toBe(401);
+  expect((await app.inject({...post,...a})).statusCode).toBe(409);
+  expect(await db.auditEvent.count({where:{targetId:String(id),action:{in:["admin.user.grant","admin.user.revoke"]}}})).toBe(2);
 });

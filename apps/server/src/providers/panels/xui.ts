@@ -29,8 +29,17 @@ const clientInventory = ack.extend({ obj: z.array(inbound.extend({
     email: z.string(), id: z.string().optional(), subId: z.string().optional(), enable: z.boolean(),
   })) }),
 })) });
-const inventoryEnvelope = z.object({ success: z.literal(true), obj: z.array(inbound) });
-export type XuiInbound = z.infer<typeof inbound>;
+// LucX auxiliary listeners are inventory only, never provisioning targets.
+const lucxInbound = inbound.extend({
+  protocol: inbound.shape.protocol.or(z.enum(["cover", "tproxy", "gateway"])),
+});
+function inventoryRow(version: string) {
+  return version === lucx.release ? lucxInbound : inbound;
+}
+function inventoryEnvelope(version: string) {
+  return ack.extend({ obj: z.array(inventoryRow(version)) });
+}
+export type XuiInbound = z.infer<typeof lucxInbound>;
 
 function ownedClientEnabled(
   rows: z.infer<typeof clientInventory>["obj"],
@@ -148,7 +157,7 @@ export class XuiClient {
     if (status.panelGuid !== guid) throw failure("XUI_PANEL");
     const stats = z.object({ email: z.string().min(1) });
     const bytes = z.number().int().safe().nonnegative().catch(-1);
-    const projection = inbound.extend({
+    const projection = inventoryRow(status.panelVersion).extend({
       up: bytes, down: bytes, clientStats: z.array(stats).nullable().catch(null),
     });
     const list = ack.extend({ obj: z.array(projection) }).safeParse(await this.request("inbounds/list"));
@@ -176,7 +185,7 @@ export class XuiClient {
     const status = await this.checkedStatus();
     if(expectedGuid !== undefined && expectedGuid !== status.panelGuid) throw failure("XUI_PANEL");
     const data = await this.request("inbounds/list");
-    const parsed = inventoryEnvelope.safeParse(data);
+    const parsed = inventoryEnvelope(status.panelVersion).safeParse(data);
     if (!parsed.success) throw failure("XUI_RESPONSE");
     const rows = parsed.data.obj;
     if (new Set(rows.map(row => row.id)).size !== rows.length) throw failure("XUI_RESPONSE");
@@ -194,7 +203,7 @@ export class XuiClient {
     const status=await this.checkedStatus(signal);
     if (status.panelVersion!==lucx.release || status.panelGuid!==target.panelGuid) throw failure("XUI_PANEL");
     const data=await this.request("inbounds/list",undefined,signal);
-    const list=inventoryEnvelope.safeParse(data);
+    const list=inventoryEnvelope(status.panelVersion).safeParse(data);
     const matches=list.data?.obj.filter(r=>r.id===target.inboundId);
     const row=matches?.[0];
     if (!row || matches?.length!==1 || row.nodeId!==null || (!cleanup && (!row.enable || !row.port)) ||

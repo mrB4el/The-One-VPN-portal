@@ -41,6 +41,8 @@ model User {
   displayName     String
   email           String?
   role            Role       @default(USER)
+  // Non-null only while a local ADMIN grant overlays the provider role.
+  adminBaseRole   Role?
   status          UserStatus @default(PROVISIONING)
   enabledByPolicy Boolean    @default(false)
   policyRevision  String?

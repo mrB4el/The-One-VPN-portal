@@ -7,6 +7,23 @@ const base = "https://panel.invalid/";
 const guid = crypto.randomUUID();
 const rows = ["csqtt", "awg"].map((protocol,i) => ({id:i+1,protocol,enable:true,port:443,settings:{clients:[]}}));
 const send = async (url: string | URL | Request) => Response.json({success:true,obj:String(url).endsWith("status") ? {panelGuid:guid,panelVersion:version} : rows});
+it("accepts LucX auxiliary inbounds without selecting them for AWG 3.1", async () => {
+  const mixed = ["cover", "awg", "awg", "tproxy", "vless", "vless", "csqtt", "gateway"].map((protocol, i) => ({
+    id: i + 1, protocol, enable: i !== 7, port: 443,
+    ...(i === 4 ? {nodeId: 1} : {}),
+    settings: protocol === "awg" ? {awgVersion: i === 1 ? "3.1" : "3"} : {},
+  }));
+  const reply = (panelVersion: string): typeof fetch => async url => Response.json({
+    success: true, obj: String(url).endsWith("status") ? {panelGuid: guid, panelVersion} : mixed,
+  });
+  const client = new XuiClient(base, "test", reply(version));
+  const inventory = await client.inventory(guid);
+  expect(inventory.awg31).toEqual([2]);
+  expect(inventory.rows).toHaveLength(mixed.length);
+  expect(inventory.rows.every(row => !("settings" in row))).toBe(true);
+  await expect(client.monitor(guid, 1)).rejects.toThrow("XUI_TARGET");
+  await expect(new XuiClient(base, "test", reply("3.12.0")).inventory(guid)).rejects.toThrow("XUI_RESPONSE");
+});
 it("discovers LucX without exposing settings",async()=>{
   const inventory = await new XuiClient(base,"test",send).inventory(guid);
   expect(inventory.rows.map(r=>r.protocol)).toEqual(["csqtt","awg"]);

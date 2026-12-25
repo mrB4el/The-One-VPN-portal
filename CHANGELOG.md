@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-25
+
+Upgrade all three images together (`IMAGE_TAG=1.9.0`). Back up PostgreSQL before
+applying the additive migration for the nullable User.adminBaseRole column.
+
+### Added
+- Administrators can grant and revoke manual administrator rights for eligible users.
+
+### Fixed
+- LucX discovery now accepts mixed inventories with cover, tproxy and gateway
+  listeners without making those listeners assignment targets.
+
 ## [1.8.0] - 2026-12-25
 
 Upgrade all three images together (`IMAGE_TAG=1.8.0`). No schema migration.

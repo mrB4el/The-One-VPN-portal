@@ -178,6 +178,10 @@ export interface JobView {
 }
 
 export interface AdminUserDetail {
+  manualAdmin: boolean;
+  canChangeAdmin: boolean;
+  baseRole: string;
+  updatedAt: string;
   id: number;
   issuer: string;
   subject: string;
@@ -258,6 +262,15 @@ export interface ActionResponse {
   jobsEnqueued?: number;
   replayed?: boolean;
   note?: string;
+}
+
+export async function changeAdminRights(user: AdminUserDetail, grant: boolean) {
+  const response = await request(`/api/admin/users/${user.id}/admin-rights`, {
+    method: "POST", body: JSON.stringify({grant, expectedUpdatedAt: user.updatedAt}),
+  }, true) as {userId:number; role:string; manualAdmin:boolean};
+  if (response?.userId !== user.id || response.manualAdmin !== grant ||
+      response.role !== (grant ? "ADMIN" : user.baseRole)) throw new Error("Unexpected role response");
+  return response;
 }
 
 export async function changeHold(row: AdminUserRow, action: "block" | "unblock") {
