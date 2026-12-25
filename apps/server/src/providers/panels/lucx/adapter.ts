@@ -7,9 +7,9 @@ import type { vlessIdentity } from "../xui-identity.js";
 export const release = "3.12.0-lucx.431";
 export const protocols = z.enum(["CSQTT", "AWG3.1", "AWG3.0", "VLESS"]);
 export type Protocol = z.infer<typeof protocols>;
-export type Options = {protocol?:Protocol; autoMember?:boolean; vlessBase?:string; memberBase?:string; memberKey?:string};
+export type Options = {protocol?:Protocol; native?:true; autoMember?:boolean; vlessBase?:string; memberBase?:string; memberKey?:string};
 export function mode(policy: Options, profile: Options): Options {
-  return {protocol:policy.protocol, autoMember:profile.autoMember, vlessBase:profile.vlessBase, memberBase:profile.memberBase, memberKey:profile.memberKey};
+  return {protocol:policy.protocol, native:policy.native && !profile.autoMember && !profile.memberBase ? true : undefined, autoMember:profile.autoMember, vlessBase:profile.vlessBase, memberBase:profile.memberBase, memberKey:profile.memberKey};
 }
 const invalid = () => new ApiError("BACKEND_UNAVAILABLE", "XUI_SUB_UNVERIFIED", 502, true);
 const clients = z.object({success:z.literal(true),obj:z.array(z.object({
@@ -62,6 +62,31 @@ export function autoOptions(panel:string,data:unknown,inboundId:number):Options 
   const settings=z.object({webPass:z.string().regex(/^[!-~]{1,256}$/),password:z.string().optional()}).safeParse(row.settings);
   if(!settings.success || settings.data.webPass===settings.data.password) throw invalid();
   return {memberBase:autoEndpoint(panel),memberKey:settings.data.webPass};
+}
+// LucX returns the shared inbound link until its asynchronous member sync completes.
+// Compare the opaque payload, ignoring display fragments. Never log any sample.
+export async function nativeLink(readShared:()=>Promise<unknown>,readClient:()=>Promise<unknown>) {
+  const envelope=z.object({success:z.literal(true),obj:z.tuple([z.string().max(4096)])});
+  function link(data:unknown) {
+    const parsed=envelope.safeParse(data);
+    if (!parsed.success) throw invalid();
+    const payload=parsed.data.obj[0].split("#")[0]!;
+    if (!/^csqtt:\/\/[A-Za-z0-9_-]{32,2039}$/.test(payload)) throw invalid();
+    return payload;
+  }
+  const shared=link(await readShared());
+  let previous:string|undefined;
+  for (let attempt=0;attempt<4;attempt++) {
+    if (attempt) await new Promise(resolve=>setTimeout(resolve,750));
+    const current=link(await readClient());
+    if (current===shared) { previous=undefined; continue; }
+    if (previous===current) {
+      if (link(await readShared())!==shared) throw invalid();
+      return current;
+    }
+    previous=current;
+  }
+  throw invalid();
 }
 const members=z.array(z.object({name:z.string(),active:z.boolean(),link:z.string(),password:z.string()}));
 // Do not consume the public subscription: it falls back to the shared inbound credential.

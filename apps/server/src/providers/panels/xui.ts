@@ -118,7 +118,7 @@ export class XuiClient {
     this.#token = token;
   }
 
-  private async request(path: "server/status" | "inbounds/list" | "clients/list", body?: never, signal?: AbortSignal): Promise<unknown>;
+  private async request(path: "server/status" | "inbounds/list" | "clients/list" | `inbounds/${number}/links` | `clients/links/${string}`, body?: never, signal?: AbortSignal): Promise<unknown>;
   private async request(path: MutationPath | "clients/onlines", body: string, signal?: AbortSignal): Promise<unknown>;
   private async request(path: string, body?: string, signal?: AbortSignal) {
     if (signal?.aborted) throw failure("XUI_CANCELLED");
@@ -229,7 +229,7 @@ export class XuiClient {
     const result = { externalResourceId: client.email };
     const inspect = () => this.inspectClient(target, client);
     if (await inspect()) return result;
-    if (this.variant.protocol==="CSQTT" && await this.checkMember(target.panelGuid,target.inboundId,client.email))
+    if (this.variant.protocol==="CSQTT" && !this.variant.native && await this.checkMember(target.panelGuid,target.inboundId,client.email))
       throw new ApiError("CONFLICT","XUI_CONFLICT",409);
     await this.mutateOnce("clients/add", { client, inboundIds: [target.inboundId] });
     if (!await inspect()) throw failure("XUI_UNCONFIRMED", true);
@@ -269,7 +269,10 @@ export class XuiClient {
         if (!(await this.lucxState(target,client))?.enable) throw failure("XUI_UNCONFIRMED",true);
         return sealed;
       }
-      const value=p==="CSQTT" ? await this.checkMember(target.panelGuid,target.inboundId,client.email) :
+      const value=p==="CSQTT" ? (this.variant.native
+        ? await lucx.nativeLink(()=>this.request(`inbounds/${target.inboundId}/links`),
+            ()=>this.request(`clients/links/${client.email}`))
+        : await this.checkMember(target.panelGuid,target.inboundId,client.email)) :
         await lucx.awg(fetchLink,binding.base,client.subId,target.inboundId,before.privateKey,p);
       const after=await this.lucxState(target,client);
       if (!value || !after?.enable || after.privateKey!==before.privateKey) throw failure("XUI_SUB_UNVERIFIED",true);
@@ -307,6 +310,8 @@ export class XuiClient {
     if (externalId !== client.email) throw new ApiError("CONFLICT", "XUI_CONFLICT", 409);
     const read = async () => this.variant.protocol ? (await this.lucxState(target,client,signal,true))?.enable : this.readClientState(target, client, signal);
     const confirm = async () => {
+      // Panel absence is not CSQTT member absence. Block automatic replacement.
+      if (this.variant.protocol==="CSQTT" && this.variant.native) throw failure("XUI_UNCONFIRMED");
       if (this.variant.protocol==="CSQTT" && await this.checkMember(target.panelGuid,target.inboundId,client.email)) throw failure("XUI_UNCONFIRMED",true);
       return {removed:true};
     };

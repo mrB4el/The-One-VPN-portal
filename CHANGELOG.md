@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-25
+
+Upgrade all three images together (`IMAGE_TAG=1.11.0`); no database migration.
+
+- LucX .431: optional CSQTT Native using the existing panel admin token. No Member API proxy required. Explicit consent before assignment; existing Strict assignments never downgrade.
+- Wait for a stable client link distinct from the stable shared inbound link. Native cannot verify member activation or revocation; removal remains unconfirmed and does not trigger automatic replacement.
+
 ## [1.10.0] - 2026-12-25
 
 Upgrade all three images together (`IMAGE_TAG=1.10.0`). No schema migration from 1.9.1.

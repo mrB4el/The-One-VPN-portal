@@ -61,10 +61,11 @@ export function xuiRoutes(
         const kind=protocol==="awg" ? (awg31?.includes(id)?"AWG3.1":awg30?.includes(id)?"AWG3.0":undefined) :
           protocol==="vless" ? "VLESS" : protocol==="csqtt" ? "CSQTT" : undefined;
         const reason=!enable ? "disabled" : nodeId!==null ? "remote" : !port || !kind ? "unsupported" :
-          kind==="CSQTT" && !p.memberBase && !p.autoMember ? "member" : kind==="VLESS" && !p.vlessBase ? "subscription" : undefined;
-        return {id,port,protocol:kind ?? protocol,remark,reason};
+          kind==="VLESS" && !p.vlessBase ? "subscription" : undefined;
+        const native=kind==="CSQTT" && !reason && !p.memberBase && !p.autoMember;
+        return {id,port,protocol:kind ?? protocol,remark,reason,...(native?{native:true as const}:{})};
       });
-      const inbounds=inventory.filter(r=>!r.reason).map(({id,port,protocol})=>({id,port,protocol}));
+      const inbounds=inventory.filter(r=>!r.reason).map(({id,port,protocol,native})=>({id,port,protocol,native}));
       return {version,total:rows.length,inbounds,inventory};
     }
     if (p.memberBase || p.autoMember) throw invalid();
@@ -192,7 +193,8 @@ export function xuiRoutes(
         ) && !groups.some(
           (g) => g.group === selected.group && g.provider === selected.provider,
         )) ||
-        !(await probe(p)).inbounds.some((r) => r.id === policy.inboundId && ("protocol" in r ? r.protocol : undefined)===policy.protocol))
+        !(await probe(p)).inbounds.some((r) => r.id === policy.inboundId && ("protocol" in r ? r.protocol : undefined)===policy.protocol &&
+          ("native" in r ? r.native : undefined)===policy.native))
     )
       throw invalid();
     return db
@@ -200,6 +202,7 @@ export function xuiRoutes(
         await tx.$queryRaw`SELECT id FROM "Backend" WHERE kind='3xui' ORDER BY id FOR UPDATE`;
         const old = id ? await tx.backend.findUnique({ where: { id } }) : null;
         const prior = managed.safeParse(old?.capabilitiesJson).data;
+        if (prior && !prior.native && policy.native) throw invalid();
         if (id && (!old || old.kind !== "3xui" || (prior?.editorRevision ?? prior?.revision) !== revision))
           throw conflict();
         if (
@@ -262,7 +265,7 @@ export function xuiRoutes(
           action: id ? "xui.update" : "xui.create",
           backendId: row.id,
           success: true,
-          metadata: { enabled, revision: capabilitiesJson.revision },
+          metadata: { enabled, ...(policy.native ? {native:true} : {}), revision: capabilitiesJson.revision },
         });
         return { id: row.id, revision: capabilitiesJson.revision };
       })

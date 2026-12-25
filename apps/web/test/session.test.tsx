@@ -689,8 +689,8 @@ it("lets only an administrator probe a registered 3X-UI profile", async () => {
   vi.stubGlobal("fetch", async (url: string) =>
     Response.json(
       url.endsWith("/probe")
-        ? { version:"3.12.0-lucx.431", total:2, inbounds: [{ id: 9, port: 443, protocol:"VLESS" }],
-            inventory:[{id:9,port:443,protocol:"VLESS",remark:"Local"},{id:10,port:445,protocol:"VLESS",remark:"Branch",reason:"remote"}] }
+        ? { version:"3.12.0-lucx.431", total:3, inbounds: [{ id: 9, port: 443, protocol:"VLESS" },{id:14,port:46000,protocol:"CSQTT",native:true}],
+            inventory:[{id:14,port:46000,protocol:"CSQTT",native:true},{id:9,port:443,protocol:"VLESS",remark:"Local"},{id:10,port:445,protocol:"VLESS",remark:"Branch",reason:"remote"}] }
         : url.endsWith("/xui")
           ? {
               panels: [],
@@ -719,6 +719,10 @@ it("lets only an administrator probe a registered 3X-UI profile", async () => {
   await click("Check connection");
   expect(host.textContent).toContain("VLESS #9");
   expect(host.textContent).toContain("Branch");
+  const select=host.querySelector<HTMLOptionElement>('option[value="14"]')!.parentElement as HTMLSelectElement;
+  await act(async()=>{select.value="14";select.dispatchEvent(new Event("change",{bubbles:true}));});
+  expect(host.textContent).toContain("CSQTT Native");
+  expect(host.querySelector<HTMLInputElement>('input[name="native"]')?.required).toBe(true);
   expect(host.textContent).not.toContain("admin-scope token");
   expect(host.querySelector<HTMLOptionElement>('option[value="10"]')?.disabled).toBe(true);
 });

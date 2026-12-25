@@ -249,8 +249,17 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
       const first=(await app.inject({...post,payload:{profile:luc.id}})).json();
       expect(first.inventory).toHaveLength(6);
       expect(first.inventory).toEqual(expect.arrayContaining([
-        expect.objectContaining({id:3,reason:"member"}),expect.objectContaining({id:4,reason:"subscription",remark:"office"}),
+        expect.objectContaining({id:3,native:true,protocol:"CSQTT"}),expect.objectContaining({id:4,reason:"subscription",remark:"office"}),
         expect.objectContaining({id:5,reason:"remote"}),expect.objectContaining({id:6,reason:"disabled"})]));
+      const assign={...post,url:"/api/admin/xui",payload:{profile:luc.id,name:"Native test",protocol:"CSQTT",inboundId:3,
+        provider:"*",group:"All",enabled:true,limit:1}};
+      expect((await app.inject(assign)).statusCode).toBe(400);
+      const accepted=await app.inject({...assign,payload:{...assign.payload,native:true}});
+      expect(accepted.statusCode).toBe(200);
+      const where={id:accepted.json().id};
+      try {
+        expect((await db.backend.findUniqueOrThrow({where})).capabilitiesJson).toMatchObject({native:true,protocol:"CSQTT"});
+      } finally {await db.backend.delete({where});}
       const edit={...post,url:"/api/admin/xui/services",payload:{profile:luc.id,revision:createdLuc.json().revision,
         memberBase:luc.memberBase,memberKey:luc.memberKey,vlessBase:"https://links.invalid/sub/"}};
       expect((await app.inject({...edit,payload:{...edit.payload,memberKey:undefined}})).statusCode).toBe(400);

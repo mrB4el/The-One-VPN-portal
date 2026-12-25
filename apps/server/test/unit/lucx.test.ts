@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { XuiClient } from "../../src/providers/panels/xui.js";
-import { member } from "../../src/providers/panels/lucx/adapter.js";
+import { member, open } from "../../src/providers/panels/lucx/adapter.js";
 import { vlessIdentity } from "../../src/providers/panels/xui-identity.js";
 const version = "3.12.0-lucx.431";
 const base = "https://panel.invalid/";
@@ -113,6 +113,32 @@ DisableCookies = on
 PublicKey = ${privateKey}
 Endpoint = example.org:443
 AllowedIPs = 0.0.0.0/0`;
+it("native CSQTT waits out shared fallback and never certifies removal",async()=>{
+  const target={panelGuid:guid,deviceId:5,inboundId:1}, identity=vlessIdentity(target,key);
+  const binding={base,userId:2,backendId:3,deviceId:5,assignmentId:4,version:0,encryptionKey,externalResourceId:identity.email};
+  const shared="csqtt://"+"a".repeat(90), personal="csqtt://"+"b".repeat(90);
+  let added=false, samples=0, ambiguous=false;
+  const transport:typeof fetch=async input=>{
+    const path=String(input).split("/panel/api/").pop();
+    const ok=(obj:unknown)=>Response.json({success:true,obj});
+    if(path==="clients/add") {added=true;return ok(null);}
+    if(path==="clients/bulkDel"){added=false;return ok(null);}
+    if(path==="clients/list")return ok(added?[{...identity,uuid:identity.id,inboundIds:[1]}]:[]);
+    if(path==="inbounds/1/links")return ok([shared+"#base"]);
+    if(path===`clients/links/${identity.email}`)return ok(ambiguous?[personal,shared]:[++samples===1?shared+"#alias":personal]);
+    return send(input);
+  };
+  const client=new XuiClient(base,"test",transport,{protocol:"CSQTT",native:true});
+  await client.ensureVless(target,key);
+  const sealed=await client.sealSubscription(target,key,binding,transport);
+  expect(open(encryptionKey,binding,"CSQTT",sealed)).toBe(personal);
+  expect(samples).toBeGreaterThanOrEqual(3);
+  ambiguous=true;
+  await expect(client.sealSubscription(target,key,binding,transport)).rejects.toThrow("XUI_SUB_UNVERIFIED");
+  await expect(client.deleteClient(target,key,identity.email)).rejects.toThrow("XUI_UNCONFIRMED");
+  expect(added).toBe(false);
+  await expect(client.deleteClient(target,key,identity.email)).rejects.toThrow("XUI_UNCONFIRMED");
+});
 for (const protocol of ["CSQTT","AWG3.1","AWG3.0","VLESS"] as const) {
  it(`issues only verified ${protocol} and confirms deletion`,async()=>{
   const inboundId = protocol === "CSQTT" ? 1 : 2;

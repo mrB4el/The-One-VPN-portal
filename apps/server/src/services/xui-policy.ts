@@ -67,6 +67,7 @@ export function loadProfiles(
 export const settings = z.object({
   profile: profile.shape.id,
   protocol: protocols.optional(),
+  native: z.literal(true).optional(),
   inboundId: z.number().int().positive(),
   provider: z.string().min(1),
   group: z.string().min(1).max(256),

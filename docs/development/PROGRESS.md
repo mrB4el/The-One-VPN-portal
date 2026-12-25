@@ -6,7 +6,8 @@
 
 - **Last updated:** 2026-12-25
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Release:** v1.9.1 (`ca5cf61`) verified live. Changes below are for v1.10.0.
+- **Release:** v1.10.0 (`971aecf`) verified live. Candidate v1.11.0: explicit Native assignment without Member API. No migration. No Strict downgrade.
+- **2026-12-25 Native:** Temporary client on LucX .431 returned the shared inbound link initially, then a different stable link. Confirmed panel cleanup and original seven records; no member or traffic guarantee. Native compares two samples with the shared baseline on both sides. A failed removal confirmation blocks replacement. Real portal issuance not tested. Candidate checks: server 343/343, web 65/65; typecheck and builds passed.
 - **Working tree, 2026-12-25:** Newly enabled assignments on creation capture an upper user ID. The 3X-UI worker scans at most 16 accounts per transaction, rechecks group policy and status, and shares the normal reservation/outbox path. Cursor progress is atomic with jobs. No retroactive sweep of older panels. No migration. Server 342/342 and web 65/65 passed, typecheck/build passed.
 - **LucX:** Optional automatic CSQTT key from the sole local inbound, pinned same-origin HTTPS proxy only. Native clients/links uses the shared fallback and does not prove individual revocation. See docs/connecting-xui.ru.md. nginx syntax and negative routes checked in isolated Docker; live proxy, issuance and cleanup still unverified. No production changes.
 

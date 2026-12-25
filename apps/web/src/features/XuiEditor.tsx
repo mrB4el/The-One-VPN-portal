@@ -20,6 +20,7 @@ type Panel = Group & {
   profile: string;
   inboundId: number;
   protocol?: string;
+  native?: true;
   limit: number;
   enabled: boolean;
   id?: number;
@@ -75,10 +76,11 @@ function Editor({
   const [busy, lock] = useState(false);
   const [message, notify] = useState("");
   const [services,setServices]=useState<string>();
-  type Listener = { id:number; port:number; protocol?:string; remark?:string; reason?:"remote"|"unsupported"|"member"|"subscription"|"disabled" };
-  type Report = { inventory?: Listener[]; version: string; total: number; inbounds: { id: number; port: number; protocol?: string }[]; revocationIsolation?: boolean; mcpEnabled?: boolean };
+  type Listener = { id:number; port:number; protocol?:string; native?:true; remark?:string; reason?:"remote"|"unsupported"|"member"|"subscription"|"disabled" };
+  type Report = { inventory?: Listener[]; version: string; total: number; inbounds: Listener[]; revocationIsolation?: boolean; mcpEnabled?: boolean };
   const [report, list] = useState<Report>();
   const ports = report?.inbounds;
+  const native = ports?.find(r=>r.id===draft.inboundId && r.protocol===draft.protocol)?.native;
   const listeners: Listener[] = report?.inventory ?? ports ?? [];
   function edit(p: Panel) {
     rename(undefined);
@@ -152,7 +154,7 @@ function Editor({
   }
   return (
     <section className="card admin-panel panel-editor">
-      <h2>3X-UI · Strict</h2>
+      <h2>3X-UI · Strict / Native</h2>
       <p className="notice">{t("x_strict")}</p>
       <ol className="workflow" aria-label={t("x_workflow")}>
         <li>{t("x_stepProfile")}</li>
@@ -274,7 +276,7 @@ function Editor({
           </>}
           <span className="panel-state" data-enabled={p.enabled}>{t(p.enabled ? "x_enabled" : "x_disabled")}</span>
           <span className="panel-meta">
-            {p.profile} · {p.protocol ?? "VLESS"} #{p.inboundId} · {(p.accessGroups ?? [p]).map(groupLabel).join(", ")}
+            {p.profile} · {p.protocol ?? "VLESS"}{p.native ? " Native" : ""} #{p.inboundId} · {(p.accessGroups ?? [p]).map(groupLabel).join(", ")}
           </span>
           <button
             className="btn"
@@ -312,9 +314,9 @@ function Editor({
             if (
               !busy &&
               selectedGroups.length > 0 &&
-              ports?.some((r) => r.id === draft.inboundId && r.protocol === draft.protocol)
-            )
-              save(draft);
+              ports?.some((r) => r.id === draft.inboundId && r.protocol === draft.protocol) &&
+                            (!native || new FormData(e.currentTarget).has("native"))
+                          ) save({...draft,native});
           }}
         >
           <h3>{t("x_configurePanel")}</h3>
@@ -405,7 +407,7 @@ function Editor({
                   {!draft.inboundId && <option value={0} disabled>{t("x_choose")}</option>}
                   {listeners.map((r) => (
                                       <option key={r.id} value={r.id} disabled={!!r.reason}>
-                                        {r.remark ? `${r.remark} · ` : ""}{r.protocol ?? "VLESS"} #{r.id} · {r.port}{r.reason ? ` — ${t(`x_reason_${r.reason}` as const)}` : ""}
+                                        {r.remark ? `${r.remark} · ` : ""}{r.protocol ?? "VLESS"}{r.native ? " Native" : ""} #{r.id} · {r.port}{r.reason ? ` — ${t(`x_reason_${r.reason}` as const)}` : ""}
                     </option>
                   ))}
                 </select>
@@ -413,6 +415,9 @@ function Editor({
             ) : (
               <p role="status">{t("x_none")}</p>
             ))}
+          {native && <label className="notice" key={`${draft.profile}:${draft.inboundId}`}>
+            <input type="checkbox" required name="native" disabled={busy}/>{t("x_native")}
+          </label>}
           {groups.length > 0 && <button
             className="btn primary"
             disabled={busy || !draft.inboundId || !ports?.length || !selectedGroups.length || !draft.name.trim()}
