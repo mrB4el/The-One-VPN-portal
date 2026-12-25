@@ -115,7 +115,7 @@ export function DeviceSlots({ onIssued }: { onIssued: () => void }) {
     <section className="card slots">
       {feedback && <p role="status">{t(feedback)}</p>}
       <h2>{t("x_slots")}</h2>
-      <p className="notice">{t("x_slotWarning")}</p>
+      <p className="section-intro">{t("x_slotWarning")}</p>
       {problem && <p role="alert">{problem}</p>}
       {data.panels.map((p) => (
         <div className="slot-panel" key={p.backendId}>
@@ -134,8 +134,13 @@ export function DeviceSlots({ onIssued }: { onIssued: () => void }) {
           {p.used >= p.limit && <small>{t("c_full")}</small>}
           {p.issued?.map(d => (
             <div className="device" key={d.id}>
-              <strong>{d.title}</strong>
-              {d.pending ? <small role="status">{t("x_revoking")}</small> : <>
+              <div>
+                <strong>{d.title}</strong>
+                <small className={`status-label ${d.failed ? "issue" : d.pending ? "wait" : "ok"}`}>
+                  {t(d.failed ? "x_stateFailed" : d.pending ? "x_revoking" : "x_stateReady")}
+                </small>
+              </div>
+              {d.pending ? <small role="status">{t("x_wait")}</small> : <>
                 {d.failed ? <small>{t("x_issueFailed")}</small> :
                   <button className="btn" disabled={busy} onClick={() => void change(d.id, d.title, "rotate")}>{t("x_rotate")}</button>}
                 <button className="btn" disabled={busy} onClick={() => void change(d.id, d.title, "remove")}>{t("x_remove")}</button>
@@ -144,7 +149,10 @@ export function DeviceSlots({ onIssued }: { onIssued: () => void }) {
           ))}
           {p.devices.map((d) => (
             <div key={d.id} className="device">
-              <strong>{d.title}</strong>
+              <div>
+                <strong>{d.title}</strong>
+                <small className="status-label wait" role="status">{t("x_requestQueued")}</small>
+              </div>
               <button
                 className="btn"
                 disabled={busy}
@@ -182,7 +190,7 @@ export function DeviceSlots({ onIssued }: { onIssued: () => void }) {
                   disabled={busy}
                 />
               </label>
-              <button className="btn primary" disabled={busy}>
+              <button className="btn primary" disabled={busy} title={t("x_addHint")}>
                 <Plus size={16} />
                 {t("x_add")}
               </button>

@@ -41,6 +41,16 @@ export function MePage({ user }: { user: MeUser }) {
         ? "status_DISABLED"
         : "status_" + access.status
       : "unknown";
+  const progress = [
+    { label: "step_access", done: access?.allowed === true },
+    { label: "step_device", done: ready > 0 },
+    { label: "step_connect", done: false },
+  ];
+  const nextAction = !access?.allowed
+    ? "next_access"
+    : ready > 0
+      ? "next_connect"
+      : "next_device";
   return (
     <main className="page personal">
       <div className="page-header">
@@ -97,6 +107,17 @@ export function MePage({ user }: { user: MeUser }) {
                 <dd>{date(list?.lastSyncedAt ?? null)}</dd>
               </div>
             </dl>
+            <div className="flow-steps" aria-label={t("setupProgress")}>
+              {progress.map((step, index) => (
+                <div className={`flow-step ${step.done ? "done" : index === progress.findIndex((item) => !item.done) ? "current" : ""}`} key={step.label}>
+                  <span aria-hidden="true">{step.done ? "✓" : index + 1}</span>
+                  <strong>{t(step.label)}</strong>
+                </div>
+              ))}
+            </div>
+            <p className="next-action">
+              <strong>{t("next")}</strong> {t(nextAction)}
+            </p>
           </section>
           {user.role === "USER" && (active || pending) && (
             <DeviceSlots key={revision} onIssued={refresh} />

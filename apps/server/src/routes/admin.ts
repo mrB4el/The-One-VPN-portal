@@ -263,6 +263,18 @@ export async function adminRoutes(
       orderBy: { createdAt: "desc" },
       take: limit,
     });
+    const userIds = [...new Set(events.flatMap((event) =>
+      [event.actorType === "user" || event.actorType === "admin" ? event.actorId : null,
+       event.targetType === "user" ? event.targetId : null]
+        .map(value => Number(value))
+        .filter(value => Number.isSafeInteger(value) && value > 0)))];
+    const users = await db.user.findMany({
+      where: { id: { in: userIds } },
+      select: { id: true, displayName: true, email: true, role: true },
+    });
+    const identities = new Map(users.map(user => [String(user.id), user]));
+    const identity = (type: string | null, id: string | null) =>
+      (type === "user" || type === "admin") && id ? identities.get(id) ?? null : null;
     return {
       events: events.map((e) => ({
         id: e.id,
@@ -272,6 +284,8 @@ export async function adminRoutes(
         targetType: e.targetType,
         targetId: e.targetId,
         backendId: e.backendId,
+        actor: identity(e.actorType, e.actorId),
+        target: identity(e.targetType, e.targetId),
         success: e.success,
         metadata: e.metadataJson,
         createdAt: e.createdAt,
