@@ -3,6 +3,8 @@ import { ApiError } from "../../../errors.js";
 import { decryptSubscription } from "../../../services/subscription.js";
 import { createCipheriv, randomBytes } from "node:crypto";
 
+import * as lucx from "../lucx/adapter.js";
+
 export interface SubscriptionBinding {
   userId: number;
   backendId: number;
@@ -25,17 +27,18 @@ export function encryptVlessUrl(key: string, url: string, binding: SubscriptionB
 }
 // Caller owns the transaction and policy/lease checks. No network I/O here.
 export async function storeVlessSubscription(
-  tx: Prisma.TransactionClient, input: SubscriptionBinding, value: string, key: string,
+  tx: Prisma.TransactionClient, input: SubscriptionBinding, value: string, key: string, protocol?: lucx.Protocol,
 ) {
   const binding = { ...input };
   const { userId, deviceId, backendId, assignmentId, version, externalResourceId } = binding;
-  decryptSubscription(key, value, vlessAad(binding));
+  if (protocol) lucx.open(key,binding,protocol,value);
+  else decryptSubscription(key, value, vlessAad(binding));
   await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "BackendUser" WHERE id=${assignmentId} AND "userId"=${userId} FOR UPDATE`;
   const { count } = await tx.vpnDevice.updateMany({
     where: {
       id: deviceId, userId, backendId, backendResourceId: externalResourceId,
-      protocol: "VLESS", desiredStatus: "enabled", confirmedStatus: "enabled",
+      protocol: protocol ?? "VLESS", desiredStatus: "enabled", confirmedStatus: "enabled",
       backend: { kind: "3xui", enabled: true },
       user: {
         status: "ACTIVE", adminBlocked: false, enabledByPolicy: true,

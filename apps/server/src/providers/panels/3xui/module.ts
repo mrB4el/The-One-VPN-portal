@@ -12,6 +12,8 @@ import { publicFetch } from "./profiles.js";
 import { manifest } from "./manifest.js";
 import { XuiClient } from "../xui.js";
 
+import * as lucx from "../lucx/adapter.js";
+
 export function xuiModule(deps: AppDeps): PanelModule {
   const {db, config, xuiFetch} = deps;
   return {
@@ -27,6 +29,14 @@ export function xuiModule(deps: AppDeps): PanelModule {
     subscription({userId, device, assignment, assignedGroup}) {
       const key = config.subscriptionKeyHex;
       const {backendId, backendResourceId, subscriptionCiphertext: value} = device;
+      const protocol=resolvePanel(config,assignment.backend)?.policy.protocol;
+      if (protocol) {
+        if (!key || !backendResourceId || device.protocol!==protocol || !value?.startsWith("lx1.") ||
+            !canReadPanel(config,assignment.backend,assignedGroup)) return;
+        const binding={userId,backendId,deviceId:device.id,assignmentId:assignment.id,
+          version:assignment.version,externalResourceId:backendResourceId};
+        return {kind:protocol==="CSQTT" ? "url":"file",open:()=>lucx.open(key,binding,protocol,value)};
+      }
       if (!key || !backendResourceId || device.protocol !== "VLESS" || !value?.startsWith("v2.") ||
           !canReadPanel(config, assignment.backend, assignedGroup)) return;
       const aad = vlessAad({userId, backendId, deviceId:device.id, assignmentId:assignment.id,
@@ -37,7 +47,7 @@ export function xuiModule(deps: AppDeps): PanelModule {
     resyncRetry(panel, error) {
       if (error !== "XUI_SUB_UNVERIFIED" || !config.subscriptionKeyHex) return;
       const policy = resolvePanel(config, panel)?.policy;
-      if (policy) return {provider: policy.provider, group: policy.group, protocol: "VLESS"};
+      if (policy) return {provider: policy.provider, group: policy.group, protocol: policy.protocol ?? "VLESS"};
     },
     devices: {
       legacyPath: "/api/me/xui-devices",
@@ -46,7 +56,7 @@ export function xuiModule(deps: AppDeps): PanelModule {
         if (!entry) return;
         const {provider, group, limit, revision} = entry.policy;
         return {
-          provider, group, limit, revision, protocol: "VLESS", slotPrefix: "xui-slot:",
+          provider, group, limit, revision, protocol: entry.policy.protocol ?? "VLESS", slotPrefix: "xui-slot:",
           ownsIssued: (id, policy) => policy === "default-employee" || policy === `xui-device:${id}`,
         };
       },
@@ -58,7 +68,7 @@ export function xuiModule(deps: AppDeps): PanelModule {
         const entry = resolvePanel(config, panel);
         if (!entry) throw new ApiError("BACKEND_UNAVAILABLE", "Panel unavailable", 502);
         const { target, policy } = entry;
-        return new XuiClient(target.base, target.token, xuiFetch ?? (target.portal ? publicFetch : fetch)).monitor(target.guid, policy.inboundId);
+        return new XuiClient(target.base, target.token, xuiFetch ?? (target.portal ? publicFetch : fetch), lucx.mode(policy,target)).monitor(target.guid, policy.inboundId);
       },
     },
   };

@@ -7,6 +7,8 @@ import { runXuiRemoval } from "../../../workers/xui-removal.js";
 import { runXuiProvision } from "../../../workers/xui-provision.js";
 import { runXuiRefresh } from "../../../workers/xui.js";
 
+import { mode } from "../lucx/adapter.js";
+
 export async function processPanel(
   db: PrismaClient,
   config: AppConfig,
@@ -22,7 +24,7 @@ export async function processPanel(
   const provision = await runXuiProvision(db, b, config, fetchImpl);
   if (provision !== "IDLE") return provision;
   const { target, policy } = entry;
-  const client = new XuiClient(target.base, target.token, fetchImpl);
+  const client = new XuiClient(target.base, target.token, fetchImpl, mode(policy,target));
   return runXuiRefresh(db, b, config, (binding) =>
     client.sealSubscription(
       { deviceId: binding.deviceId, panelGuid: target.guid, inboundId: policy.inboundId },

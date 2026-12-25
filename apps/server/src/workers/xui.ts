@@ -5,7 +5,7 @@ import { subscriptionAccess } from "../services/subscription-access.js";
 import { storeVlessSubscription, vlessAad, type SubscriptionBinding } from "../providers/panels/3xui/subscription.js";
 import { claim, lockLease, finishJob, MAX_ATTEMPTS, type Result } from "./lease.js";
 
-import { canReadPanel } from "../services/xui-policy.js";
+import { resolvePanel, canReadPanel } from "../services/xui-policy.js";
 import { XuiClient } from "../providers/panels/xui.js";
 import { createPanelRegistry } from "../providers/panels/registry.js";
 import { runSuspension } from "./suspension.js";
@@ -72,7 +72,8 @@ export async function runXuiRefresh(
     const externalResourceId = row?.externalResourceId;
     const devices = user.devices.filter(d=>d.backendId===backendId && d.backendResourceId===externalResourceId);
     const device = devices[0];
-    if (!granted || !externalResourceId || devices.length!==1 || !device || device.protocol!=="VLESS" ||
+    const protocol = resolvePanel(config,current)?.policy.protocol;
+    if (!granted || !externalResourceId || devices.length!==1 || !device || device.protocol!==(protocol ?? "VLESS") ||
         device.desiredStatus!=="enabled" || device.confirmedStatus!=="enabled")
       return finish({status:"SUPERSEDED",code:"STALE_INTENT"});
     if (await tx.backendUser.count({where:{backendId,externalResourceId}})!==1)
@@ -81,7 +82,7 @@ export async function runXuiRefresh(
     if (!previous) return {status:"READY" as const,binding};
     if (vlessAad(previous)!==vlessAad(binding)) return finish({status:"SUPERSEDED",code:"BINDING_CHANGED"});
     if (!value) return finish({status:"PENDING",code:"XUI_SUB_UNVERIFIED"});
-    await storeVlessSubscription(tx,binding,value,key);
+    await storeVlessSubscription(tx,binding,value,key,protocol);
     await tx.backendUser.update({where:{id:assignmentId},data:{lastSyncedAt:new Date()}});
     return finish({status:"DONE"});
   });

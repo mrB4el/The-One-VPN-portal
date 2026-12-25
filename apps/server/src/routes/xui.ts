@@ -17,6 +17,8 @@ import { XuiClient } from "../providers/panels/xui.js";
 import { recordAudit } from "../services/audit.js";
 import { refreshTokens, saveToken } from "../services/xui-tokens.js";
 
+import { member, release } from "../providers/panels/lucx/adapter.js";
+
 const input = settings
   .extend({
     name: z.string().trim().min(1).max(80),
@@ -50,7 +52,15 @@ export function xuiRoutes(
   };
   async function probe(p: Profile) {
     const client = new XuiClient(p.base, p.token, xuiFetch ?? (p.portal ? publicFetch : fetch));
-    const { version, rows } = await client.inventory(p.guid);
+    const { version, rows, awg31 } = await client.inventory(p.guid);
+    if (version===release) {
+      if (p.memberBase) await member(p,xuiFetch ?? publicFetch,"portal-probe-"+randomUUID());
+      const inbounds=rows.filter(r=>r.enable && r.nodeId===null && r.port>0 &&
+        ((r.protocol==="awg" && awg31?.includes(r.id)) || (r.protocol==="csqtt" && p.memberBase)))
+        .map(({id,port,protocol})=>({id,port,protocol:protocol==="awg" ? "AWG3.1" : "CSQTT"}));
+      return {version,total:rows.length,inbounds};
+    }
+    if (p.memberBase) throw invalid();
     const inbounds = rows
       .filter(
         (r) =>
@@ -79,12 +89,12 @@ export function xuiRoutes(
   app.post("/api/admin/xui/profiles", write, async (req,reply) => {
     const parsed = registration.safeParse(req.body);
     if (!config.xuiPortal || !config.subscriptionKeyHex || !parsed.success) throw invalid();
-    const {id, base, subBase, token} = parsed.data;
+    const {id, base, subBase, token, memberBase, memberKey} = parsed.data;
     const catalog = await refreshTokens(db,config);
     if (catalog.some(t=>t.id===id) || profiles.some(t=>t.id===id)) throw conflict();
     const guid = await new XuiClient(base, token, xuiFetch ?? publicFetch).discoverGuid();
     const target: Profile = {id, base, subBase, guid, key:randomBytes(32).toString("hex"),
-      managedToken:true, portal:true, token};
+      managedToken:true, portal:true, token, memberBase, memberKey};
     await probe(target);
     const saved = await saveToken(db,config,target,token,null,req.user!.id);
     return reply.code(201).send({id,...saved});
@@ -154,7 +164,7 @@ export function xuiRoutes(
         !groups.some(
           (g) => g.group === policy.group && g.provider === policy.provider,
         ) ||
-        !(await probe(p)).inbounds.some((r) => r.id === policy.inboundId))
+        !(await probe(p)).inbounds.some((r) => r.id === policy.inboundId && ("protocol" in r ? r.protocol : undefined)===policy.protocol))
     )
       throw invalid();
     return db
@@ -168,7 +178,7 @@ export function xuiRoutes(
           !enabled &&
           (!prior ||
             !old ||
-            name !== old.name ||
+            name !== old.name || prior.protocol !== policy.protocol ||
             Object.entries(policy).some(
               ([k, v]) => prior[k as keyof typeof policy] !== v,
             ))
@@ -181,7 +191,7 @@ export function xuiRoutes(
           (old.baseUrl !== profileBinding(p!) ||
             prior.guid !== p?.guid ||
             prior.profile !== policy.profile ||
-            prior.inboundId !== policy.inboundId ||
+            prior.inboundId !== policy.inboundId || prior.protocol !== policy.protocol ||
             prior.group !== policy.group ||
             prior.provider !== policy.provider) &&
           (await tx.backendUser.count({ where: { backendId: id } }))
@@ -190,13 +200,11 @@ export function xuiRoutes(
         const ref = `xui:${policy.profile}`;
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${ref}))`;
         if (
-          await tx.backend.count({
-            where: {
-              kind: "3xui",
-              credentialsRef: ref,
-              ...(id ? { id: { not: id } } : {}),
-            },
-          })
+          (await tx.backend.findMany({where:{kind:"3xui",credentialsRef:ref,...(id ? {id:{not:id}} : {})},
+            select:{capabilitiesJson:true}})).some(other=>{
+              const existing=managed.safeParse(other.capabilitiesJson).data;
+              return !existing?.protocol || !policy.protocol || existing.protocol===policy.protocol || existing.inboundId===policy.inboundId;
+            })
         )
           throw conflict();
         const capabilitiesJson = {

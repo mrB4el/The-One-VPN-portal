@@ -137,6 +137,12 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
       mcpEnable: true, restartXrayOnClientDisable: false, privateSetting: "do-not-return",
     }});
     if (String(url).endsWith("/clients/onlines")) return Response.json({success:true,obj:["fixture-private","other","other"]});
+    if (String(url).startsWith("https://luc.invalid/")) return Response.json({success:true,obj:String(url).endsWith("/status") ?
+      {panelGuid:"dbee1858-31f1-450e-b7f7-75c4d2ec3abb",panelVersion:"3.12.0-lucx.431"} : [
+      {id:1,port:443,enable:true,protocol:"awg",settings:{awgVersion:"3.1"}},
+      {id:2,port:444,enable:true,protocol:"awg",settings:{awgVersion:"3"}},
+      {id:3,port:445,enable:true,protocol:"csqtt",settings:{password:"hidden"}}]});
+    if (String(url)==="https://members.invalid/api/clients") return Response.json([]);
     const row = { id: 9, port: 443, enable: true, protocol: "vless", settings: "sensitive" };
     return Response.json({ success: true, obj: String(url).endsWith("/status")
       ? { panelGuid: String(url).startsWith(profile.base) ? guid : extraGuid, panelVersion: "3.13.0" } : [row, {...row, id: 10, enable: false}, {...row,id:7,port:444,up:256,down:512,clientStats:[{email:"fixture-private"}]}] }, {status});
@@ -231,6 +237,15 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
     } finally {
       await db.backend.delete({where:{id:backend.id}});
     }
+    const luc = {...payload,id:"luc_test",base:"https://luc.invalid/",subBase:"https://links.invalid/awg/",
+      memberBase:"https://members.invalid/",memberKey:randomBytes(20).toString("hex")};
+    try {
+      expect((await app.inject({...add,payload:luc})).statusCode).toBe(201);
+      const report=await app.inject({...post,payload:{profile:luc.id}});
+      expect(report.json().inbounds).toEqual([{id:1,port:443,protocol:"AWG3.1"},{id:3,port:445,protocol:"CSQTT"}]);
+      expect(report.body).not.toContain(luc.memberKey);
+      expect(report.body).not.toContain("hidden");
+    } finally { await db.xuiToken.deleteMany({where:{id:{in:["luc_test","@luc_test"]}}}); }
     for (const [code, reason] of [[401,"XUI_AUTH"],[403,"XUI_SCOPE"]] as const) {
       status = code;
       const denied = await app.inject(post);

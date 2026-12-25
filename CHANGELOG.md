@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-25
+
+Upgrade all three images together (`IMAGE_TAG=1.7.0`). No schema migration.
+Export the existing encryption key before enabling portal-managed profiles.
+
+### Added
+- LucX-UI 3.12.0-lucx.431 panels: CSQTT and AmneziaWG 3.1 device issuance, encrypted file/URL delivery, readback and confirmed deletion. Managed profiles discover LucX inbounds and require a CSQTT member API URL/key for CSQTT. The public subscription endpoint is never used for CSQTT. LucX runs with PolyForm Noncommercial terms; verify rights before production use.
+
 ## [1.6.0] - 2026-12-25
 
 Upgrade all three images together (`IMAGE_TAG=1.6.0`). Keep the existing worker, profiles and encryption key. Back up the database and key separately before adding panels. Do not downgrade while portal-managed profiles need to issue or revoke access.

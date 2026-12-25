@@ -532,6 +532,9 @@ it("registers another panel through a write-only profile form", async () => {
   await click("VPN panels");
   expect(host.textContent).toContain("Add 3X-UI panel");
   await click("Add 3X-UI panel");
+  expect(host.textContent).toContain("AmneziaWG 3.1");
+  expect(host.textContent).toContain("CSQTT");
+  expect(host.querySelector<HTMLInputElement>('input[name="memberKey"]')?.type).toBe("password");
   const data = {id:"east",base:"https://east.invalid/private/",subBase:"https://sub.invalid/links/",token:"fixture-token"};
   const form = host.querySelector<HTMLInputElement>('input[name="base"]')!.form!;
   for (const [name,value] of Object.entries(data)) (form.elements.namedItem(name) as HTMLInputElement).value=value;

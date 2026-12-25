@@ -3,11 +3,13 @@ import { vlessIdentity, type VlessAssignment } from "./xui-identity.js";
 import { z } from "zod";
 import { ApiError } from "../../errors.js";
 
+import * as lucx from "./lucx/adapter.js";
+
 type MutationPath = "clients/add" | `clients/update/${string}` | "clients/bulkDel" | "setting/all";
 
 const statusEnvelope = z.object({
   success: z.literal(true),
-  obj: z.object({ panelGuid: z.string().optional(), panelVersion: z.string().regex(/^\d+\.\d+\.\d+$/) }),
+  obj: z.object({ panelGuid: z.string().optional(), panelVersion: z.string().regex(/^\d+\.\d+\.\d+(?:-lucx\.\d+)?$/) }),
 });
 
 // Explicit projection: raw settings, remarks and clientStats may contain secrets.
@@ -17,7 +19,7 @@ const inbound = z.object({
   enable: z.boolean(),
   protocol: z.enum([
     "vmess", "vless", "trojan", "shadowsocks", "wireguard", "hysteria", "http",
-    "mixed", "tunnel", "tun", "mtproto", "amneziawg", "tuic", "masque",
+    "mixed", "tunnel", "tun", "mtproto", "amneziawg", "tuic", "masque", "awg", "csqtt",
   ]),
   port: z.number().int().min(0).max(65535),
 }).strip();
@@ -99,14 +101,14 @@ export class XuiClient {
     }
     return url;
   }
-  constructor(base: string, token: string, private readonly send = fetch) {
+  constructor(base: string, token: string, private readonly send = fetch, private readonly variant: lucx.Options = {}) {
     const url = XuiClient.validateBase(base);
     if (!/^[A-Za-z0-9_-]{1,256}$/.test(token)) throw failure("XUI_CONFIG");
     this.#base = url.href.replace(/\/+$/, "") + "/panel/api/";
     this.#token = token;
   }
 
-  private async request(path: "server/status" | "inbounds/list", body?: never, signal?: AbortSignal): Promise<unknown>;
+  private async request(path: "server/status" | "inbounds/list" | "clients/list", body?: never, signal?: AbortSignal): Promise<unknown>;
   private async request(path: MutationPath | "clients/onlines", body: string, signal?: AbortSignal): Promise<unknown>;
   private async request(path: string, body?: string, signal?: AbortSignal) {
     if (signal?.aborted) throw failure("XUI_CANCELLED");
@@ -117,7 +119,7 @@ export class XuiClient {
         headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), authorization: `Bearer ${this.#token}`, accept: "application/json" },
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
-      const data = await readJson(response, path === "inbounds/list" || path === "setting/all" ? 1024 * 1024 : 64 * 1024);
+      const data = await readJson(response, path === "clients/list" ? 4194304 : path === "inbounds/list" || path === "setting/all" ? 1024 * 1024 : 64 * 1024);
       if (signal?.aborted) throw failure("XUI_CANCELLED");
       return data;
     } catch (error) {
@@ -153,7 +155,7 @@ export class XuiClient {
     if (!list.success) throw failure("XUI_RESPONSE");
     const matches = list.data.obj.filter(row => row.id === inboundId);
     const row = matches[0];
-    if (matches.length !== 1 || !row || row.nodeId !== null || row.protocol !== "vless") throw failure("XUI_TARGET");
+    if (matches.length !== 1 || !row || row.nodeId !== null || row.protocol !== (this.variant.protocol === "CSQTT" ? "csqtt" : this.variant.protocol ? "awg" : "vless")) throw failure("XUI_TARGET");
     // Online is panel-wide. Intersect locally; never return client identifiers.
     let online: number | null = null;
     if (row.clientStats) {
@@ -173,11 +175,32 @@ export class XuiClient {
   async inventory(expectedGuid?: string) {
     const status = await this.checkedStatus();
     if(expectedGuid !== undefined && expectedGuid !== status.panelGuid) throw failure("XUI_PANEL");
-    const parsed = inventoryEnvelope.safeParse(await this.request("inbounds/list"));
+    const data = await this.request("inbounds/list");
+    const parsed = inventoryEnvelope.safeParse(data);
     if (!parsed.success) throw failure("XUI_RESPONSE");
     const rows = parsed.data.obj;
     if (new Set(rows.map(row => row.id)).size !== rows.length) throw failure("XUI_RESPONSE");
-    return { version: status.panelVersion, rows };
+    const awg31 = status.panelVersion === lucx.release ? this.awgIds(data) : [];
+    return { version: status.panelVersion, rows, ...(awg31.length ? {awg31} : {}) };
+  }
+
+  private awgIds(data:unknown) {
+    const list = z.object({obj:z.array(z.object({id:z.number(),protocol:z.string(),
+      settings:z.object({awgVersion:z.string().optional()}).nullish()}))}).safeParse(data);
+    return list.data?.obj.filter(r=>r.protocol==="awg" && r.settings?.awgVersion==="3.1").map(r=>r.id) ?? [];
+  }
+
+  private async lucxState(target:VlessAssignment, client:ReturnType<typeof vlessIdentity>, signal?:AbortSignal, cleanup=false) {
+    const status=await this.checkedStatus(signal);
+    if (status.panelVersion!==lucx.release || status.panelGuid!==target.panelGuid) throw failure("XUI_PANEL");
+    const data=await this.request("inbounds/list",undefined,signal);
+    const list=inventoryEnvelope.safeParse(data);
+    const matches=list.data?.obj.filter(r=>r.id===target.inboundId);
+    const row=matches?.[0];
+    if (!row || matches?.length!==1 || row.nodeId!==null || (!cleanup && (!row.enable || !row.port)) ||
+        (this.variant.protocol==="CSQTT" ? row.protocol!=="csqtt" :
+          row.protocol!=="awg" || (!cleanup && !this.awgIds(data).includes(row.id)))) throw failure("XUI_TARGET");
+    return lucx.owned(await this.request("clients/list",undefined,signal),row.id,client);
   }
 
   async ensureVless(input: VlessAssignment, key: string) {
@@ -186,6 +209,8 @@ export class XuiClient {
     const result = { externalResourceId: client.email };
     const inspect = () => this.inspectClient(target, client);
     if (await inspect()) return result;
+    if (this.variant.protocol==="CSQTT" && await lucx.member(this.variant,this.send,client.email))
+      throw new ApiError("CONFLICT","XUI_CONFLICT",409);
     await this.mutateOnce("clients/add", { client, inboundIds: [target.inboundId] });
     if (!await inspect()) throw failure("XUI_UNCONFIRMED", true);
     return result;
@@ -198,8 +223,9 @@ export class XuiClient {
   }
 
   private async readClientState(target: VlessAssignment, client: ReturnType<typeof vlessIdentity>, signal?: AbortSignal) {
+    if (this.variant.protocol) return (await this.lucxState(target,client,signal))?.enable;
     const status = await this.checkedStatus(signal);
-    if (status.panelGuid !== target.panelGuid) throw failure("XUI_PANEL");
+    if (status.panelVersion===lucx.release || status.panelGuid !== target.panelGuid) throw failure("XUI_PANEL");
     const data = await this.request("inbounds/list", undefined, signal);
     const parsed = clientInventory.safeParse(data);
     if (!parsed.success) throw failure("XUI_RESPONSE");
@@ -212,6 +238,17 @@ export class XuiClient {
     const client = vlessIdentity(target, key);
     if (!await this.inspectClient(target, client)) throw failure("XUI_UNCONFIRMED");
     if (binding.encryptionKey?.toLowerCase() === key) throw new ApiError("INVALID_REQUEST", "XUI_SUB_CONFIG", 400);
+    if (this.variant.protocol) {
+      const p=this.variant.protocol;
+      if (binding.externalResourceId!==client.email || binding.deviceId!==target.deviceId) throw failure("XUI_CONFLICT");
+      const before=await this.lucxState(target,client);
+      if (!before?.enable) throw failure("XUI_UNCONFIRMED");
+      const value=p==="CSQTT" ? await lucx.member(this.variant,this.send,client.email) :
+        await lucx.awg(fetchLink,binding.base,client.subId,target.inboundId,before.privateKey);
+      const after=await this.lucxState(target,client);
+      if (!value || !after?.enable || after.privateKey!==before.privateKey) throw failure("XUI_SUB_UNVERIFIED",true);
+      return lucx.seal(binding.encryptionKey,binding,p,value);
+    }
     const sealed = await fetchAndSeal(binding, client, fetchLink);
     if (!await this.inspectClient(target, client)) throw failure("XUI_UNCONFIRMED");
     return sealed;
@@ -242,8 +279,12 @@ export class XuiClient {
     const target = { ...input };
     const client = vlessIdentity(target, key);
     if (externalId !== client.email) throw new ApiError("CONFLICT", "XUI_CONFLICT", 409);
-    const read = () => this.readClientState(target, client, signal);
-    if (await read() === undefined) return { removed: true }; // already gone — idempotent
+    const read = async () => this.variant.protocol ? (await this.lucxState(target,client,signal,true))?.enable : this.readClientState(target, client, signal);
+    const confirm = async () => {
+      if (this.variant.protocol==="CSQTT" && await lucx.member(this.variant,this.send,client.email)) throw failure("XUI_UNCONFIRMED",true);
+      return {removed:true};
+    };
+    if (await read() === undefined) return confirm(); // already gone — idempotent
     try {
       const response = await this.request(
         "clients/bulkDel",
@@ -258,7 +299,7 @@ export class XuiClient {
       if (!(error instanceof ApiError) || error.message !== "XUI_NETWORK") throw error;
     }
     if (await read() !== undefined) throw failure("XUI_UNCONFIRMED", true);
-    return { removed: true };
+    return confirm();
   }
 
   async discoverGuid() {
@@ -293,7 +334,7 @@ export class XuiClient {
   private async checkedStatus(signal?: AbortSignal) {
     const parsed = statusEnvelope.safeParse(await this.request("server/status", undefined, signal));
     if (!parsed.success) throw failure("XUI_RESPONSE");
-    if (!["3.12.0", "3.13.0"].includes(parsed.data.obj.panelVersion)) {
+    if (!["3.12.0", "3.13.0", "3.12.0-lucx.431"].includes(parsed.data.obj.panelVersion)) {
       throw new ApiError("BACKEND_UNSUPPORTED", "XUI_VERSION", 501);
     }
     return parsed.data.obj;

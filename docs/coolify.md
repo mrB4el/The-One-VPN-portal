@@ -4,7 +4,7 @@ Use `docker-compose.coolify.yml` from the repository root or paste it into a Com
 SQL is embedded in the images. No repository preservation or host SQL mounts are needed.
 Use a dedicated PostgreSQL volume. Never attach a shared cluster. Back up the DB and keys before upgrades.
 
-1. Set `IMAGE_TAG=1.6.0` or a newer matching release of all three GHCR images
+1. Set `IMAGE_TAG=1.7.0` or a newer matching release of all three GHCR images
    (`the-one-vpn-portal`, `the-one-vpn-portal-web`, `the-one-vpn-portal-db-init`).
    Grant Coolify pull access to any private packages. When upgrading, keep the same
    resource, `pgdata` and credentials. Remove obsolete custom mounts at `/init.sql`,

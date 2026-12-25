@@ -74,6 +74,15 @@ Deletion denies new connections and invalidates the subscription. With `restartX
 
 [Evidence and MCP decision](./development/PROGRESS.md#3130-rest-and-mcp)
 
+## LucX-UI: CSQTT and AmneziaWG 3.1
+
+Support is pinned to `v3.12.0-lucx.431` (`3.12.0-lucx.431` in the panel status). The portal rejects other panel versions. LucX components and CSQTT are distributed under PolyForm Noncommercial 1.0.0 terms; confirm that your organisation has the required rights before production use.
+
+1. Install and pin LucX-UI `v3.12.0-lucx.431`, enable HTTPS, and create a dedicated admin token. Keep the panel behind its normal access controls.
+2. In **VPN panels → Add 3X-UI panel** use the panel base (without `/panel`), an HTTPS links base, and for CSQTT also the public CSQTT member API base and its API key. Register the same profile; Check connection lists enabled local `awg` inbounds whose `awgVersion` is `3.1` as **AWG3.1**, and enabled local `csqtt` inbounds as **CSQTT** when the member API is configured. Other AmneziaWG versions are not offered.
+3. For AWG3.1 set the links base to the LucX `/awg/` path (for example `https://vpn.example.org/awg/`). The portal downloads `<links_base><subId>?inboundId=<id>`, verifies the private key matches the device client, requires AWG 3.1 fields, and stores the verified `.conf` encrypted; the owner gets a downloadable config. For CSQTT the portal reads the member API list and requires exactly one active member matching the device email and a unique `csqtt://` link. The ordinary links subscription is never used for CSQTT. The CSQTT member API must be reachable over HTTPS from the portal; its client list uses the key in `x-api-key`.
+4. Assign the panel, reserve a device, and run the worker. CSQTT issuance may stay pending until LucX member synchronisation publishes the personal link; an unverifiable or shared link is never delivered. Group and block checks are re-evaluated on each retry. Removal confirms the client is absent from the panel client list (and, for CSQTT, that the member link is gone).
+
 ## Security notes
 
 - For environment profiles, secrets live in an external secret store / environment, never in Git, `VITE_*` or the profile JSON.

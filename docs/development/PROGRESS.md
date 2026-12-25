@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-25
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** v1.6.0 candidate: encrypted multi-panel registration. Last confirmed deployment: v1.5.1.
+- **Commit status:** v1.7.0 release candidate: LucX-UI CSQTT/AWG 3.1 support. Last confirmed deployment: v1.6.0.
 
 ---
 
@@ -55,7 +55,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-20: **SMOKE OK**, migrations **10/10**, legacy data preserved, runtime session policy, branding, IdP, link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | C2 complete locally: Edge 1360/375, [browser acceptance](../../README.md#c2-browser-acceptance-windows), real API, disposable PG, simulated issuer and panel. Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
 | Panel modules | [ADR-0009](../adr/0009-panel-modules.md): login, monitoring, suspension scope, retry, devices, assignment, subscription, worker dispatch and UI registration. 3X-UI managed; swg read-only. Device modules require a worker handler. |
-| Git | v1.6.0 release candidate on develop, based on 341854e. |
+| Git | v1.7.0 release candidate on develop, based on 31bc484. |
 
 ---
 
@@ -227,6 +227,11 @@ docker compose up -d --build
 
 - Both digest-pinned images passed `smoke-token.py --version <version>` with two running watchers, replacement, denial of the old token and recovery. Added both runs to CI. The same image selector drives both lifecycle tests, re-run successfully. No runtime changes.
 - Disposable 3.13.0: REST MCP flag matched disabled and enabled states; monitor denied access to settings. Unit tests cover independently malformed flags. Full server: 319/319. Compose verified gateway version 1.5.0 and privileges before and after removing the XUI profile on the same disposable volume.
+
+### 2026-12-25 — LucX-UI CSQTT and AmneziaWG 3.1
+
+- LucX-UI support pinned to release 3.12.0-lucx.431 (88/90d251d). New optional protocol per panel on the 3xui adapter: CSQTT (URL) and AWG3.1 (downloadable .conf). Every panel keeps VLESS unless protocol selected. CSQTT requires CSQTT member API URL/key; uses member list and never public subscription fallback. AWG validates key match, AWG 3.1 fields, and stores encrypted file. Existing env/managed 3X-UI tokens unchanged; no migration.
+- Live disposable LucX v3.12.0-lucx.431: status/guid, AWG3.1 inbound create, client add, subscription /awg?inboundId, private key match, deletion confirmed; CSQTT client list shape verified; member API not exercised on live panel. Unit/integration: 329 server + 61 web passed, typecheck/build passed. HTTP proxy/CSQTT sidecar and full tunnel connection untested.
 
 ### 2026-12-25 — Multiple 3X-UI connections through the portal
 

@@ -8,6 +8,8 @@ import { resolvePanel } from "../services/xui-policy.js";
 import { suspensionKey } from "../providers/panels/suspension.js";
 import { claim, lockLease, finishJob, MAX_ATTEMPTS, type Result } from "./lease.js";
 
+import { mode } from "../providers/panels/lucx/adapter.js";
+
 const payloadSchema = z.object({
   assignmentId: z.number().int().positive(),
   version: z.number().int().nonnegative(),
@@ -83,7 +85,7 @@ export async function runXuiRemoval(
         return finish({ status: "FAILED", code: "CONFIG_CHANGED" });
       const device = await tx.vpnDevice.findUnique({
         where: { id: payload.deviceId },
-        select: { id: true, userId: true, backendId: true, backendResourceId: true, title: true, desiredStatus: true },
+        select: { id: true, userId: true, backendId: true, backendResourceId: true, title: true, protocol:true, desiredStatus: true },
       });
       const externalId = device?.backendResourceId;
       if (!device || device.userId !== userId || device.backendId !== backendId || !externalId?.trim()) {
@@ -91,6 +93,7 @@ export async function runXuiRemoval(
         // device was already removed). Idempotent success, not a failure.
         return finish({ status: "DONE" });
       }
+      if (device.protocol !== (entry.policy.protocol ?? "VLESS")) return finish({status:"FAILED",code:"CONFIG_CHANGED"});
       if (payload.operation && (device.desiredStatus !== payload.operation ||
           payload.revision !== entry.policy.revision))
         return finish({ status: "FAILED", code: "CONFIG_CHANGED" });
@@ -113,6 +116,7 @@ export async function runXuiRemoval(
           deviceId: payload.deviceId,
           panelGuid: entry.policy.guid,
           inboundId: entry.policy.inboundId,
+          variant: mode(entry.policy,entry.target),
           base: entry.target.base,
           token: entry.target.token,
           key: entry.target.key,
@@ -123,7 +127,7 @@ export async function runXuiRemoval(
         await tx.vpnDevice.delete({ where: { id: device.id } });
         if (payload.operation === "rotate") {
           const replacement = await tx.vpnDevice.create({ data: {
-            userId, backendId, title: device.title, protocol: "VLESS",
+            userId, backendId, title: device.title, protocol: device.protocol,
             policy: `xui-slot:${randomUUID()}`, desiredStatus: "requested",
           } });
           const { assignmentId, version } = payload;
@@ -146,7 +150,7 @@ export async function runXuiRemoval(
 
   const start = await checkpoint();
   if (start.status !== "READY") return start.status;
-  const client = new XuiClient(start.base, start.token, fetchImpl);
+  const client = new XuiClient(start.base, start.token, fetchImpl, start.variant);
   const target = {
     panelGuid: start.panelGuid,
     deviceId: start.deviceId,

@@ -4,6 +4,8 @@ import type { Backend } from "@prisma/client";
 import { XuiClient } from "../providers/panels/xui.js";
 import type { AppConfig } from "../config.js";
 
+import { protocols } from "../providers/panels/lucx/adapter.js";
+
 const profile = z
   .object({
     id: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/),
@@ -13,7 +15,7 @@ const profile = z
     managedToken: z.boolean().optional(),
   })
   .strict();
-export type Profile = z.infer<typeof profile> & { token: string; key: string; portal?: boolean };
+export type Profile = z.infer<typeof profile> & { token: string; key: string; portal?: boolean; memberBase?: string; memberKey?: string };
 // A portal profile keeps its secret URL in the encrypted store, not Backend.
 export function profileBinding(p: Profile) {
   return p.portal ? `portal:${p.id}:${p.guid}` : p.base;
@@ -63,6 +65,7 @@ export function loadProfiles(
 }
 export const settings = z.object({
   profile: profile.shape.id,
+  protocol: protocols.optional(),
   inboundId: z.number().int().positive(),
   provider: z.string().min(1),
   group: z.string().min(1).max(256),

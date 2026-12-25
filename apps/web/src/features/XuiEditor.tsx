@@ -8,6 +8,7 @@ type Panel = Group & {
   name: string;
   profile: string;
   inboundId: number;
+  protocol?: string;
   limit: number;
   enabled: boolean;
   id?: number;
@@ -49,6 +50,7 @@ function Editor({
     name: "",
     profile: profiles.includes(created) ? created : profiles[0] ?? "",
     inboundId: 0,
+    protocol: undefined,
     limit: 1,
     enabled: true,
     provider: groups[0]?.provider ?? "",
@@ -60,7 +62,7 @@ function Editor({
   const [connecting, connect] = useState<string>();
   const [busy, lock] = useState(false);
   const [message, notify] = useState("");
-  type Report = { version: string; total: number; inbounds: { id: number; port: number }[]; revocationIsolation?: boolean; mcpEnabled?: boolean };
+  type Report = { version: string; total: number; inbounds: { id: number; port: number; protocol?: string }[]; revocationIsolation?: boolean; mcpEnabled?: boolean };
   const [report, list] = useState<Report>();
   const ports = report?.inbounds;
   function edit(p: Panel) {
@@ -94,8 +96,11 @@ function Editor({
       list(result);
       set({
         ...draft,
+        protocol:
+          inbounds.find((r) => r.id === draft.inboundId && r.protocol === draft.protocol)?.protocol ??
+          inbounds.find((r) => r.id === draft.inboundId)?.protocol ?? inbounds[0]?.protocol,
         inboundId:
-          inbounds.find((r) => r.id === draft.inboundId)?.id ??
+          inbounds.find((r) => r.id === draft.inboundId && r.protocol === draft.protocol)?.id ??
           (draft.id ? 0 : inbounds[0]?.id) ??
           0,
       });
@@ -107,8 +112,8 @@ function Editor({
       refresh();
     });
   }
-  const previous = panels.find(p => p.id === draft.id && p.profile === draft.profile);
-  const missing = previous && ports && !ports.some(r => r.id === previous.inboundId);
+  const previous = panels.find(p => p.id === draft.id && p.profile === draft.profile && p.protocol === draft.protocol);
+  const missing = previous && ports && !ports.some(r => r.id === previous.inboundId && r.protocol === previous.protocol);
   const index = groups.findIndex(
     (g) => g.group === draft.group && g.provider === draft.provider,
   );
@@ -122,7 +127,8 @@ function Editor({
           event.preventDefault();
           if (busy) return;
           const form = event.currentTarget;
-          const data = Object.fromEntries(new FormData(form));
+          const raw = Object.fromEntries(new FormData(form));
+          const data = Object.fromEntries(Object.entries(raw).filter(([,v])=>v!==""));
           const token = form.elements.namedItem("token") as HTMLInputElement;
           token.value = "";
           void run(async () => {
@@ -137,12 +143,17 @@ function Editor({
           });
         }}>
           <p className="notice">{t("x_addHint")}</p>
+          <p className="notice">{t("x_protocols")}</p>
           <label>{t("x_profileId")}<input name="id" required disabled={busy} maxLength={32}
             pattern="[a-z][a-z0-9_]{0,31}" placeholder="office_east" /></label>
           <label>{t("x_panelBase")}<input name="base" type="url" required disabled={busy}
             maxLength={512} placeholder="https://panel.example.org/prefix/" spellCheck={false} /></label>
           <label>{t("x_linksBase")}<input name="subBase" type="url" required disabled={busy}
             maxLength={1800} placeholder="https://vpn.example.org/sub/" spellCheck={false} /></label>
+          <label>{t("x_memberBase")}<input name="memberBase" type="url" disabled={busy}
+            maxLength={512} placeholder="https://vpn.example.org/" spellCheck={false} /></label>
+          <label>{t("x_memberKey")}<input name="memberKey" type="password" disabled={busy}
+            maxLength={256} autoComplete="new-password" /></label>
           <label>{t("x_token")}<input name="token" type="password" required disabled={busy}
             maxLength={256} autoComplete="new-password" /></label>
           <button type="submit" className="btn primary" disabled={busy}>{t("x_verifySave")}</button>
@@ -202,7 +213,7 @@ function Editor({
           </>}
           <span className="panel-state" data-enabled={p.enabled}>{t(p.enabled ? "x_enabled" : "x_disabled")}</span>
           <span className="panel-meta">
-            {p.profile} · VLESS #{p.inboundId} · {p.provider} / {p.group}
+            {p.profile} · {p.protocol ?? "VLESS"} #{p.inboundId} · {p.provider} / {p.group}
           </span>
           <button
             className="btn"
@@ -240,7 +251,7 @@ function Editor({
             if (
               !busy &&
               index >= 0 &&
-              ports?.some((r) => r.id === draft.inboundId)
+              ports?.some((r) => r.id === draft.inboundId && r.protocol === draft.protocol)
             )
               save(draft);
           }}
@@ -261,7 +272,7 @@ function Editor({
               disabled={busy}
               value={draft.profile}
               onChange={(e) =>
-                edit({ ...draft, profile: e.target.value, inboundId: 0 })
+                edit({ ...draft, profile: e.target.value, inboundId: 0, protocol: undefined })
               }
             >
               {!profiles.includes(draft.profile) && <option disabled value={draft.profile}>{t("x_missingProfile")} · {draft.profile}</option>}
@@ -317,7 +328,7 @@ function Editor({
           {report && report.revocationIsolation === true && (
             <p role="status">{t(report.version === "3.12.0" ? "x_revocationIsolated" : "x_noRestart")}</p>
           )}
-          {missing && !draft.inboundId && <p role="alert">VLESS #{previous.inboundId} {t("x_missing")}</p>}
+          {missing && !draft.inboundId && <p role="alert">{previous.protocol ?? "VLESS"} #{previous.inboundId} {t("x_missing")}</p>}
           {ports &&
             (ports.length ? (
               <label>
@@ -332,7 +343,7 @@ function Editor({
                   {!draft.inboundId && <option value={0} disabled>{t("x_choose")}</option>}
                   {ports.map((r) => (
                     <option key={r.id} value={r.id}>
-                      VLESS #{r.id} · {r.port}
+                      {r.protocol ?? "VLESS"} #{r.id} · {r.port}
                     </option>
                   ))}
                 </select>

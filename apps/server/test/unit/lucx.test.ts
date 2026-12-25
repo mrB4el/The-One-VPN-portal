@@ -1,0 +1,58 @@
+import { expect, it } from "vitest";
+import { XuiClient } from "../../src/providers/panels/xui.js";
+const version = "3.12.0-lucx.431";
+const base = "https://panel.invalid/";
+const guid = crypto.randomUUID();
+const rows = ["csqtt", "awg"].map((protocol,i) => ({id:i+1,protocol,enable:true,port:443,settings:{clients:[]}}));
+const send = async (url: string | URL | Request) => Response.json({success:true,obj:String(url).endsWith("status") ? {panelGuid:guid,panelVersion:version} : rows});
+it("discovers LucX without exposing settings",async()=>{
+  const inventory = await new XuiClient(base,"test",send).inventory(guid);
+  expect(inventory.rows.map(r=>r.protocol)).toEqual(["csqtt","awg"]);
+  expect(inventory.rows[0]).not.toHaveProperty("settings");
+});
+import { vlessIdentity } from "../../src/providers/panels/xui-identity.js";
+const key = "ab".repeat(32);
+const encryptionKey = "cd".repeat(32);
+const privateKey = Buffer.alloc(32,1).toString("base64");
+const conf = `[Interface]
+PrivateKey = ${privateKey}
+Address = 10.1.0.2/32
+HeaderProtectionKey = ${privateKey}
+RandomTrailers = on
+DisableCookies = on
+[Peer]
+PublicKey = ${privateKey}
+Endpoint = example.org:443
+AllowedIPs = 0.0.0.0/0`;
+for (const protocol of ["CSQTT","AWG3.1"] as const) {
+ it(`issues only verified ${protocol} and confirms deletion`,async()=>{
+  const inboundId = protocol === "CSQTT" ? 1 : 2;
+  const target = {panelGuid:guid,deviceId:5,inboundId};
+  const identity = vlessIdentity(target,key);
+  let added = false, verified = false;
+  const link = "csqtt://" + "x".repeat(90);
+  const transport: typeof fetch = async (input,init) => {
+    const path = String(input).split("/panel/api/").pop();
+    if (path === "clients/add") added = true;
+    if (path === "clients/bulkDel") added = false;
+    if (path === "clients/list") return Response.json({success:true,obj:added ? [{...identity,uuid:identity.id,inboundIds:[inboundId],privateKey}] : []});
+    if (path === "inbounds/list") return Response.json({success:true,obj:rows.map(r=>({...r,settings:{awgVersion:"3.1"}}))});
+    if (path === "https://member.invalid/api/clients") {
+      expect(new Headers(init?.headers).get("x-api-key")).toBe("test-key");
+      return Response.json(added ? [{name:identity.email,active:verified,link,password:"personal"}] : []);
+    }
+    if (String(input).startsWith("https://sub.invalid/")) return new Response(verified ? conf : conf.replace("PrivateKey = ","PrivateKey = wrong"));
+    return send(input);
+  };
+  const client = new XuiClient(base,"test",transport,{protocol,memberBase:"https://member.invalid/",memberKey:"test-key"});
+  const binding = {base:"https://sub.invalid/awg/",encryptionKey,userId:2,backendId:3,deviceId:5,assignmentId:4,version:0,externalResourceId:identity.email};
+  await client.ensureVless(target,key);
+  await expect(client.sealSubscription(target,key,binding,transport)).rejects.toThrow("XUI_SUB_UNVERIFIED");
+  verified = true;
+  const sealed = await client.sealSubscription(target,key,binding,transport);
+  expect(sealed).toMatch(/^lx1[.]/);
+  expect(sealed).not.toContain(privateKey);
+  await client.deleteClient(target,key,identity.email);
+  expect(added).toBe(false);
+ });
+}

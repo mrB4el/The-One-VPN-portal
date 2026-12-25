@@ -42,8 +42,10 @@ export const registration = z.object({
   base: z.string().trim().max(512).transform(v => v.replace(/\/*$/, "/"))
     .refine(v => endpoint(v) && !/\/panel\/(?:api\/.*)?$/i.test(v)),
   subBase: z.string().trim().max(1800).transform(v => v.replace(/\/*$/, "/")).refine(endpoint),
+  memberBase: z.string().trim().max(512).transform(v=>v.replace(/\/*$/, "/")).refine(endpoint).optional(),
+  memberKey: z.string().regex(/^[!-~]{1,256}$/).optional(),
   token: z.string().regex(/^[A-Za-z0-9_-]{1,256}$/),
-}).strict();
+}).strict().refine(v=>!!v.memberBase===!!v.memberKey && v.memberKey!==v.token);
 
 // Separate immutable target and rotatable credential. Bind both records to the profile.
 function material(master: string, id: string, revision: string) {
@@ -53,7 +55,7 @@ export function encodeProfile(master: string, target: Profile, revision: string)
   const { id, guid, base, subBase, key } = target;
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", material(master,id,revision), iv);
-  const body = Buffer.concat([cipher.update(JSON.stringify({guid,base,subBase,key})), cipher.final()]);
+  const body = Buffer.concat([cipher.update(JSON.stringify({guid,base,subBase,key,memberBase:target.memberBase,memberKey:target.memberKey})), cipher.final()]);
   return { id: "@" + id, revision, secret: Buffer.concat([iv,cipher.getAuthTag(),body]).toString("base64") };
 }
 export function decodeProfile(master: string, row: XuiToken): Profile {
@@ -61,11 +63,12 @@ export function decodeProfile(master: string, row: XuiToken): Profile {
   const data = Buffer.from(row.secret,"base64");
   const cipher = createDecipheriv("aes-256-gcm",material(master,id,row.revision),data.subarray(0,12));
   cipher.setAuthTag(data.subarray(12,28));
-  const {guid,base,subBase,key} = JSON.parse(Buffer.concat([cipher.update(data.subarray(28)),cipher.final()]).toString());
+  const {guid,base,subBase,key,memberBase,memberKey} = JSON.parse(Buffer.concat([cipher.update(data.subarray(28)),cipher.final()]).toString());
   const [target] = loadProfiles({ XUI_PROFILES: JSON.stringify([{id,guid,base,subBase,managedToken:true}]),
     [`XUI_${id.toUpperCase()}_KEY`]: key }, master);
   if (!target || !endpoint(base) || !endpoint(subBase)) throw Error("Invalid target");
-  return { ...target, portal: true };
+  if (!!memberBase!==!!memberKey || (memberBase && !endpoint(memberBase))) throw Error("Invalid target");
+  return { ...target, portal: true, ...(memberBase ? {memberBase,memberKey} : {}) };
 }
 export function overlaps(a: Profile, b: Profile) {
   const base = (p: Profile) => new URL(p.base).href.replace(/\/+$/, "");

@@ -9,6 +9,8 @@ import { subscriptionAccess } from "../services/subscription-access.js";
 import { storeVlessSubscription } from "../providers/panels/3xui/subscription.js";
 import { claim, lockLease, finishJob, MAX_ATTEMPTS, type Result } from "./lease.js";
 
+import { mode } from "../providers/panels/lucx/adapter.js";
+
 const plan = z.object({
   assignmentId: z.number().int().positive(),
   version: z.number().int().nonnegative(),
@@ -85,7 +87,7 @@ export async function runXuiProvision(
         resolved.policy.revision === intent.revision &&
         device.userId === userId &&
         device.backendId === backendId &&
-        device.protocol === "VLESS" &&
+        device.protocol === (resolved.policy.protocol ?? "VLESS") &&
         assignedGroup(resolved.policy.provider, resolved.policy.group);
       if (!valid)
         return finish({ status: "SUPERSEDED", code: "STALE_INTENT" });
@@ -102,7 +104,7 @@ export async function runXuiProvision(
           tx,
           { userId, backendId, deviceId: device.id, assignmentId: assignment.id, version: assignment.version, externalResourceId: device.backendResourceId! },
           sealed,
-          encryptionKey!,
+          encryptionKey!, resolved.policy.protocol,
         );
         return finish({ status: "DONE" });
       }
@@ -143,7 +145,7 @@ export async function runXuiProvision(
   const start = await checkpoint();
   if (start.status !== "READY") return start.status;
   if (!entry || !intent || !encryptionKey) return "WORKER_ERROR";
-  const client = new XuiClient(entry.target.base, entry.target.token, fetchImpl);
+  const client = new XuiClient(entry.target.base, entry.target.token, fetchImpl, mode(entry.policy,entry.target));
   const target = {
     panelGuid: entry.target.guid,
     deviceId: intent.deviceId,
