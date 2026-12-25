@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- VPN panel policies can grant the same panel to multiple IdP groups. The
+  administrator selects groups explicitly, and every login, worker operation
+  and secret reveal rechecks membership in at least one selected group.
+
 ## [1.7.0] - 2026-12-25
 
 Upgrade all three images together (`IMAGE_TAG=1.7.0`). No schema migration.

@@ -653,6 +653,29 @@ footer {
 .admin-panel,.admin .toolbar {margin-block:14px}
 .admin-panel fieldset {border:none;margin:0;padding:0;min-width:0}
 .admin .query {display:flex;flex-wrap:wrap;gap:8px}
+.group-picker {
+  display: grid;
+  flex: 1 1 100%;
+  gap: 8px;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * .65);
+}
+.group-picker legend {
+  padding: 0 6px;
+  font-weight: 680;
+}
+.group-picker .check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+}
+.group-picker input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+}
 .admin-panel :is(input,select) {min-width:0;max-width:100%;font:inherit;accent-color:var(--accent)}
 .admin-panel :is(input:not([type=checkbox],[type=radio],[type=file]),select,textarea) {
   border:1px solid var(--border);

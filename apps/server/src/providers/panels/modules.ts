@@ -14,6 +14,7 @@ export interface SubscriptionContext {
   device: Access["user"]["devices"][number];
   assignment: Access["user"]["backendUsers"][number];
   assignedGroup: Access["assignedGroup"];
+  eligible: Access["eligible"];
 }
 export interface PanelModule {
   // Selecting a delivery never opens a credential. Only the owner reveal calls open().
@@ -36,12 +37,13 @@ export interface PanelModule {
   planLogin?(tx: Prisma.TransactionClient, userId: number): Promise<void>;
   /** Local eligibility hint; ownership and permission are rechecked under lock. */
   resyncRetry?(panel: Readonly<Backend>, error: string | null):
-    { provider: string; group: string; protocol: string } | undefined;
+    { protocol: string; allows(assigned: (provider:string, group:string) => boolean, allUsers:boolean): boolean } | undefined;
   /** Only modules implementing the per-device provision/remove job contract. */
   readonly devices?: {
     legacyPath?: string;
     resolve(panel: Readonly<Backend>): {
-      provider: string; group: string; limit: number; revision: string;
+      provider: string; group: string; allows(assigned: (provider:string, group:string) => boolean, allUsers:boolean): boolean;
+      limit: number; revision: string;
       protocol: string; slotPrefix: string;
       ownsIssued(id: number, policy: string): boolean;
     } | undefined;

@@ -6,6 +6,7 @@ import { ApiError } from "../../../errors.js";
 import { vlessAad } from "./subscription.js";
 import { decryptSubscription } from "../../../services/subscription.js";
 import { canReadPanel, resolvePanel, planXui } from "../../../services/xui-policy.js";
+import { policyAllows } from "../../../services/xui-groups.js";
 import { refreshTokens } from "../../../services/xui-tokens.js";
 import type { PanelModule } from "../modules.js";
 import { publicFetch } from "./profiles.js";
@@ -26,19 +27,19 @@ export function xuiModule(deps: AppDeps): PanelModule {
       request: (tx, id, actor, data) => requestAssignment(tx, config, id, actor, data),
     },
     reserved: policy => policy.startsWith("xui-slot:"),
-    subscription({userId, device, assignment, assignedGroup}) {
+    subscription({userId, device, assignment, assignedGroup, eligible}) {
       const key = config.subscriptionKeyHex;
       const {backendId, backendResourceId, subscriptionCiphertext: value} = device;
       const protocol=resolvePanel(config,assignment.backend)?.policy.protocol;
       if (protocol) {
         if (!key || !backendResourceId || device.protocol!==protocol || !value?.startsWith("lx1.") ||
-            !canReadPanel(config,assignment.backend,assignedGroup)) return;
+            !canReadPanel(config,assignment.backend,assignedGroup,!!eligible)) return;
         const binding={userId,backendId,deviceId:device.id,assignmentId:assignment.id,
           version:assignment.version,externalResourceId:backendResourceId};
         return {kind:protocol==="CSQTT" ? "url":"file",open:()=>lucx.open(key,binding,protocol,value)};
       }
       if (!key || !backendResourceId || device.protocol !== "VLESS" || !value?.startsWith("v2.") ||
-          !canReadPanel(config, assignment.backend, assignedGroup)) return;
+          !canReadPanel(config, assignment.backend, assignedGroup, !!eligible)) return;
       const aad = vlessAad({userId, backendId, deviceId:device.id, assignmentId:assignment.id,
         version:assignment.version, externalResourceId:backendResourceId});
       return {kind:"url", open: () => decryptSubscription(key, value, aad)};
@@ -47,7 +48,10 @@ export function xuiModule(deps: AppDeps): PanelModule {
     resyncRetry(panel, error) {
       if (error !== "XUI_SUB_UNVERIFIED" || !config.subscriptionKeyHex) return;
       const policy = resolvePanel(config, panel)?.policy;
-      if (policy) return {provider: policy.provider, group: policy.group, protocol: policy.protocol ?? "VLESS"};
+      if (policy) return {
+        protocol: policy.protocol ?? "VLESS",
+        allows: (assigned, allUsers) => policyAllows(policy, assigned, allUsers),
+      };
     },
     devices: {
       legacyPath: "/api/me/xui-devices",
@@ -56,7 +60,8 @@ export function xuiModule(deps: AppDeps): PanelModule {
         if (!entry) return;
         const {provider, group, limit, revision} = entry.policy;
         return {
-          provider, group, limit, revision, protocol: entry.policy.protocol ?? "VLESS", slotPrefix: "xui-slot:",
+          provider, group, allows: (assigned, allUsers) => policyAllows(entry.policy, assigned, allUsers),
+          limit, revision, protocol: entry.policy.protocol ?? "VLESS", slotPrefix: "xui-slot:",
           ownsIssued: (id, policy) => policy === "default-employee" || policy === `xui-device:${id}`,
         };
       },

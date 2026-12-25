@@ -58,7 +58,7 @@ export function deviceRoutes(
         JOIN "BackendUser" a ON a."backendId" = b.id
         WHERE a."userId" = ${userId} ORDER BY b.id FOR SHARE OF b`;
     }
-    const { user, assignedGroup } = await subscriptionAccess(
+    const { user, eligible, assignedGroup } = await subscriptionAccess(
       config,
       tx,
       userId,
@@ -73,7 +73,7 @@ export function deviceRoutes(
     });
     return rows.flatMap(({ backend, backendId, id: assignmentId, version }) => {
       const policy = modules.devicePolicy(backend);
-      if (!policy || !assignedGroup(policy.provider, policy.group))
+      if (!policy || !policy.allows(assignedGroup, !!eligible))
         return [];
       const all = user.devices.filter((d) => d.backendId === backendId);
       const devices = all

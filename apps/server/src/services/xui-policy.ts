@@ -5,7 +5,8 @@ import { XuiClient } from "../providers/panels/xui.js";
 import type { AppConfig } from "../config.js";
 
 import { protocols } from "../providers/panels/lucx/adapter.js";
-
+import { policyAllows, policyGroups } from "./xui-groups.js";
+export { allPanelGroup, policyAllows, policyGroups } from "./xui-groups.js";
 const profile = z
   .object({
     id: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/),
@@ -69,6 +70,10 @@ export const settings = z.object({
   inboundId: z.number().int().positive(),
   provider: z.string().min(1),
   group: z.string().min(1).max(256),
+  accessGroups: z.array(z.object({
+    provider: z.string().min(1),
+    group: z.string().min(1).max(256),
+  }).strict()).min(1).max(64).optional(),
   limit: z.number().int().min(1).max(20),
 });
 export const managed = settings
@@ -98,10 +103,11 @@ export function canReadPanel(
   config: AppConfig,
   b: Backend,
   allowed: (provider: string, group: string) => boolean,
+  allUsers = false,
 ) {
   if (!b.credentialsRef.startsWith("xui:")) return true;
   const entry = resolvePanel(config, b);
-  return !!entry && allowed(entry.policy.provider, entry.policy.group);
+  return !!entry && policyAllows(entry.policy, allowed, allUsers);
 }
 
 // Called only inside the primary login transaction with the owner locked.
@@ -111,7 +117,7 @@ export async function planXui(
   userId: number,
 ) {
   if (!config.xuiProfiles?.length) return;
-  const { user, assignedGroup } = await subscriptionAccess(config, tx, userId);
+  const { user, eligible, assignedGroup } = await subscriptionAccess(config, tx, userId);
   if (user.role !== "USER") return;
   const panels = await tx.$queryRaw<
     Backend[]
@@ -119,12 +125,12 @@ export async function planXui(
   for (const backend of panels) {
     const entry = resolvePanel(config, backend);
     if (!entry) continue;
-    const { provider, group, revision } = entry.policy;
+    const { revision } = entry.policy;
     const backendId = backend.id;
     const existing = await tx.backendUser.findUnique({
       where: { userId_backendId: { userId, backendId } },
     });
-    if (!assignedGroup(provider, group)) {
+    if (!policyAllows(entry.policy, assignedGroup, !!eligible)) {
       if (existing?.desiredStatus === "enabled") {
         const row = await tx.backendUser.update({
           where: { id: existing.id },
@@ -175,7 +181,7 @@ async function enqueueAssignment(
 export async function assignmentOptions(
   tx: Prisma.TransactionClient, config: AppConfig, userId: number, backendId?: number,
 ) {
-  const { user, assignedGroup } = await subscriptionAccess(config, tx, userId);
+  const { user, eligible, assignedGroup } = await subscriptionAccess(config, tx, userId);
   if (user.role !== "USER") return [];
   const panels = await tx.backend.findMany({
     where: {
@@ -186,8 +192,9 @@ export async function assignmentOptions(
   });
   return panels.flatMap(panel => {
     const policy = resolvePanel(config, panel)?.policy;
-    if (!policy || !assignedGroup(policy.provider, policy.group)) return [];
-    return [{ backendId: panel.id, name: panel.name, group: policy.group, revision: policy.revision }];
+    if (!policy || !policyAllows(policy, assignedGroup, !!eligible)) return [];
+    return [{ backendId: panel.id, name: panel.name, group: policyGroups(policy).map(group => group.group).join(", "),
+      revision: policy.revision }];
   });
 }
 

@@ -18,11 +18,11 @@ export function subscriptionRoutes(
   modules: PanelModules,
 ) {
   async function snapshot(tx: Prisma.TransactionClient, userId: number) {
-    const { user, granted, assignedGroup } = await subscriptionAccess(config, tx, userId);
+    const { user, eligible, granted, assignedGroup } = await subscriptionAccess(config, tx, userId);
     const devices = user.devices.filter(d => !modules.reserved(d.backend.kind, d.policy)).map(device => {
       const assignment = user.backendUsers.find(b => b.backendId === device.backendId && b.lastSyncedAt);
       const delivery = granted && assignment && device.desiredStatus === "enabled" && device.confirmedStatus === "enabled"
-        ? modules.subscription({userId, device, assignment, assignedGroup}) : undefined;
+        ? modules.subscription({userId, device, assignment, assignedGroup, eligible}) : undefined;
       return { id: device.id, title: device.title, protocol: device.protocol, delivery };
     });
     const lastSyncedAt = user.backendUsers.reduce<Date | null>(

@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { XuiClient } from "../../src/providers/panels/xui.js";
 import { vlessIdentity } from "../../src/providers/panels/xui-identity.js";
+import { allPanelGroup, policyAllows, policyGroups } from "../../src/services/xui-groups.js";
 
 const base = "https://panel.invalid/prefix";
 const target = { panelGuid: "ad5b09cb-b961-4313-a0a5-b359f9ee487a", inboundId: 7, deviceId: 12 };
@@ -8,6 +9,18 @@ const key = "ab".repeat(32);
 const identity = vlessIdentity(target, key);
 const ref = identity.email;
 const reply = (obj: unknown) => Response.json({ success: true, obj });
+
+it("maps a panel to all users by default and to any selected IdP group", () => {
+  const assigned = (provider: string, group: string) => provider === "default" && group === "Managers";
+  expect(policyAllows({provider:"*",group:"All",accessGroups:[allPanelGroup]}, assigned)).toBe(false);
+  expect(policyAllows({provider:"*",group:"All",accessGroups:[allPanelGroup]}, assigned, true)).toBe(true);
+  expect(policyAllows({
+    provider:"default", group:"Employees",
+    accessGroups:[{provider:"default",group:"Employees"},{provider:"default",group:"Managers"}],
+  }, assigned, true)).toBe(true);
+  expect(policyAllows({provider:"default",group:"Employees"}, assigned)).toBe(false);
+  expect(policyGroups({provider:"default",group:"Employees"})).toEqual([{provider:"default",group:"Employees"}]);
+});
 
 function stand(mode: "ok" | "lost" | "noop" | "rejected" | "replaced" = "ok") {
   const client = { ...identity, enable: true as boolean };
