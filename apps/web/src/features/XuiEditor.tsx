@@ -141,6 +141,11 @@ function Editor({
     <section className="card admin-panel panel-editor">
       <h2>3X-UI · Strict</h2>
       <p className="notice">{t("x_strict")}</p>
+      <ol className="workflow" aria-label={t("x_workflow")}>
+        <li>{t("x_stepProfile")}</li>
+        <li>{t("x_stepInbound")}</li>
+        <li>{t("x_stepPolicy")}</li>
+      </ol>
       {canRegister && (!adding ? <button className="btn" type="button" disabled={busy}
         onClick={() => { notify(""); connect(undefined); add(true); }}>{t("x_addPanel")}</button> :
         <form className="query" autoComplete="off" onSubmit={event => {
@@ -276,6 +281,8 @@ function Editor({
               save(draft);
           }}
         >
+          <h3>{t("x_configurePanel")}</h3>
+          <p className="muted">{t("x_configureHint")}</p>
           {groups.length > 0 && <label>
             {t("x_name")}
             <input

@@ -105,6 +105,38 @@ it('opens admin overview, isolates audit failures and links to jobs', async () =
   expect(current()).toBe('Задачи');
 });
 
+it('shows audit names and emails instead of IDs only', async () => {
+  vi.stubGlobal('fetch', async (url:string) => {
+    if (url.endsWith('/audit?limit=50')) return Response.json({events:[{
+      id: 1,
+      actorType: 'admin',
+      actorId: '4',
+      actor: {displayName:'Local Administrator',email:null,role:'ADMIN'},
+      action: 'admin.user.block',
+      targetType: 'user',
+      targetId: '9',
+      target: {displayName:'Olga Employee',email:'olga@example.test',role:'USER'},
+      backendId: null,
+      success: true,
+      metadata: {},
+      createdAt: '2026-12-23T12:00:00Z',
+    }]});
+    return Response.json({total:0,blocked:0,pending:0,failed:0});
+  });
+  await act(async()=>root.render(<AdminPage manage onSignOut={async()=>{}}/>));
+  await click('Аудит');
+  expect(host.textContent).toContain('Local Administrator');
+  expect(host.textContent).toContain('ADMIN · #4');
+  expect(host.textContent).toContain('Olga Employee');
+  expect(host.textContent).toContain('olga@example.test · #9');
+  const input = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  await act(async () => {
+    input.value = "olga@example.test";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(host.textContent).toContain("Olga Employee");
+});
+
 async function openAdmin(total = 1) {
   const row = {id: 42, displayName:'Test Admin', email:null, status:'ACTIVE', groups:[], devices:[], recentJobs:[], backendUsers:[]};
   const fetcher = vi.fn(async (url: string, _init?: RequestInit) => {
@@ -756,6 +788,8 @@ it("explains pending device setup without offering a credential", async () => {
   await click("Обновить");
   expect(host.textContent).toContain("Phone");
   expect(host.textContent).toContain("После выдачи подписка появится");
+  expect(host.querySelector('.flow-steps')?.getAttribute("aria-label")).toBe("Шаги подключения");
+  expect(host.textContent).toContain("Следующий шаг: добавьте устройство");
   expect(host.querySelector(".secret")).toBeNull();
 });
 

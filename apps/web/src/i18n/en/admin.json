@@ -74,6 +74,8 @@
   "adm_finished": "Completed",
   "adm_user": "User",
   "adm_actor": "Actor",
+  "adm_admin": "Administrator",
+  "adm_system": "System",
   "adm_target": "Target",
   "adm_success": "Success",
   "adm_latest": "Latest 50 events",

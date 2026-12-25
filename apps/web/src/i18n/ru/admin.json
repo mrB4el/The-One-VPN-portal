@@ -74,6 +74,8 @@
   "adm_finished": "Завершена",
   "adm_user": "Пользователь",
   "adm_actor": "Инициатор",
+  "adm_admin": "Администратор",
+  "adm_system": "Система",
   "adm_target": "Объект",
   "adm_success": "Успех",
   "adm_latest": "Последние 50 событий",

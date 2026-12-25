@@ -42,15 +42,15 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | Item | Status |
 |---|---|
 | Managed XUI devices | Real 3.12.0 and 3.13.0 probe, issue, reveal, rotation, removal, two-device block and recovery passed. See §7 for tunnel measurements. |
-| Coolify | v1.5.1 running. Owner dashboard confirmed one issued VLESS connection. New registration UI not deployed. |
-| Account refresh | Pending devices use bounded metadata polling and explicit reveal. 1.5.0 candidate: web 60/60, server 316/316. |
+| Coolify | v1.7.0 deployed and confirmed by production `/healthz`. Owner dashboard previously confirmed one issued VLESS connection; live LucX issuance and the full multi-profile UI path still need staged verification. |
+| Account refresh | Pending devices use bounded metadata polling and explicit reveal. Latest 1.7.0 snapshot: web 61/61, server 329/329. |
 | Toolchain | node **v22.24.0**, pnpm **9.15.9** (nvm, WSL). `node-linker=hoisted` → `node_modules` at repo root |
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
 | Dev Postgres | ✅ container `vpn-portal-pg-dev` (postgres:16-alpine), `127.0.0.1:5432`, user `portal`, db `portal`; migration `20261216041708_init` applied |
-| Managed 3X-UI | Pinned profiles, ADMIN assignment, managed tokens, explicit worker, device issue/rotation/removal and owner reveal are wired and tested with mocks plus an isolated real 3.12.0 panel. Global sweep remains the default. See §7 for version-specific measurements. |
+| Managed panels | 3X-UI 3.12.0/3.13.0 and LucX 3.12.0-lucx.431 support pinned profiles, ADMIN assignment, managed tokens, explicit workers, device issue/rotation/removal and owner delivery. LucX adds CSQTT URL and AWG 3.1 encrypted-file delivery. Global sweep remains the 3X-UI default. See §7 for version-specific measurements and the remaining live LucX gaps. |
 | 3X-UI local stand | B2.6–7 [local one-shot refresh](../outbox.md#3x-ui-local) verified with real panel + disposable DB. Admin inventory and existing resync action. B2.8/B2.15 [isolated revocation](#8-3x-ui-adapter-research): `clients/bulkDel` hot-removes the user (new connections denied 0 s), then `restartXrayOnClientDisable` decides the sweep. **Decision: global sweep** (`true`, default) — revocation ends the target's active session via one delayed Xray restart; brief disruption of others accepted (auto-reconnect). `false` leaves sessions open on 3.12.0. On stock 3.13.0 the tested VLESS/TCP target closed without dropping the control; see §7. |
 | `oidc.test.ts` | ✅ two signed issuers, missing JWKS, pause/resume; bad-signature case now rejected (§4.1 resolved) |
-| Full Vitest | 1.5.0 tag: server 316/316 (26 files, disposable PostgreSQL), web 60/60; typecheck and builds passed. |
+| Full Vitest | 1.7.0 snapshot: server 329/329, web 61/61; typecheck and builds passed. |
 | `pnpm build` | ✅ **exit 0** (`tsc -p tsconfig.json`) |
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-20: **SMOKE OK**, migrations **10/10**, legacy data preserved, runtime session policy, branding, IdP, link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | C2 complete locally: Edge 1360/375, [browser acceptance](../../README.md#c2-browser-acceptance-windows), real API, disposable PG, simulated issuer and panel. Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
