@@ -299,6 +299,39 @@ describe("OIDC login flow (fake IdP)", () => {
 });
 
 describe("admin API (RBAC §5, §16)", () => {
+  it("enriches audit actors and targets with safe user labels", async () => {
+    const admin = await seedUser("audit-admin", "ADMIN");
+    const target = await seedUser("audit-target", "USER");
+    await db.user.update({
+      where: { id: admin.userId },
+      data: { displayName: "Local Administrator", email: null },
+    });
+    await db.user.update({
+      where: { id: target.userId },
+      data: { displayName: "Olga Employee", email: "olga@example.test" },
+    });
+    const event = await db.auditEvent.create({
+      data: {
+        actorType: "admin",
+        actorId: String(admin.userId),
+        targetType: "user",
+        targetId: String(target.userId),
+        action: "test.audit.identity",
+        success: true,
+      },
+    });
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/admin/audit?limit=10",
+      headers: { cookie: `${cfg.cookieName}=${admin.sessionId}` },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().events.find((row: {id:number}) => row.id === event.id)).toMatchObject({
+      actor: { displayName: "Local Administrator", email: null, role: "ADMIN" },
+      target: { displayName: "Olga Employee", email: "olga@example.test", role: "USER" },
+    });
+  });
+
   it("admin endpoints reject anonymous and non-admin sessions", async () => {
     const anon = await app.inject({ method: "GET", url: "/api/admin/users" });
     expect(anon.statusCode).toBe(401);

@@ -873,6 +873,14 @@ function Audit({ revision }: { revision: number }) {
   const [query, search] = useState("");
   const [failed, filter] = useState(false);
   const term = query.trim().toLowerCase();
+  const subject = (
+    type: string,
+    id: string | null,
+    identity?: { displayName: string; email: string | null; role: string } | null,
+  ) => identity
+    ? <span className="audit-subject"><strong>{identity.displayName}</strong>
+        <small>{identity.email ?? identity.role} · #{id}</small></span>
+    : <span className="audit-subject"><strong>{type === "admin" ? t("adm_admin") : type === "user" ? t("adm_user") : type === "system" ? t("adm_system") : type}</strong><small>{id ? `#${id}` : "—"}</small></span>;
   const rows = (data?.events ?? []).filter(
     (e) =>
       (!failed || !e.success) &&
@@ -880,6 +888,10 @@ function Audit({ revision }: { revision: number }) {
         e.action,
         `${e.actorType}:${e.actorId}`,
         `${e.targetType}:${e.targetId}`,
+        e.actor?.displayName,
+        e.actor?.email,
+        e.target?.displayName,
+        e.target?.email,
         e.backendId,
       ]
         .join(" ")
@@ -934,9 +946,9 @@ function Audit({ revision }: { revision: number }) {
           ]}
           rows={rows.map((e) => [
             date(e.createdAt),
-            `${e.actorType}:${e.actorId}`,
+            subject(e.actorType, e.actorId, e.actor),
             e.action,
-            `${e.targetType}:${e.targetId}`,
+            e.targetType ? subject(e.targetType, e.targetId, e.target) : "—",
             e.backendId,
             t(e.success ? "adm_yes" : "adm_no"),
           ])}

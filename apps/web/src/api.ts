@@ -213,11 +213,13 @@ export interface SyncJobRow {
 export interface AuditRow {
   id: number;
   actorType: string;
-  actorId: string;
+  actorId: string | null;
   action: string;
   targetType: string;
-  targetId: string;
+  targetId: string | null;
   backendId: number | null;
+  actor?: { displayName: string; email: string | null; role: string } | null;
+  target?: { displayName: string; email: string | null; role: string } | null;
   success: boolean;
   metadata: Record<string, unknown> | null;
   createdAt: string;
