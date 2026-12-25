@@ -16,7 +16,7 @@ const profile = z
     managedToken: z.boolean().optional(),
   })
   .strict();
-export type Profile = z.infer<typeof profile> & { token: string; key: string; portal?: boolean; memberBase?: string; memberKey?: string };
+export type Profile = z.infer<typeof profile> & { token: string; key: string; portal?: boolean; vlessBase?: string; memberBase?: string; memberKey?: string };
 // A portal profile keeps its secret URL in the encrypted store, not Backend.
 export function profileBinding(p: Profile) {
   return p.portal ? `portal:${p.id}:${p.guid}` : p.base;

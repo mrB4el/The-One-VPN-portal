@@ -6,17 +6,11 @@
 
 - **Last updated:** 2026-12-25
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Release:** v1.8.0 includes PRs #5–#8 through `ff025c3`: LucX ownership tests,
-  connection and audit UI, multiple identity groups per panel. No Compose or schema changes.
-  Last confirmed production version before rollout: v1.7.0.
+- **Release:** v1.9.0 (`6ffb567`) deployed and verified on production. Manual admin grants and mixed LucX discovery.
 
 ---
 
-**2026-12-25 · Working tree, not deployed:** LucX 3.12.0-lucx.431 mixed inventory.
-Authenticated browser GETs succeeded; `cover`, `tproxy`, `gateway` reproduced XUI_RESPONSE
-locally. Accept only on that release for inventory, monitoring and state reads; no new
-assignment targets. Restored a damaged callback test fixture. Server 336/336, typecheck
-and build passed. After rollout retry registration with the service token; not yet verified.
+**2026-12-25 · Release 1.9.1.** LucX inventory with restricted labels and disabled reasons; local AWG 3.0/3.1, CSQTT with Member API, local VLESS with its own HTTPS subscription base. ADMIN service edits use profile revision, encrypted storage and audit. Assigned endpoints cannot be replaced. Remote nodes are visible but denied before client operations. Server 339/339, web 65/65, typecheck and builds passed. Protocol tests use fixtures: verify real AWG 3.0 export, VLESS subscription and Member API on a disposable stand before rollout.
 
 ## 0. What this project is
 

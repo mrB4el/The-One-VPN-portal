@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { registration, publicFetch } from "../providers/panels/3xui/profiles.js";
+import { registration, publicFetch, serviceEdit } from "../providers/panels/3xui/profiles.js";
 import { profileBinding } from "../services/xui-policy.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { assignmentRoutes } from "./panel-assignments.js";
@@ -52,13 +52,18 @@ export function xuiRoutes(
   };
   async function probe(p: Profile) {
     const client = new XuiClient(p.base, p.token, xuiFetch ?? (p.portal ? publicFetch : fetch));
-    const { version, rows, awg31 } = await client.inventory(p.guid);
+    const { version, rows, awg31, awg30 } = await client.inventory(p.guid);
     if (version===release) {
       if (p.memberBase) await member(p,xuiFetch ?? publicFetch,"portal-probe-"+randomUUID());
-      const inbounds=rows.filter(r=>r.enable && r.nodeId===null && r.port>0 &&
-        ((r.protocol==="awg" && awg31?.includes(r.id)) || (r.protocol==="csqtt" && p.memberBase)))
-        .map(({id,port,protocol})=>({id,port,protocol:protocol==="awg" ? "AWG3.1" : "CSQTT"}));
-      return {version,total:rows.length,inbounds};
+      const inventory=rows.map(({id,port,protocol,remark,enable,nodeId})=>{
+        const kind=protocol==="awg" ? (awg31?.includes(id)?"AWG3.1":awg30?.includes(id)?"AWG3.0":undefined) :
+          protocol==="vless" ? "VLESS" : protocol==="csqtt" ? "CSQTT" : undefined;
+        const reason=!enable ? "disabled" : nodeId!==null ? "remote" : !port || !kind ? "unsupported" :
+          kind==="CSQTT" && !p.memberBase ? "member" : kind==="VLESS" && !p.vlessBase ? "subscription" : undefined;
+        return {id,port,protocol:kind ?? protocol,remark,reason};
+      });
+      const inbounds=inventory.filter(r=>!r.reason).map(({id,port,protocol})=>({id,port,protocol}));
+      return {version,total:rows.length,inbounds,inventory};
     }
     if (p.memberBase) throw invalid();
     const inbounds = rows
@@ -83,7 +88,7 @@ export function xuiRoutes(
       return [{ id, name, enabled, ...policy, revision: editorRevision ?? policy.revision }];
     });
     const targets = await refreshTokens(db, config);
-    return { profiles: profiles.map((p) => p.id), groups, panels, targets,
+    return { profiles: profiles.map((p) => p.id), groups, panels, targets:targets.map(target=>profiles.some(p=>p.id===target.id && p.portal) ? {...target,editable:true} : target),
       ...(config.xuiPortal ? {canRegister:true} : {}) };
   });
   app.post("/api/admin/xui/profiles", write, async (req,reply) => {
@@ -98,6 +103,18 @@ export function xuiRoutes(
     await probe(target);
     const saved = await saveToken(db,config,target,token,null,req.user!.id);
     return reply.code(201).send({id,...saved});
+  });
+  app.post("/api/admin/xui/services",write,async req=>{
+    const parsed=serviceEdit.safeParse(req.body);
+    if (!config.xuiPortal || !config.subscriptionKeyHex || !parsed.success) throw invalid();
+    const {profile,revision,...changes}=parsed.data;
+    const current=(await refreshTokens(db,config)).find(t=>t.id===profile);
+    const target=profiles.find(p=>p.portal && p.id===profile);
+    if (!target || !current || current.unavailable || current.revision!==revision) throw conflict();
+    if (changes.memberKey===target.token || (changes.memberBase && changes.memberBase!==target.memberBase && changes.memberKey===target.memberKey)) throw invalid();
+    const next={...target,...changes};
+    if ((await probe(next)).version!==release) throw invalid();
+    return saveToken(db,config,next,target.token,revision,req.user!.id,true);
   });
   const tokenInput = settings.pick({ profile: true }).extend({
     token: z.string().regex(/^[A-Za-z0-9_-]{1,256}$/),

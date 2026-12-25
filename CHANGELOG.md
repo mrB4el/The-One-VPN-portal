@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-25
+
+Upgrade all three images together (`IMAGE_TAG=1.9.1`). No schema migration from 1.9.0.
+
+### Changed
+- Show LucX inbound labels and reasons for unavailable targets. Remote nodes remain read-only.
+- Allow administrators to configure Member API and local VLESS subscription endpoints on existing portal profiles.
+- Add local AmneziaWG 3.0 and VLESS support. Verify exports before assigning users.
+
+### Fixed
+- Update the protocol on inbound selection and omit the incorrect LucX token warning.
+
 ## [1.9.0] - 2026-12-25
 
 Upgrade all three images together (`IMAGE_TAG=1.9.0`). Back up PostgreSQL before

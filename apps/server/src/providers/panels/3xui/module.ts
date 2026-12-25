@@ -31,7 +31,7 @@ export function xuiModule(deps: AppDeps): PanelModule {
       const key = config.subscriptionKeyHex;
       const {backendId, backendResourceId, subscriptionCiphertext: value} = device;
       const protocol=resolvePanel(config,assignment.backend)?.policy.protocol;
-      if (protocol) {
+      if (protocol && protocol!=="VLESS") {
         if (!key || !backendResourceId || device.protocol!==protocol || !value?.startsWith("lx1.") ||
             !canReadPanel(config,assignment.backend,assignedGroup,!!eligible)) return;
         const binding={userId,backendId,deviceId:device.id,assignmentId:assignment.id,

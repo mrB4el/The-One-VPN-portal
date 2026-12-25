@@ -64,6 +64,17 @@ it("returns an active personal CSQTT member link",async()=>{
   };
   await expect(member(memberOptions,send,"portal-user")).resolves.toBe(memberRow.link);
 });
+it("refuses remote VLESS before any client read or mutation",async()=>{
+  const calls:string[]=[];
+  const transport:typeof fetch=async input=>{
+    calls.push(String(input).split("/panel/api/").pop()!);
+    if(String(input).endsWith("status")) return send(input);
+    return Response.json({success:true,obj:[{id:12,port:443,protocol:"vless",nodeId:8,enable:true}]});
+  };
+  const c=new XuiClient(base,"test",transport,{protocol:"VLESS",vlessBase:"https://sub.invalid/sub/"});
+  await expect(c.ensureVless({panelGuid:guid,deviceId:5,inboundId:12},key)).rejects.toThrow("XUI_TARGET");
+  expect(calls).toEqual(["server/status","inbounds/list"]);
+});
 const key = "ab".repeat(32);
 const encryptionKey = "cd".repeat(32);
 const privateKey = Buffer.alloc(32,1).toString("base64");
@@ -77,7 +88,7 @@ DisableCookies = on
 PublicKey = ${privateKey}
 Endpoint = example.org:443
 AllowedIPs = 0.0.0.0/0`;
-for (const protocol of ["CSQTT","AWG3.1"] as const) {
+for (const protocol of ["CSQTT","AWG3.1","AWG3.0","VLESS"] as const) {
  it(`issues only verified ${protocol} and confirms deletion`,async()=>{
   const inboundId = protocol === "CSQTT" ? 1 : 2;
   const target = {panelGuid:guid,deviceId:5,inboundId};
@@ -89,21 +100,25 @@ for (const protocol of ["CSQTT","AWG3.1"] as const) {
     if (path === "clients/add") added = true;
     if (path === "clients/bulkDel") added = false;
     if (path === "clients/list") return Response.json({success:true,obj:added ? [{...identity,uuid:identity.id,inboundIds:[inboundId],privateKey}] : []});
-    if (path === "inbounds/list") return Response.json({success:true,obj:rows.map(r=>({...r,settings:{awgVersion:"3.1"}}))});
+    if (path === "inbounds/list") return Response.json({success:true,obj:rows.map(r=>({...r,protocol:protocol==="VLESS"?"vless":r.protocol,settings:{awgVersion:protocol==="AWG3.0"?"3":"3.1"}}))});
     if (path === "https://member.invalid/api/clients") {
       expect(new Headers(init?.headers).get("x-api-key")).toBe("test-key");
       return Response.json(added ? [{name:identity.email,active:verified,link,password:"personal"}] : []);
     }
-    if (String(input).startsWith("https://sub.invalid/")) return new Response(verified ? conf : conf.replace("PrivateKey = ","PrivateKey = wrong"));
+    if (String(input).startsWith("https://sub.invalid/")) {
+      if(protocol==="VLESS") return new Response(Buffer.from(`vless://${verified?identity.id:"wrong"}@example.org:443`).toString("base64"));
+      const body=protocol==="AWG3.0"?conf.replace("RandomTrailers = on\nDisableCookies = on\n",""):conf;
+      return new Response(verified ? body : body.replace("PrivateKey = ","PrivateKey = wrong"));
+    }
     return send(input);
   };
-  const client = new XuiClient(base,"test",transport,{protocol,memberBase:"https://member.invalid/",memberKey:"test-key"});
+  const client = new XuiClient(base,"test",transport,{protocol,vlessBase:"https://sub.invalid/sub/",memberBase:"https://member.invalid/",memberKey:"test-key"});
   const binding = {base:"https://sub.invalid/awg/",encryptionKey,userId:2,backendId:3,deviceId:5,assignmentId:4,version:0,externalResourceId:identity.email};
   await client.ensureVless(target,key);
   await expect(client.sealSubscription(target,key,binding,transport)).rejects.toThrow("XUI_SUB_UNVERIFIED");
   verified = true;
   const sealed = await client.sealSubscription(target,key,binding,transport);
-  expect(sealed).toMatch(/^lx1[.]/);
+  expect(sealed).toMatch(protocol==="VLESS" ? /^v2[.]/ : /^lx1[.]/);
   expect(sealed).not.toContain(privateKey);
   await client.deleteClient(target,key,identity.email);
   expect(added).toBe(false);

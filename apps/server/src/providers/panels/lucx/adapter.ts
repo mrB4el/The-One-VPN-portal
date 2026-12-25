@@ -5,11 +5,11 @@ import type { SubscriptionBinding } from "../3xui/subscription.js";
 import type { vlessIdentity } from "../xui-identity.js";
 
 export const release = "3.12.0-lucx.431";
-export const protocols = z.enum(["CSQTT", "AWG3.1"]);
+export const protocols = z.enum(["CSQTT", "AWG3.1", "AWG3.0", "VLESS"]);
 export type Protocol = z.infer<typeof protocols>;
-export type Options = {protocol?:Protocol; memberBase?:string; memberKey?:string};
+export type Options = {protocol?:Protocol; vlessBase?:string; memberBase?:string; memberKey?:string};
 export function mode(policy: Options, profile: Options): Options {
-  return {protocol:policy.protocol, memberBase:profile.memberBase, memberKey:profile.memberKey};
+  return {protocol:policy.protocol, vlessBase:profile.vlessBase, memberBase:profile.memberBase, memberKey:profile.memberKey};
 }
 const invalid = () => new ApiError("BACKEND_UNAVAILABLE", "XUI_SUB_UNVERIFIED", 502, true);
 const clients = z.object({success:z.literal(true),obj:z.array(z.object({
@@ -61,7 +61,7 @@ export async function member(opts:Options,send:typeof fetch,email:string) {
     return row.link;
   } catch { throw invalid(); }
 }
-export async function awg(send:typeof fetch,base:string,subId:string,id:number,secret?:string|null) {
+export async function awg(send:typeof fetch,base:string,subId:string,id:number,secret?:string|null,version:"AWG3.0"|"AWG3.1"="AWG3.1") {
   try {
     if (!secret || !/^[A-Za-z0-9+/]{43}=$/.test(secret) || !base.startsWith("https://")) throw invalid();
     const text=await read(send,base+subId+"?inboundId="+id);
@@ -81,7 +81,7 @@ export async function awg(send:typeof fetch,base:string,subId:string,id:number,s
     if (fields.get("Interface.PrivateKey")!==secret || !fields.has("Interface.Address") ||
         !fields.has("Peer.Endpoint") || !fields.has("Peer.AllowedIPs") || !fields.has("Peer.PublicKey") ||
         !fields.has("Interface.HeaderProtectionKey") ||
-        !(fields.get("Interface.RandomTrailers")==="on" || fields.get("Interface.DisableCookies")==="on")) throw invalid();
+        (version==="AWG3.1") !== (fields.get("Interface.RandomTrailers")==="on" || fields.get("Interface.DisableCookies")==="on")) throw invalid();
     return text;
   } catch { throw invalid(); }
 }

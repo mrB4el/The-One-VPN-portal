@@ -67,7 +67,7 @@ export async function refreshTokens(db: PrismaClient, config: AppConfig) {
 }
 
 export async function saveToken(db: PrismaClient, config: AppConfig, target: Profile,
-  token: string, previous: string | null, actor: number) {
+  token: string, previous: string | null, actor: number, services=false) {
   const revision = randomUUID();
   const { key, aad } = binding(config, target, revision);
   const iv = randomBytes(12);
@@ -95,9 +95,20 @@ export async function saveToken(db: PrismaClient, config: AppConfig, target: Pro
     }
     const row = await tx.xuiToken.findUnique({ where: { id }, select: { revision: true } });
     if ((row?.revision ?? null) !== previous) throw new ApiError("CONFLICT", "Profile changed", 409);
+    if (services) {
+      if (!row || !target.portal) throw new ApiError("CONFLICT","Profile changed",409);
+      const stored = await tx.xuiToken.findUniqueOrThrow({where:{id:"@"+id}});
+      const old = decodeProfile(config.subscriptionKeyHex!,stored);
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`xui:${id}`}))`;
+      if (((old.memberBase && old.memberBase!==target.memberBase) || (old.vlessBase && old.vlessBase!==target.vlessBase)) &&
+          await tx.backend.count({where:{credentialsRef:`xui:${id}`}}))
+        throw new ApiError("CONFLICT","Assigned endpoint cannot change",409);
+      const encoded=encodeProfile(config.subscriptionKeyHex!,target,randomUUID());
+      await tx.xuiToken.update({where:{id:stored.id},data:{revision:encoded.revision,secret:encoded.secret}});
+    }
     if (row) await tx.xuiToken.update({ where: { id }, data: { revision, secret } });
     else await tx.xuiToken.create({ data: { id, revision, secret } });
-    await recordAudit(tx, { actorType: "admin", actorId: String(actor), action: "xui.token",
+    await recordAudit(tx, { actorType: "admin", actorId: String(actor), action: services ? "xui.profile.services" : "xui.token",
       targetType: "profile", targetId: id, success: true, metadata: { revision, rotated: !!row } });
   });
   // The write and audit are durable. Never encourage another rotation on a read outage.

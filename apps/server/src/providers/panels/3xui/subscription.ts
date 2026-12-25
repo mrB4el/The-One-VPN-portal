@@ -31,7 +31,7 @@ export async function storeVlessSubscription(
 ) {
   const binding = { ...input };
   const { userId, deviceId, backendId, assignmentId, version, externalResourceId } = binding;
-  if (protocol) lucx.open(key,binding,protocol,value);
+  if (protocol && protocol!=="VLESS") lucx.open(key,binding,protocol,value);
   else decryptSubscription(key, value, vlessAad(binding));
   await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "BackendUser" WHERE id=${assignmentId} AND "userId"=${userId} FOR UPDATE`;

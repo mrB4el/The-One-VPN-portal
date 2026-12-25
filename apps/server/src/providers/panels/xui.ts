@@ -31,6 +31,7 @@ const clientInventory = ack.extend({ obj: z.array(inbound.extend({
 })) });
 // LucX auxiliary listeners are inventory only, never provisioning targets.
 const lucxInbound = inbound.extend({
+  remark: z.string().trim().max(80).regex(/^[\p{L}\p{N} _().-]+$/u).optional().catch(undefined),
   protocol: inbound.shape.protocol.or(z.enum(["cover", "tproxy", "gateway"])),
 });
 function inventoryRow(version: string) {
@@ -164,7 +165,7 @@ export class XuiClient {
     if (!list.success) throw failure("XUI_RESPONSE");
     const matches = list.data.obj.filter(row => row.id === inboundId);
     const row = matches[0];
-    if (matches.length !== 1 || !row || row.nodeId !== null || row.protocol !== (this.variant.protocol === "CSQTT" ? "csqtt" : this.variant.protocol ? "awg" : "vless")) throw failure("XUI_TARGET");
+    if (matches.length !== 1 || !row || row.nodeId !== null || row.protocol !== (this.variant.protocol === "CSQTT" ? "csqtt" : this.variant.protocol && this.variant.protocol!=="VLESS" ? "awg" : "vless")) throw failure("XUI_TARGET");
     // Online is panel-wide. Intersect locally; never return client identifiers.
     let online: number | null = null;
     if (row.clientStats) {
@@ -187,16 +188,17 @@ export class XuiClient {
     const data = await this.request("inbounds/list");
     const parsed = inventoryEnvelope(status.panelVersion).safeParse(data);
     if (!parsed.success) throw failure("XUI_RESPONSE");
-    const rows = parsed.data.obj;
+    const rows: XuiInbound[] = parsed.data.obj;
     if (new Set(rows.map(row => row.id)).size !== rows.length) throw failure("XUI_RESPONSE");
     const awg31 = status.panelVersion === lucx.release ? this.awgIds(data) : [];
-    return { version: status.panelVersion, rows, ...(awg31.length ? {awg31} : {}) };
+    const awg30 = status.panelVersion === lucx.release ? this.awgIds(data,"3") : [];
+    return { version: status.panelVersion, rows, ...(awg30.length ? {awg30} : {}), ...(awg31.length ? {awg31} : {}) };
   }
 
-  private awgIds(data:unknown) {
+  private awgIds(data:unknown, version="3.1") {
     const list = z.object({obj:z.array(z.object({id:z.number(),protocol:z.string(),
       settings:z.object({awgVersion:z.string().optional()}).nullish()}))}).safeParse(data);
-    return list.data?.obj.filter(r=>r.protocol==="awg" && r.settings?.awgVersion==="3.1").map(r=>r.id) ?? [];
+    return list.data?.obj.filter(r=>r.protocol==="awg" && r.settings?.awgVersion===version).map(r=>r.id) ?? [];
   }
 
   private async lucxState(target:VlessAssignment, client:ReturnType<typeof vlessIdentity>, signal?:AbortSignal, cleanup=false) {
@@ -208,7 +210,8 @@ export class XuiClient {
     const row=matches?.[0];
     if (!row || matches?.length!==1 || row.nodeId!==null || (!cleanup && (!row.enable || !row.port)) ||
         (this.variant.protocol==="CSQTT" ? row.protocol!=="csqtt" :
-          row.protocol!=="awg" || (!cleanup && !this.awgIds(data).includes(row.id)))) throw failure("XUI_TARGET");
+          this.variant.protocol==="VLESS" ? row.protocol!=="vless" || (!cleanup && !this.variant.vlessBase) :
+          row.protocol!=="awg" || (!cleanup && !this.awgIds(data,this.variant.protocol==="AWG3.0"?"3":"3.1").includes(row.id)))) throw failure("XUI_TARGET");
     return lucx.owned(await this.request("clients/list",undefined,signal),row.id,client);
   }
 
@@ -252,8 +255,14 @@ export class XuiClient {
       if (binding.externalResourceId!==client.email || binding.deviceId!==target.deviceId) throw failure("XUI_CONFLICT");
       const before=await this.lucxState(target,client);
       if (!before?.enable) throw failure("XUI_UNCONFIRMED");
+      if (p==="VLESS") {
+        if (!this.variant.vlessBase) throw failure("XUI_TARGET");
+        const sealed=await fetchAndSeal({...binding,base:this.variant.vlessBase},client,fetchLink);
+        if (!(await this.lucxState(target,client))?.enable) throw failure("XUI_UNCONFIRMED",true);
+        return sealed;
+      }
       const value=p==="CSQTT" ? await lucx.member(this.variant,this.send,client.email) :
-        await lucx.awg(fetchLink,binding.base,client.subId,target.inboundId,before.privateKey);
+        await lucx.awg(fetchLink,binding.base,client.subId,target.inboundId,before.privateKey,p);
       const after=await this.lucxState(target,client);
       if (!value || !after?.enable || after.privateKey!==before.privateKey) throw failure("XUI_SUB_UNVERIFIED",true);
       return lucx.seal(binding.encryptionKey,binding,p,value);

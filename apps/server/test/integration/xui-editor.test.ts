@@ -141,6 +141,9 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
       {panelGuid:"dbee1858-31f1-450e-b7f7-75c4d2ec3abb",panelVersion:"3.12.0-lucx.431"} : [
       {id:1,port:443,enable:true,protocol:"awg",settings:{awgVersion:"3.1"}},
       {id:2,port:444,enable:true,protocol:"awg",settings:{awgVersion:"3"}},
+      {id:4,port:446,enable:true,protocol:"vless",remark:"office"},
+      {id:5,port:447,enable:true,protocol:"vless",nodeId:33,remark:"remote"},
+      {id:6,port:448,enable:false,protocol:"gateway"},
       {id:3,port:445,enable:true,protocol:"csqtt",settings:{password:"hidden"}}]});
     if (String(url)==="https://members.invalid/api/clients") return Response.json([]);
     const row = { id: 9, port: 443, enable: true, protocol: "vless", settings: "sensitive" };
@@ -240,9 +243,20 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
     const luc = {...payload,id:"luc_test",base:"https://luc.invalid/",subBase:"https://links.invalid/awg/",
       memberBase:"https://members.invalid/",memberKey:randomBytes(20).toString("hex")};
     try {
-      expect((await app.inject({...add,payload:luc})).statusCode).toBe(201);
+      const createdLuc=await app.inject({...add,payload:{...luc,memberBase:undefined,memberKey:undefined}});
+      expect(createdLuc.statusCode).toBe(201);
+      const first=(await app.inject({...post,payload:{profile:luc.id}})).json();
+      expect(first.inventory).toHaveLength(6);
+      expect(first.inventory).toEqual(expect.arrayContaining([
+        expect.objectContaining({id:3,reason:"member"}),expect.objectContaining({id:4,reason:"subscription",remark:"office"}),
+        expect.objectContaining({id:5,reason:"remote"}),expect.objectContaining({id:6,reason:"disabled"})]));
+      const edit={...post,url:"/api/admin/xui/services",payload:{profile:luc.id,revision:createdLuc.json().revision,
+        memberBase:luc.memberBase,memberKey:luc.memberKey,vlessBase:"https://links.invalid/sub/"}};
+      expect((await app.inject({...edit,payload:{...edit.payload,memberKey:undefined}})).statusCode).toBe(400);
+      expect((await app.inject(edit)).statusCode).toBe(200);
+      expect((await app.inject(edit)).statusCode).toBe(409);
       const report=await app.inject({...post,payload:{profile:luc.id}});
-      expect(report.json().inbounds).toEqual([{id:1,port:443,protocol:"AWG3.1"},{id:3,port:445,protocol:"CSQTT"}]);
+      expect(report.json().inbounds).toEqual([{id:1,port:443,protocol:"AWG3.1"},{id:2,port:444,protocol:"AWG3.0"},{id:4,port:446,protocol:"VLESS"},{id:3,port:445,protocol:"CSQTT"}]);
       expect(report.body).not.toContain(luc.memberKey);
       expect(report.body).not.toContain("hidden");
     } finally { await db.xuiToken.deleteMany({where:{id:{in:["luc_test","@luc_test"]}}}); }

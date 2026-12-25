@@ -15,7 +15,7 @@ type Panel = Group & {
   id?: number;
   revision?: string;
 };
-type Target = { id: string; revision: string | null; unavailable?: boolean };
+type Target = { id: string; revision: string | null; editable?: boolean; unavailable?: boolean };
 type Catalog = { canRegister?: boolean; panels: Panel[]; profiles: string[]; groups: Group[]; targets?: Target[] };
 const endpoint = "/api/admin/xui";
 const load = () => request(endpoint) as Promise<Catalog>;
@@ -64,9 +64,12 @@ function Editor({
   const [connecting, connect] = useState<string>();
   const [busy, lock] = useState(false);
   const [message, notify] = useState("");
-  type Report = { version: string; total: number; inbounds: { id: number; port: number; protocol?: string }[]; revocationIsolation?: boolean; mcpEnabled?: boolean };
+  const [services,setServices]=useState<string>();
+  type Listener = { id:number; port:number; protocol?:string; remark?:string; reason?:"remote"|"unsupported"|"member"|"subscription"|"disabled" };
+  type Report = { inventory?: Listener[]; version: string; total: number; inbounds: { id: number; port: number; protocol?: string }[]; revocationIsolation?: boolean; mcpEnabled?: boolean };
   const [report, list] = useState<Report>();
   const ports = report?.inbounds;
+  const listeners: Listener[] = report?.inventory ?? ports ?? [];
   function edit(p: Panel) {
     rename(undefined);
     set({ ...p, accessGroups: p.accessGroups ?? [{ provider: p.provider, group: p.group }] });
@@ -184,9 +187,30 @@ function Editor({
           <button type="submit" className="btn primary" disabled={busy}>{t("x_verifySave")}</button>
           <button type="button" className="btn" disabled={busy} onClick={() => add(false)}>{t("x_cancelName")}</button>
         </form>)}
-      {targets.map(({ id, revision, unavailable }) => (
+      {targets.map(({ id, revision, unavailable, editable }) => (
         <div className="toolbar panel-row" key={id}>
           <strong>{id}</strong>
+          {editable && revision && !unavailable && <button type="button" className="btn" disabled={busy}
+            onClick={()=>{connect(undefined);setServices(services===id ? undefined:id);}}>{t("x_services")}</button>}
+          {editable && services===id && revision && !unavailable && <form className="query" autoComplete="off" onSubmit={event=>{
+            event.preventDefault();
+            if(busy) return;
+            const form=event.currentTarget;
+            const fields=Object.fromEntries([...new FormData(form)].filter(([,v])=>v!==""));
+            form.reset();
+            void run(async()=>{
+              const result=await post("/services",{profile:id,revision,...fields}) as {activationPending?:boolean};
+              list(undefined);setServices(undefined);
+              if(result.activationPending) notify(t("x_activationPending"));
+              else onRegistered(id);
+            });
+          }}>
+            <p>{t("x_serviceHint")}</p>
+            <label>{t("x_memberBase")}<input type="url" name="memberBase" disabled={busy} maxLength={512}/></label>
+            <label>{t("x_memberKey")}<input type="password" name="memberKey" autoComplete="new-password" disabled={busy} maxLength={256}/></label>
+            <label>{t("x_vlessBase")}<input type="url" name="vlessBase" disabled={busy} maxLength={512}/></label>
+            <button className="btn primary" disabled={busy}>{t("x_verifySave")}</button>
+          </form>}
           {unavailable ? <span role="alert">{t("x_tokenUnavailable")}</span> : connecting !== id ? (
             <button type="button" className="btn" disabled={busy} onClick={() => { notify(""); connect(id); }}>
               {t(revision ? "x_rotateToken" : "x_connect")}
@@ -343,7 +367,7 @@ function Editor({
           {report?.version === "3.13.0" && (
             <p role="status">{t(report.mcpEnabled === undefined ? "x_mcpUnknown" : report.mcpEnabled ? "x_mcpOn" : "x_mcpOff")}</p>
           )}
-          {report && report.revocationIsolation === undefined && (
+          {report && !report.inventory && report.revocationIsolation === undefined && (
             <p role="status">{t("x_revocationUnknown")}</p>
           )}
           {report && report.revocationIsolation === false && (
@@ -352,22 +376,23 @@ function Editor({
           {report && report.revocationIsolation === true && (
             <p role="status">{t(report.version === "3.12.0" ? "x_revocationIsolated" : "x_noRestart")}</p>
           )}
+          {report?.inventory && !ports?.length && <p role="status">{t("x_none")}</p>}
           {missing && !draft.inboundId && <p role="alert">{previous.protocol ?? "VLESS"} #{previous.inboundId} {t("x_missing")}</p>}
           {ports &&
-            (ports.length ? (
+            (listeners.length ? (
               <label>
                 Inbound
                 <select
                   value={draft.inboundId}
                   disabled={busy}
                   onChange={(e) =>
-                    set({ ...draft, inboundId: Number(e.target.value) })
+                    set({ ...draft, inboundId: Number(e.target.value), protocol: ports.find(r=>r.id===Number(e.target.value))?.protocol })
                   }
                 >
                   {!draft.inboundId && <option value={0} disabled>{t("x_choose")}</option>}
-                  {ports.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.protocol ?? "VLESS"} #{r.id} · {r.port}
+                  {listeners.map((r) => (
+                                      <option key={r.id} value={r.id} disabled={!!r.reason}>
+                                        {r.remark ? `${r.remark} · ` : ""}{r.protocol ?? "VLESS"} #{r.id} · {r.port}{r.reason ? ` — ${t(`x_reason_${r.reason}` as const)}` : ""}
                     </option>
                   ))}
                 </select>

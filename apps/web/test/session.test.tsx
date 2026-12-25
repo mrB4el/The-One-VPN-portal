@@ -548,6 +548,31 @@ it.each([[true, "MCP is enabled"], [false, "MCP is disabled"], [undefined, "MCP 
   expect(host.textContent).toContain("No global restart");
 });
 
+it("edits LucX services without resending the panel token", async () => {
+  vi.spyOn(navigator,"language","get").mockReturnValue("en");
+  document.body.append(host);
+  const writes:unknown[]=[];
+  vi.stubGlobal("fetch",async(url:string,init:RequestInit)=>{
+    if(url.endsWith("/xui/services")) {
+      writes.push(JSON.parse(String(init.body)));
+      return Response.json({revision:"new"});
+    }
+    return Response.json({panels:[],users:[],total:0,profiles:["office"],groups:[],
+      targets:[{id:"office",revision:"old",editable:true}]});
+  });
+  await act(async()=>root.render(<Shell area="admin" brand={defaultBrand} signOut={async()=>{}}>
+    <AdminPage manage onSignOut={async()=>{}} /></Shell>));
+  await click("VPN panels");
+  await click("LucX services");
+  const key=host.querySelector<HTMLInputElement>('input[name="memberKey"]')!;
+  const form=key.form!;
+  key.value="test-only";
+  (form.elements.namedItem("memberBase") as HTMLInputElement).value="https://members.invalid/";
+  await act(async()=>form.requestSubmit());
+  expect(writes).toEqual([{profile:"office",revision:"old",memberBase:"https://members.invalid/",memberKey:"test-only"}]);
+  expect(key.value).toBe("");
+});
+
 it("registers another panel through a write-only profile form", async () => {
   vi.spyOn(navigator, "language", "get").mockReturnValue("en");
   document.body.append(host);
@@ -658,7 +683,8 @@ it("lets only an administrator probe a registered 3X-UI profile", async () => {
   vi.stubGlobal("fetch", async (url: string) =>
     Response.json(
       url.endsWith("/probe")
-        ? { inbounds: [{ id: 9, port: 443 }] }
+        ? { version:"3.12.0-lucx.431", total:2, inbounds: [{ id: 9, port: 443, protocol:"VLESS" }],
+            inventory:[{id:9,port:443,protocol:"VLESS",remark:"Local"},{id:10,port:445,protocol:"VLESS",remark:"Branch",reason:"remote"}] }
         : url.endsWith("/xui")
           ? {
               panels: [],
@@ -686,6 +712,9 @@ it("lets only an administrator probe a registered 3X-UI profile", async () => {
   expect(host.textContent).toContain("office");
   await click("Check connection");
   expect(host.textContent).toContain("VLESS #9");
+  expect(host.textContent).toContain("Branch");
+  expect(host.textContent).not.toContain("admin-scope token");
+  expect(host.querySelector<HTMLOptionElement>('option[value="10"]')?.disabled).toBe(true);
 });
 
 import { Devices } from "../src/features/Devices";
