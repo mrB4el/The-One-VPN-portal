@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
 import { XuiClient } from "../../src/providers/panels/xui.js";
+import { member } from "../../src/providers/panels/lucx/adapter.js";
+import { vlessIdentity } from "../../src/providers/panels/xui-identity.js";
 const version = "3.12.0-lucx.431";
 const base = "https://panel.invalid/";
 const guid = crypto.randomUUID();
@@ -10,7 +12,41 @@ it("discovers LucX without exposing settings",async()=>{
   expect(inventory.rows.map(r=>r.protocol)).toEqual(["csqtt","awg"]);
   expect(inventory.rows[0]).not.toHaveProperty("settings");
 });
-import { vlessIdentity } from "../../src/providers/panels/xui-identity.js";
+const memberOptions = {memberBase:"https://member.invalid/",memberKey:"test-key"};
+const memberRow = {
+  name:"portal-user",
+  active:true,
+  link:"csqtt://" + "x".repeat(90),
+  password:"personal",
+};
+it("rejects ambiguous or shared CSQTT member credentials",async()=>{
+  for (const rows of [
+    [memberRow, {...memberRow}],
+    [memberRow, {...memberRow,name:"other-user"}],
+    [memberRow, {...memberRow,name:"other-user",link:"csqtt://" + "y".repeat(90)}],
+  ]) {
+    const send: typeof fetch = async () => Response.json(rows);
+    await expect(member(memberOptions,send,"portal-user")).rejects.toThrow("XUI_SUB_UNVERIFIED");
+  }
+});
+it("rejects inactive and malformed CSQTT member links",async()=>{
+  for (const row of [
+    {...memberRow,active:false},
+    {...memberRow,link:"https://shared.invalid/subscription"},
+    {...memberRow,password:""},
+  ]) {
+    const send: typeof fetch = async () => Response.json([row]);
+    await expect(member(memberOptions,send,"portal-user")).rejects.toThrow("XUI_SUB_UNVERIFIED");
+  }
+});
+it("returns an active personal CSQTT member link",async()=>{
+  const send: typeof fetch = async (input,init) => {
+    expect(String(input)).toBe("https://member.invalid/api/clients");
+    expect(new Headers(init?.headers).get("x-api-key")).toBe("test-key");
+    return Response.json([memberRow]);
+  };
+  await expect(member(memberOptions,send,"portal-user")).resolves.toBe(memberRow.link);
+});
 const key = "ab".repeat(32);
 const encryptionKey = "cd".repeat(32);
 const privateKey = Buffer.alloc(32,1).toString("base64");
