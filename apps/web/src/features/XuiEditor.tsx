@@ -3,6 +3,16 @@ import { ApiClientError, request } from "../api";
 import { useUI } from "../ui";
 import { useResource } from "./useResource";
 
+function profileFields(form:HTMLFormElement) {
+  const fields:Record<string,FormDataEntryValue|boolean>=Object.fromEntries([...new FormData(form)].filter(([,v])=>v!==""));
+  if(fields.autoMember) {
+    fields.autoMember=true;
+    delete fields.memberBase;
+    delete fields.memberKey;
+  }
+  return fields;
+}
+
 type Group = { provider: string; group: string };
 type Panel = Group & {
   accessGroups?: Group[];
@@ -155,10 +165,10 @@ function Editor({
           event.preventDefault();
           if (busy) return;
           const form = event.currentTarget;
-          const raw = Object.fromEntries(new FormData(form));
-          const data = Object.fromEntries(Object.entries(raw).filter(([,v])=>v!==""));
+          const data = profileFields(form);
           const token = form.elements.namedItem("token") as HTMLInputElement;
           token.value = "";
+          (form.elements.namedItem("memberKey") as HTMLInputElement).value="";
           void run(async () => {
             const result = await post("/profiles", data) as { id: string; activationPending?: boolean };
             if (result.activationPending || result.id !== data.id) {
@@ -178,6 +188,7 @@ function Editor({
             maxLength={512} placeholder="https://panel.example.org/prefix/" spellCheck={false} /></label>
           <label>{t("x_linksBase")}<input name="subBase" type="url" required disabled={busy}
             maxLength={1800} placeholder="https://vpn.example.org/sub/" spellCheck={false} /></label>
+          <label><input type="checkbox" name="autoMember" disabled={busy}/>{t("x_autoMember")}</label>
           <label>{t("x_memberBase")}<input name="memberBase" type="url" disabled={busy}
             maxLength={512} placeholder="https://vpn.example.org/" spellCheck={false} /></label>
           <label>{t("x_memberKey")}<input name="memberKey" type="password" disabled={busy}
@@ -196,7 +207,7 @@ function Editor({
             event.preventDefault();
             if(busy) return;
             const form=event.currentTarget;
-            const fields=Object.fromEntries([...new FormData(form)].filter(([,v])=>v!==""));
+            const fields=profileFields(form);
             form.reset();
             void run(async()=>{
               const result=await post("/services",{profile:id,revision,...fields}) as {activationPending?:boolean};
@@ -206,7 +217,8 @@ function Editor({
             });
           }}>
             <p>{t("x_serviceHint")}</p>
-            <label>{t("x_memberBase")}<input type="url" name="memberBase" disabled={busy} maxLength={512}/></label>
+            <label><input type="checkbox" name="autoMember" disabled={busy}/>{t("x_autoMember")}</label>
+          <label>{t("x_memberBase")}<input type="url" name="memberBase" disabled={busy} maxLength={512}/></label>
             <label>{t("x_memberKey")}<input type="password" name="memberKey" autoComplete="new-password" disabled={busy} maxLength={256}/></label>
             <label>{t("x_vlessBase")}<input type="url" name="vlessBase" disabled={busy} maxLength={512}/></label>
             <button className="btn primary" disabled={busy}>{t("x_verifySave")}</button>
@@ -307,6 +319,7 @@ function Editor({
         >
           <h3>{t("x_configurePanel")}</h3>
           <p className="muted">{t("x_configureHint")}</p>
+          {!draft.id && <p className="notice">{t("x_autoIssue")}</p>}
           {groups.length > 0 && <label>
             {t("x_name")}
             <input

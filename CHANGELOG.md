@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-25
+
+Upgrade all three images together (`IMAGE_TAG=1.10.0`). No schema migration from 1.9.1.
+
+### Added
+- Creating an enabled managed panel now queues one initial device per eligible existing employee through the worker. Check selected groups before enabling. Existing panels are not backfilled.
+- Optional automatic LucX CSQTT key lookup via a protected same-origin read-only proxy. Configure the proxy separately; manual settings remain supported.
+
 ## [1.9.1] - 2026-12-25
 
 Upgrade all three images together (`IMAGE_TAG=1.9.1`). No schema migration from 1.9.0.

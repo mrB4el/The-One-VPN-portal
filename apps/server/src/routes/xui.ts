@@ -17,7 +17,7 @@ import { XuiClient } from "../providers/panels/xui.js";
 import { recordAudit } from "../services/audit.js";
 import { refreshTokens, saveToken } from "../services/xui-tokens.js";
 
-import { member, release } from "../providers/panels/lucx/adapter.js";
+import { release } from "../providers/panels/lucx/adapter.js";
 
 const input = settings
   .extend({
@@ -51,21 +51,23 @@ export function xuiRoutes(
     config: { rateLimit: { max: config.rateLimitStrictMax } },
   };
   async function probe(p: Profile) {
-    const client = new XuiClient(p.base, p.token, xuiFetch ?? (p.portal ? publicFetch : fetch));
+    const client = new XuiClient(p.base, p.token, xuiFetch ?? (p.portal ? publicFetch : fetch),{autoMember:p.autoMember,memberBase:p.memberBase,memberKey:p.memberKey});
     const { version, rows, awg31, awg30 } = await client.inventory(p.guid);
     if (version===release) {
-      if (p.memberBase) await member(p,xuiFetch ?? publicFetch,"portal-probe-"+randomUUID());
+      const local=rows.find(r=>r.protocol==="csqtt" && r.nodeId===null && r.enable && r.port>0);
+      if(p.autoMember && !local) throw invalid();
+      if(p.memberBase || p.autoMember) await client.checkMember(p.guid,local?.id ?? 0,"portal-probe-"+randomUUID());
       const inventory=rows.map(({id,port,protocol,remark,enable,nodeId})=>{
         const kind=protocol==="awg" ? (awg31?.includes(id)?"AWG3.1":awg30?.includes(id)?"AWG3.0":undefined) :
           protocol==="vless" ? "VLESS" : protocol==="csqtt" ? "CSQTT" : undefined;
         const reason=!enable ? "disabled" : nodeId!==null ? "remote" : !port || !kind ? "unsupported" :
-          kind==="CSQTT" && !p.memberBase ? "member" : kind==="VLESS" && !p.vlessBase ? "subscription" : undefined;
+          kind==="CSQTT" && !p.memberBase && !p.autoMember ? "member" : kind==="VLESS" && !p.vlessBase ? "subscription" : undefined;
         return {id,port,protocol:kind ?? protocol,remark,reason};
       });
       const inbounds=inventory.filter(r=>!r.reason).map(({id,port,protocol})=>({id,port,protocol}));
       return {version,total:rows.length,inbounds,inventory};
     }
-    if (p.memberBase) throw invalid();
+    if (p.memberBase || p.autoMember) throw invalid();
     const inbounds = rows
       .filter(
         (r) =>
@@ -84,7 +86,7 @@ export function xuiRoutes(
     const panels = rows.flatMap(({ id, name, enabled, capabilitiesJson }) => {
       const m = managed.safeParse(capabilitiesJson);
       if (!m.success) return [];
-      const { guid, editorRevision, ...policy } = m.data;
+      const { guid, editorRevision, backfill, ...policy } = m.data;
       return [{ id, name, enabled, ...policy, revision: editorRevision ?? policy.revision }];
     });
     const targets = await refreshTokens(db, config);
@@ -94,12 +96,12 @@ export function xuiRoutes(
   app.post("/api/admin/xui/profiles", write, async (req,reply) => {
     const parsed = registration.safeParse(req.body);
     if (!config.xuiPortal || !config.subscriptionKeyHex || !parsed.success) throw invalid();
-    const {id, base, subBase, token, memberBase, memberKey} = parsed.data;
+    const {id, base, subBase, token, memberBase, memberKey, autoMember} = parsed.data;
     const catalog = await refreshTokens(db,config);
     if (catalog.some(t=>t.id===id) || profiles.some(t=>t.id===id)) throw conflict();
     const guid = await new XuiClient(base, token, xuiFetch ?? publicFetch).discoverGuid();
     const target: Profile = {id, base, subBase, guid, key:randomBytes(32).toString("hex"),
-      managedToken:true, portal:true, token, memberBase, memberKey};
+      managedToken:true, portal:true, token, memberBase, memberKey, autoMember};
     await probe(target);
     const saved = await saveToken(db,config,target,token,null,req.user!.id);
     return reply.code(201).send({id,...saved});
@@ -113,6 +115,8 @@ export function xuiRoutes(
     if (!target || !current || current.unavailable || current.revision!==revision) throw conflict();
     if (changes.memberKey===target.token || (changes.memberBase && changes.memberBase!==target.memberBase && changes.memberKey===target.memberKey)) throw invalid();
     const next={...target,...changes};
+    if(changes.autoMember){delete next.memberBase;delete next.memberKey;}
+    if(changes.memberBase) delete next.autoMember;
     if ((await probe(next)).version!==release) throw invalid();
     return saveToken(db,config,next,target.token,revision,req.user!.id,true);
   });
@@ -230,7 +234,11 @@ export function xuiRoutes(
             })
         )
           throw conflict();
+        // Bound this one-time rollout to accounts already present at creation.
+        const last = !old && enabled ? await tx.user.findFirst({orderBy:{id:"desc"},select:{id:true}}) : null;
+        const backfill = last ? {through:last.id,after:0} : prior?.backfill;
         const capabilitiesJson = {
+          ...(backfill ? {backfill} : {}),
           ...policy,
           provider: selectedGroups[0]!.provider,
           group: selectedGroups[0]!.group,

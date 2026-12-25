@@ -564,6 +564,8 @@ it("edits LucX services without resending the panel token", async () => {
     <AdminPage manage onSignOut={async()=>{}} /></Shell>));
   await click("VPN panels");
   await click("LucX services");
+  const automatic=host.querySelector<HTMLInputElement>('input[name="autoMember"]')!;
+  expect(automatic?.type).toBe("checkbox");
   const key=host.querySelector<HTMLInputElement>('input[name="memberKey"]')!;
   const form=key.form!;
   key.value="test-only";
@@ -571,6 +573,10 @@ it("edits LucX services without resending the panel token", async () => {
   await act(async()=>form.requestSubmit());
   expect(writes).toEqual([{profile:"office",revision:"old",memberBase:"https://members.invalid/",memberKey:"test-only"}]);
   expect(key.value).toBe("");
+  await click("LucX services");
+  const toggle=host.querySelector<HTMLInputElement>('input[name="autoMember"]')!;
+  await act(async()=>{toggle.click();toggle.form!.requestSubmit();});
+  expect(writes[1]).toEqual({profile:"office",revision:"old",autoMember:true});
 });
 
 it("registers another panel through a write-only profile form", async () => {

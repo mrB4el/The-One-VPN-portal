@@ -7,9 +7,9 @@ import type { vlessIdentity } from "../xui-identity.js";
 export const release = "3.12.0-lucx.431";
 export const protocols = z.enum(["CSQTT", "AWG3.1", "AWG3.0", "VLESS"]);
 export type Protocol = z.infer<typeof protocols>;
-export type Options = {protocol?:Protocol; vlessBase?:string; memberBase?:string; memberKey?:string};
+export type Options = {protocol?:Protocol; autoMember?:boolean; vlessBase?:string; memberBase?:string; memberKey?:string};
 export function mode(policy: Options, profile: Options): Options {
-  return {protocol:policy.protocol, vlessBase:profile.vlessBase, memberBase:profile.memberBase, memberKey:profile.memberKey};
+  return {protocol:policy.protocol, autoMember:profile.autoMember, vlessBase:profile.vlessBase, memberBase:profile.memberBase, memberKey:profile.memberKey};
 }
 const invalid = () => new ApiError("BACKEND_UNAVAILABLE", "XUI_SUB_UNVERIFIED", 502, true);
 const clients = z.object({success:z.literal(true),obj:z.array(z.object({
@@ -45,6 +45,23 @@ async function read(send:typeof fetch,url:string,key?:string) {
     chunks.push(value);
   }
   return new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks));
+}
+// Never use a caller-supplied destination for a panel-derived credential.
+export function autoEndpoint(panel:string) {
+  const url=new URL("/csqtt-member/",panel);
+  if(url.protocol!=="https:") throw invalid();
+  return url.href;
+}
+export function autoOptions(panel:string,data:unknown,inboundId:number):Options {
+  const list=z.object({success:z.literal(true),obj:z.array(z.object({
+    id:z.number(),protocol:z.string(),nodeId:z.number().nullish(),settings:z.unknown(),
+  }))}).safeParse(data);
+  const rows=list.data?.obj.filter(r=>r.id===inboundId || (r.protocol==="csqtt" && r.nodeId==null));
+  const row=rows?.[0];
+  if(rows?.length!==1 || !row || row.id!==inboundId || row.protocol!=="csqtt" || row.nodeId!=null) throw invalid();
+  const settings=z.object({webPass:z.string().regex(/^[!-~]{1,256}$/),password:z.string().optional()}).safeParse(row.settings);
+  if(!settings.success || settings.data.webPass===settings.data.password) throw invalid();
+  return {memberBase:autoEndpoint(panel),memberKey:settings.data.webPass};
 }
 const members=z.array(z.object({name:z.string(),active:z.boolean(),link:z.string(),password:z.string()}));
 // Do not consume the public subscription: it falls back to the shared inbound credential.

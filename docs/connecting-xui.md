@@ -52,13 +52,11 @@ worker after changing server configuration.
 2. Pick a **local enabled VLESS inbound**.
 3. Set the **provider/group** (the OIDC group allowed access), a **name** and the
    **device limit (1–20)**.
-4. **Save**. This enables synchronization — it does **not** issue VPN access (strict mode).
+4. **Save and enable** starts one-time provisioning. Profile registration alone does not grant access.
 
 ## 4. Grant access
 
-**Users → Details → Assign panel**, choose the panel/group and confirm. The user then
-reserves/requests a device under **Devices**; the worker creates/removes the client on
-the panel.
+On a new assignment the worker processes existing employees in batches of 16. Active or provisioning USER accounts eligible under any selected group receive one initial device within quota. Blocks and directory state are rechecked. No sign-in is required. Previously configured panels and cancelled devices are not backfilled. Later users still reserve their own device.
 
 ## 5. Worker
 
@@ -79,9 +77,10 @@ Deletion denies new connections and invalidates the subscription. With `restartX
 Support is pinned to `v3.12.0-lucx.431` (`3.12.0-lucx.431` in the panel status). The portal rejects other panel versions. LucX components and CSQTT are distributed under PolyForm Noncommercial 1.0.0 terms; confirm that your organisation has the required rights before production use.
 
 1. Install and pin LucX-UI `v3.12.0-lucx.431`, enable HTTPS, and create a dedicated admin token. Keep the panel behind its normal access controls.
-2. In **VPN panels → Add 3X-UI panel** use the panel base (without `/panel`), an HTTPS links base, and for CSQTT also the public CSQTT member API base and its API key. Register the same profile; Check connection lists enabled local `awg` inbounds whose `awgVersion` is `3.1` as **AWG3.1**, and enabled local `csqtt` inbounds as **CSQTT** when the member API is configured. Other AmneziaWG versions are not offered.
+2. Register the HTTPS panel base without `/panel` and the AWG links base. For local VLESS use the separate HTTPS subscription base in LucX services. AWG 3.0 and 3.1 are supported. Remote targets are read-only.
 3. For AWG3.1 set the links base to the LucX `/awg/` path (for example `https://vpn.example.org/awg/`). The portal downloads `<links_base><subId>?inboundId=<id>`, verifies the private key matches the device client, requires AWG 3.1 fields, and stores the verified `.conf` encrypted; the owner gets a downloadable config. For CSQTT the portal reads the member API list and requires exactly one active member matching the device email and a unique `csqtt://` link. The ordinary links subscription is never used for CSQTT. The CSQTT member API must be reachable over HTTPS from the portal; its client list uses the key in `x-api-key`.
-4. Assign the panel, reserve a device, and run the worker. CSQTT issuance may stay pending until LucX member synchronisation publishes the personal link; an unverifiable or shared link is never delivered. Group and block checks are re-evaluated on each retry. Removal confirms the client is absent from the panel client list (and, for CSQTT, that the member link is gone).
+4. For automatic CSQTT credentials install the [read-only proxy](../infra/lucx/csqtt-member.nginx.conf) on the same LucX HTTPS host and port. Replace the documentation IP with the API and worker egress allowlist. nginx and CSQTT must share loopback. Never publish port 46002. Select automatic key in LucX services. The key is read from the sole local CSQTT inbound per request, never stored and sent only to same-origin `/csqtt-member/api/clients`. Alternatively provide the legacy manual HTTPS URL and key.
+5. CSQTT issuance may stay pending until LucX member synchronisation publishes the personal link; an unverifiable or shared link is never delivered. Group and block checks are re-evaluated on each retry. Removal confirms the client is absent from the panel client list (and, for CSQTT, that the member link is gone).
 
 ## Security notes
 

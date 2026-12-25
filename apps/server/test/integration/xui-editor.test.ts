@@ -137,6 +137,7 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
       mcpEnable: true, restartXrayOnClientDisable: false, privateSetting: "do-not-return",
     }});
     if (String(url).endsWith("/clients/onlines")) return Response.json({success:true,obj:["fixture-private","other","other"]});
+    if (String(url)==="https://luc.invalid/csqtt-member/api/clients") return Response.json([]);
     if (String(url).startsWith("https://luc.invalid/")) return Response.json({success:true,obj:String(url).endsWith("/status") ?
       {panelGuid:"dbee1858-31f1-450e-b7f7-75c4d2ec3abb",panelVersion:"3.12.0-lucx.431"} : [
       {id:1,port:443,enable:true,protocol:"awg",settings:{awgVersion:"3.1"}},
@@ -144,7 +145,7 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
       {id:4,port:446,enable:true,protocol:"vless",remark:"office"},
       {id:5,port:447,enable:true,protocol:"vless",nodeId:33,remark:"remote"},
       {id:6,port:448,enable:false,protocol:"gateway"},
-      {id:3,port:445,enable:true,protocol:"csqtt",settings:{password:"hidden"}}]});
+      {id:3,port:445,enable:true,protocol:"csqtt",settings:{password:"hidden",webPass:"auto-test-only"}}]});
     if (String(url)==="https://members.invalid/api/clients") return Response.json([]);
     const row = { id: 9, port: 443, enable: true, protocol: "vless", settings: "sensitive" };
     return Response.json({ success: true, obj: String(url).endsWith("/status")
@@ -253,6 +254,12 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
       const edit={...post,url:"/api/admin/xui/services",payload:{profile:luc.id,revision:createdLuc.json().revision,
         memberBase:luc.memberBase,memberKey:luc.memberKey,vlessBase:"https://links.invalid/sub/"}};
       expect((await app.inject({...edit,payload:{...edit.payload,memberKey:undefined}})).statusCode).toBe(400);
+      const automatic=await app.inject({...edit,payload:{profile:luc.id,revision:edit.payload.revision,autoMember:true}});
+      expect(automatic.statusCode).toBe(200);
+      const checked=await app.inject({...post,payload:{profile:luc.id}});
+      expect(checked.json().inbounds).toContainEqual({id:3,port:445,protocol:"CSQTT"});
+      expect(checked.body).not.toContain("auto-test-only");
+      edit.payload.revision=automatic.json().revision;
       expect((await app.inject(edit)).statusCode).toBe(200);
       expect((await app.inject(edit)).statusCode).toBe(409);
       const report=await app.inject({...post,payload:{profile:luc.id}});

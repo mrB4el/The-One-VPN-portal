@@ -1,5 +1,5 @@
 import { suspensionKey } from "../providers/panels/suspension.js";
-import { randomUUID } from "node:crypto";
+import { reserveDevice } from "../services/reserve-device.js";
 import type { FastifyInstance } from "fastify";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -129,32 +129,7 @@ export function deviceRoutes(
         [...panel.devices, ...panel.issued].some((d) => d.title.toLowerCase() === title.toLowerCase())
       )
         throw new ApiError("CONFLICT", "Device limit or duplicate", 409);
-      const { id } = await tx.vpnDevice.create({
-        data: {
-          userId,
-          backendId,
-          title,
-          protocol: panel.policy.protocol,
-          policy: panel.policy.slotPrefix + randomUUID(),
-          desiredStatus: "requested",
-        },
-      });
-      // Issue the client for this device (ADR-0008). The worker creates the
-      // client and seals the subscription; readback decides success.
-      await tx.syncJob.create({
-        data: {
-          userId,
-          backendId,
-          action: "provision",
-          idempotencyKey: `provision:${panel.assignmentId}:${panel.version}:${id}`,
-          payloadJson: {
-            assignmentId: panel.assignmentId,
-            version: panel.version,
-            revision: panel.revision,
-            deviceId: id,
-          },
-        },
-      });
+      const id = await reserveDevice(tx,userId,title,panel);
       await recordAudit(tx, {
         actorType: "user",
         actorId: String(userId),

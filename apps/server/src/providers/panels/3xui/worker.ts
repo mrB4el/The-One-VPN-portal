@@ -1,6 +1,6 @@
 import type { PrismaClient, Backend } from "@prisma/client";
 import type { AppConfig } from "../../../config.js";
-import { resolvePanel } from "../../../services/xui-policy.js";
+import { backfillPanel, resolvePanel } from "../../../services/xui-policy.js";
 import { refreshTokens } from "../../../services/xui-tokens.js";
 import { XuiClient } from "../xui.js";
 import { runXuiRemoval } from "../../../workers/xui-removal.js";
@@ -21,6 +21,7 @@ export async function processPanel(
   if (entry.target.portal && fetchImpl === fetch) fetchImpl = publicFetch;
   const removal = await runXuiRemoval(db, b, config, fetchImpl);
   if (removal !== "IDLE") return removal;
+  if (entry.policy.backfill) await backfillPanel(db,config,b);
   const provision = await runXuiProvision(db, b, config, fetchImpl);
   if (provision !== "IDLE") return provision;
   const { target, policy } = entry;

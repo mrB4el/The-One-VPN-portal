@@ -1222,6 +1222,13 @@ function xuiDeleteLab(slot = "removal") {
   return { config, guid, clients, bulkDel, send, key: "ab".repeat(32) };
 }
 
+describe("managed panel scenarios",()=>{
+// This file shares a disposable database. Do not let members seeded by unrelated
+// cases enter the next panel's automatic rollout or consume its worker ticks.
+beforeEach(async()=>{
+  await db.userGroup.deleteMany({where:{group:{providerId:ISSUER,name:"vpn-users"}}});
+});
+
 it("managed xui removal deletes the client, confirms absence, and records disabled", async () => {
   const { config, guid, clients, bulkDel, send } = xuiDeleteLab();
   const local = await buildApp({ config, db, logger: pino({ level: "silent" }), oidc: fakeOidc(), xuiFetch: send });
@@ -1433,6 +1440,91 @@ it.each(["block", "race", "rotate", "remove", "failed", "first", "denied", "offl
     expect(bulkDel).toEqual(emails.map((email) => ({ emails: [email], keepTraffic: false })));
     expect(await db.vpnDevice.count({ where: { userId, backendId, confirmedStatus: "disabled" } })).toBe(2);
   } finally { await local.close(); }
+});
+
+it("backfills one usable config on a new panel only for existing eligible members", async()=>{
+  const {config,clients,send:panel}=xuiDeleteLab("backfill");
+  const send:typeof fetch=async (url,init)=>{
+    if(String(url).endsWith("clients/add")){
+      clients.push(JSON.parse(String(init?.body)).client);
+      return Response.json({success:true,obj:null});
+    }
+    if(String(url).includes("sub.invalid/links/")){
+      const client=clients.find(c=>c.subId===String(url).split("/").pop())!;
+      return new Response(Buffer.from(`vless://${client.id}@vpn.invalid:443#dev`).toString("base64"));
+    }
+    return panel(url,init);
+  };
+  const local=await buildApp({config,db,logger:pino({level:"silent"}),oidc:fakeOidc(),xuiFetch:send});
+  try {
+    const admin=await seedUser("auto-admin","ADMIN");
+    const cookies={[config.cookieName]:admin.sessionId};
+    const csrf=(await local.inject({url:"/api/me",cookies})).json().csrfToken;
+    const group={providerId:ISSUER,name:"vpn-users"};
+    const {id:groupId}=await db.group.upsert({where:{providerId_name:group},create:group,update:{}});
+    async function add(name:string){
+      const u=await seedUser(name,"USER");
+      await db.userGroup.create({data:{userId:u.userId,groupId}});
+      return u;
+    }
+    const owner=await add("auto-owner");
+    const blocked=await add("auto-blocked");
+    await db.user.update({where:{id:blocked.userId},data:{adminBlocked:true}});
+    const outsider=await seedUser("auto-outside","USER");
+    const saved=await local.inject({url:"/api/admin/xui",method:"POST",cookies,headers:{"x-csrf-token":csrf},
+      payload:{name:"Auto",profile:"backfill",inboundId:9,provider:"default",group:group.name,limit:2,enabled:true}});
+    expect(saved.statusCode).toBe(200);
+    const backendId=saved.json().id;
+    const late=await add("auto-late");
+    const {runManagedOnce}=await import("../../src/workers/managed-xui.js");
+    const tick=()=>runManagedOnce(db,config,backendId,send);
+    await Promise.all([tick(),tick()]);
+    for(let i=0;i<20;i++){
+      if(await db.vpnDevice.count({where:{backendId,userId:owner.userId,confirmedStatus:"enabled"}}))break;
+      await tick();
+    }
+    await tick();
+    expect(await db.vpnDevice.count({where:{backendId,userId:owner.userId,confirmedStatus:"enabled"}})).toBe(1);
+    expect(await db.backendUser.count({where:{backendId,userId:{in:[blocked.userId,outsider.userId,late.userId,admin.userId]}}})).toBe(0);
+    const list=await local.inject({url:"/api/me/subscriptions",cookies:{[config.cookieName]:owner.sessionId}});
+    expect(list.json().devices.some((d:{available:boolean})=>d.available)).toBe(true);
+    expect(await db.syncJob.count({where:{backendId,userId:owner.userId,action:"provision"}})).toBe(1);
+  } finally {await local.close();}
+});
+
+it("resumes panel rollout across batches and never recreates a cancelled slot",async()=>{
+  const {local,config,admin,url,payload,auth}=await xuiLab("batchrollout");
+  try {
+    const group={providerId:ISSUER,name:"vpn-users"};
+    const {id:groupId}=await db.group.upsert({where:{providerId_name:group},create:group,update:{}});
+    const owners=[];
+    for(let i=0;i<18;i++){
+      const u=await seedUser(`batch-owner-${i}`,"USER");
+      await db.userGroup.create({data:{userId:u.userId,groupId}});
+      owners.push(u);
+    }
+    const saved=await local.inject({url,method:"POST",payload,...admin});
+    expect(saved.statusCode).toBe(200);
+    const backendId=saved.json().id;
+    const read=()=>db.backend.findUniqueOrThrow({where:{id:backendId}});
+    const {backfillPanel}=await import("../../src/services/xui-policy.js");
+    const stale=await read();
+    const first=owners[0]!;
+    await db.backendUser.create({data:{userId:first.userId,backendId,desiredStatus:"disabled"}});
+    for(let i=0;i<20;i++){
+      const b=await read();
+      if(!Object.hasOwn(b.capabilitiesJson as object,"backfill"))break;
+      await backfillPanel(db,config,b);
+    }
+    expect(await db.vpnDevice.count({where:{backendId}})).toBe(17);
+    expect(await db.vpnDevice.count({where:{backendId,userId:first.userId}})).toBe(0);
+    const owner=owners[1]!;
+    const device=await db.vpnDevice.findFirstOrThrow({where:{backendId,userId:owner.userId}});
+    const cancelled=await local.inject({url:`/api/me/devices/${device.id}`,method:"DELETE",...await auth(owner.sessionId)});
+    expect(cancelled.statusCode).toBe(204);
+    await backfillPanel(db,config,stale);
+    expect(await db.vpnDevice.count({where:{backendId,userId:owner.userId}})).toBe(0);
+  } finally {await local.close();}
 });
 
 it("managed xui restricts changes to ADMIN, pins network targets, and safely disables offline", async () => {
@@ -1756,6 +1848,8 @@ it("managed xui worker polls only opted-in instances and stops on abort", async 
   } finally {
     await local.close();
   }
+});
+
 });
 
 it('C3 security caps only new sessions and serializes policy changes', async () => {

@@ -16,7 +16,7 @@ const profile = z
     managedToken: z.boolean().optional(),
   })
   .strict();
-export type Profile = z.infer<typeof profile> & { token: string; key: string; portal?: boolean; vlessBase?: string; memberBase?: string; memberKey?: string };
+export type Profile = z.infer<typeof profile> & { token: string; key: string; portal?: boolean; autoMember?:boolean; vlessBase?: string; memberBase?: string; memberKey?: string };
 // A portal profile keeps its secret URL in the encrypted store, not Backend.
 export function profileBinding(p: Profile) {
   return p.portal ? `portal:${p.id}:${p.guid}` : p.base;
@@ -78,7 +78,8 @@ export const settings = z.object({
 });
 export const managed = settings
   // Renames invalidate open editors, not in-flight worker intents pinned to revision.
-  .extend({ guid: z.string().uuid(), revision: z.string().uuid(), editorRevision: z.string().uuid().optional() })
+  .extend({ guid: z.string().uuid(), revision: z.string().uuid(), editorRevision: z.string().uuid().optional(),
+    backfill:z.object({through:z.number().int().positive(),after:z.number().int().nonnegative()}).strict().optional() })
   .strict();
 export function resolvePanel(config: AppConfig, b: Backend) {
   const result = managed.safeParse(b.capabilitiesJson);
@@ -94,7 +95,8 @@ export function resolvePanel(config: AppConfig, b: Backend) {
   if (target) return { policy, target };
 }
 
-import type { Prisma } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
+import { reserveDevice } from "./reserve-device.js";
 import { subscriptionAccess } from "./subscription-access.js";
 import { recordAudit } from "./audit.js";
 
@@ -175,6 +177,45 @@ async function enqueueAssignment(
     targetId: String(userId),
     backendId,
     success: true,
+  });
+  return row;
+}
+
+// Bounded transaction, no vendor I/O. Cursor and jobs commit together. Always
+// lock users before the panel, in the same order as login and reservations.
+export async function backfillPanel(db:PrismaClient,config:AppConfig,backend:Backend) {
+  const snapshot=resolvePanel(config,backend)?.policy;
+  const batch=snapshot?.backfill;
+  if(!snapshot || !batch) return;
+  const backendId=backend.id;
+  await db.$transaction(async tx=>{
+    const users=await tx.$queryRaw<{id:number}[]>`SELECT id FROM "User"
+      WHERE id > ${batch.after} AND id <= ${batch.through} AND role='USER'
+      AND "enabledByPolicy" AND NOT "adminBlocked" AND status IN ('ACTIVE','PROVISIONING')
+      ORDER BY id LIMIT 16 FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "Backend" WHERE id=${backendId} FOR UPDATE`;
+    const current=await tx.backend.findUnique({where:{id:backendId}});
+    if(!current?.enabled) return;
+    const policy=resolvePanel(config,current)?.policy;
+    if(!policy || policy.revision!==snapshot.revision || policy.backfill?.after!==batch.after) return;
+    for(const {id:userId} of users){
+      const {user,eligible,assignedGroup}=await subscriptionAccess(config,tx,userId);
+      if(!eligible || user.role!=="USER" || !policyAllows(policy,assignedGroup,true) ||
+         user.devices.some(d=>d.backendId===backendId)) continue;
+      const existing=await tx.backendUser.findUnique({where:{userId_backendId:{userId,backendId}}});
+      if(existing && (existing.desiredStatus!=="enabled" || existing.confirmedStatus!==null || existing.lastError ||
+        await tx.syncJob.count({where:{userId,backendId,action:"provision"}}))) continue;
+      const assignment=existing ?? await enqueueAssignment(tx,userId,backendId,policy.revision);
+      const id=await reserveDevice(tx,userId,`VPN #${backendId}`,{
+        backendId,assignmentId:assignment.id,version:assignment.version,revision:policy.revision,
+        policy:{protocol:policy.protocol ?? "VLESS",slotPrefix:"xui-slot:"},
+      });
+      await recordAudit(tx,{actorType:"system",action:"device.reserve",backendId,targetType:"device",targetId:String(id),success:true});
+    }
+    const {backfill,...rest}=policy;
+    const after=users.at(-1)?.id ?? batch.through;
+    const next=users.length===16 && after<batch.through ? {...rest,backfill:{...batch,after}} : rest;
+    await tx.backend.update({where:{id:backendId},data:{capabilitiesJson:next}});
   });
 }
 

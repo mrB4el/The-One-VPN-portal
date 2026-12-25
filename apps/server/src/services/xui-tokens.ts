@@ -100,7 +100,7 @@ export async function saveToken(db: PrismaClient, config: AppConfig, target: Pro
       const stored = await tx.xuiToken.findUniqueOrThrow({where:{id:"@"+id}});
       const old = decodeProfile(config.subscriptionKeyHex!,stored);
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`xui:${id}`}))`;
-      if (((old.memberBase && old.memberBase!==target.memberBase) || (old.vlessBase && old.vlessBase!==target.vlessBase)) &&
+      if (((old.autoMember && !target.autoMember) || (old.memberBase && old.memberBase!==target.memberBase) || (old.vlessBase && old.vlessBase!==target.vlessBase)) &&
           await tx.backend.count({where:{credentialsRef:`xui:${id}`}}))
         throw new ApiError("CONFLICT","Assigned endpoint cannot change",409);
       const encoded=encodeProfile(config.subscriptionKeyHex!,target,randomUUID());

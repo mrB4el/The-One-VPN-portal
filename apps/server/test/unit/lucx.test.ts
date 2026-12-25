@@ -75,6 +75,31 @@ it("refuses remote VLESS before any client read or mutation",async()=>{
   await expect(c.ensureVless({panelGuid:guid,deviceId:5,inboundId:12},key)).rejects.toThrow("XUI_TARGET");
   expect(calls).toEqual(["server/status","inbounds/list"]);
 });
+it("auto member uses only the pinned proxy and the current local inbound webPass",async()=>{
+  let secret="synthetic-test", remote=false, calls=0;
+  const transport:typeof fetch=async (url,init)=>{
+    const path=String(url);
+    if(path.endsWith("server/status"))return send(url);
+    if(path.endsWith("inbounds/list"))return Response.json({success:true,obj:[{...rows[0],nodeId:remote?2:null,settings:{webPass:secret,password:"shared"}}]});
+    if(path.endsWith("clients/list"))return Response.json({success:true,obj:[]});
+    if(path==="https://panel.invalid/csqtt-member/api/clients" && new Headers(init?.headers).get("x-api-key")===secret && init?.redirect==="manual") {
+      calls++;return Response.json([]);
+    }
+    throw Error("unexpected call");
+  };
+  const c=new XuiClient(base,"test",transport,{protocol:"CSQTT",autoMember:true});
+  const target={panelGuid:guid,deviceId:5,inboundId:1};
+  const identity=vlessIdentity(target,key);
+  const check=()=>c.deleteClient(target,key,identity.email);
+  await expect(check()).resolves.toEqual({removed:true});
+  secret="rotated-test";
+  await expect(check()).resolves.toEqual({removed:true});
+  secret="";
+  await expect(check()).rejects.toThrow();
+  remote=true;
+  await expect(check()).rejects.toThrow();
+  expect(calls).toBe(2);
+});
 const key = "ab".repeat(32);
 const encryptionKey = "cd".repeat(32);
 const privateKey = Buffer.alloc(32,1).toString("base64");
