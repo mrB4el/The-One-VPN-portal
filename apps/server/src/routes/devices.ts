@@ -212,8 +212,14 @@ export function deviceRoutes(
         data: { status: "SUPERSEDED", completedAt: new Date() },
       });
       // Slots created before per-device issuance have no job.
-      if (cancelled.count !== await tx.syncJob.count({ where: intent }))
-        throw new ApiError("CONFLICT", "Provision already started", 409);
+      const total = await tx.syncJob.count({ where: intent });
+      // A stale first attempt can finish before dispatch. The delete below also
+      // requires no resource handle (persisted before any panel mutation).
+      if (cancelled.count !== total && !(total === 1 && await tx.syncJob.findFirst({
+        where: { ...intent, status: "SUPERSEDED", lastError: "STALE_INTENT",
+          attempts: 1, completedAt: { not: null } },
+        select: { id: true },
+      }))) throw new ApiError("CONFLICT", "Provision already started", 409);
       const removed = await tx.vpnDevice.deleteMany({
         where: {
           id: Number(id),

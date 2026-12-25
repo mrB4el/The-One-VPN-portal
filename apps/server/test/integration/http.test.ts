@@ -1223,7 +1223,7 @@ it("managed xui removal deletes the client, confirms absence, and records disabl
   } finally { await local.close(); }
 });
 
-it.each(["block", "race", "rotate", "remove", "failed"])("managed xui provision lifecycle: %s", async (scenario) => {
+it.each(["block", "race", "rotate", "remove", "failed", "first", "denied", "offline", "stale"])("managed xui provision lifecycle: %s", async (scenario) => {
   const { config, clients, bulkDel, send: panel } = xuiDeleteLab(`issue_${scenario}`);
   const send = async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url);
@@ -1249,13 +1249,47 @@ it.each(["block", "race", "rotate", "remove", "failed"])("managed xui provision 
     expect(saved.statusCode).toBe(200);
     const { id: backendId, revision } = saved.json();
     const { userId, sessionId } = await seedUser(`issue-target-${scenario}`, "USER");
+    if (["first", "denied", "offline", "stale"].includes(scenario)) {
+      await db.user.update({ where: { id: userId }, data: { status: "PROVISIONING" } });
+    }
     await db.userGroup.create({ data: { userId, groupId: (await db.group.upsert({ where: { providerId_name: { providerId: ISSUER, name: "vpn-users" } }, create: { providerId: ISSUER, name: "vpn-users" }, update: {} })).id } });
     const assignment = await db.backendUser.create({ data: { userId, backendId, desiredStatus: "enabled" } });
     const device = await db.vpnDevice.create({ data: { userId, backendId, protocol: "VLESS", policy: "xui-slot:dev", title: "Laptop", desiredStatus: "requested" } });
     await db.syncJob.create({ data: { userId, backendId, action: "provision", idempotencyKey: `provision:${assignment.id}:${assignment.version}:${device.id}`, payloadJson: { assignmentId: assignment.id, version: assignment.version, revision, deviceId: device.id } } });
     const { runManagedOnce } = await import("../../src/workers/managed-xui.js");
+    if (scenario === "denied") {
+      await db.user.update({ where: { id: userId }, data: { adminBlocked: true } });
+      expect(await runManagedOnce(db, config, backendId, send)).toBe("SUPERSEDED");
+      expect(clients).toHaveLength(0);
+      return;
+    }
+    if (scenario === "stale") {
+      await db.syncJob.updateMany({ where: { userId, backendId, action: "provision" },
+        data: { status: "SUPERSEDED", lastError: "STALE_INTENT", attempts: 1, completedAt: new Date() } });
+      const owner = { [config.cookieName]: sessionId };
+      const token = (await local.inject({ url: "/api/me", cookies: owner })).json().csrfToken;
+      const cancel = () => local.inject({ method: "DELETE", url: `/api/me/devices/${device.id}`,
+        cookies: owner, headers: { "x-csrf-token": token } });
+      await db.vpnDevice.update({ where: { id: device.id }, data: { backendResourceId: "possible-remote" } });
+      expect((await cancel()).statusCode).toBe(404);
+      await db.vpnDevice.update({ where: { id: device.id }, data: { backendResourceId: null } });
+      expect((await cancel()).statusCode).toBe(204);
+      expect(await db.syncJob.count({ where: { userId, backendId, status: "SUPERSEDED" } })).toBe(1);
+      return;
+    }
+    if (scenario === "offline") {
+      const attempt = await runManagedOnce(db, config, backendId, (url, init) =>
+        String(url).includes("sub.invalid/links/") ? Promise.reject(new Error("offline")) : send(url, init));
+      expect(attempt).toBe("FAILED");
+      expect(clients).toHaveLength(1);
+      expect((await db.user.findUniqueOrThrow({ where: { id: userId } })).status).toBe("PROVISIONING");
+      const before = await local.inject({ url: "/api/me/subscriptions", cookies: { [config.cookieName]: sessionId } });
+      expect(before.json().devices[0].available).toBe(false);
+      return;
+    }
     expect(await runManagedOnce(db, config, backendId, send)).toBe("DONE");
     expect(clients).toHaveLength(1);
+    expect((await db.user.findUniqueOrThrow({ where: { id: userId } })).status).toBe("ACTIVE");
     const issued = await db.vpnDevice.findUniqueOrThrow({ where: { id: device.id } });
     expect(issued.backendResourceId).toBe(clients[0]!.email);
     expect(issued.confirmedStatus).toBe("enabled");
@@ -1268,6 +1302,7 @@ it.each(["block", "race", "rotate", "remove", "failed"])("managed xui provision 
     const reveal = await local.inject({ url: `/api/me/subscriptions/${device.id}/reveal`, method: "POST", cookies: ownerCookies, headers: { "x-csrf-token": ownerCsrf } });
     expect(reveal.statusCode).toBe(200);
     expect(reveal.json().url).toMatch(/^https:\/\/sub\.invalid\/links\//);
+    if (scenario === "first") return;
     const url = "/api/me/xui-devices";
     const owner = { cookies: ownerCookies, headers: { "x-csrf-token": ownerCsrf } };
     const reserve = (title: string) => local.inject({

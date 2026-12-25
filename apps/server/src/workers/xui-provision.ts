@@ -73,10 +73,11 @@ export async function runXuiProvision(
         include: { backend: true },
       });
       const resolved = assignment && resolvePanel(config, assignment.backend);
-      const { granted, assignedGroup } = await subscriptionAccess(config, tx, userId);
+      const { user, assignedGroup } = await subscriptionAccess(config, tx, userId);
       const device = await tx.vpnDevice.findUnique({ where: { id: intent.deviceId } });
       const valid =
-        assignment && resolved && granted && device &&
+        // assignedGroup enforces current policy for both first issue and active users.
+        assignment && resolved && user.role === "USER" && device &&
         assignment.id === intent.assignmentId &&
         assignment.version === intent.version &&
         assignment.desiredStatus === "enabled" &&
@@ -93,6 +94,10 @@ export async function runXuiProvision(
       if (!assignment.backend.enabled)
         return finish(retry("BACKEND_DISABLED"));
       if (sealed !== undefined) {
+        // lockLease holds the user row. A failed store rolls back activation too.
+        if (user.status === "PROVISIONING") {
+          await tx.user.update({ where: { id: userId }, data: { status: "ACTIVE" } });
+        }
         await storeVlessSubscription(
           tx,
           { userId, backendId, deviceId: device.id, assignmentId: assignment.id, version: assignment.version, externalResourceId: device.backendResourceId! },

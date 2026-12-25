@@ -94,12 +94,12 @@ async function main() {
   const backendId = backend.id;
   const revision = backend.capabilitiesJson.revision;
 
-  async function seedUser(subject) {
+  async function seedUser(subject, status = "ACTIVE") {
     const user = await db.user.create({
       data: {
         issuer, subject, displayName: subject,
         identities: { create: { issuer, subject } },
-        role: "USER", status: "ACTIVE", enabledByPolicy: true, policyRevision: policyRevision(config),
+        role: "USER", status, enabledByPolicy: true, policyRevision: policyRevision(config),
       },
     });
     const group = await db.group.upsert({
@@ -153,7 +153,7 @@ async function main() {
   console.log("probe");
 
   // ---- PROVISION ----
-  const u1 = await seedUser("e2e-provision");
+  const u1 = await seedUser("e2e-provision", "PROVISIONING");
   const p1 = await provision(u1, "Laptop");
   check(p1.outcome === "DONE", `provision DONE (got ${p1.outcome})`);
   check(await clientOnPanel(token, p1.client.email), "client created on panel");

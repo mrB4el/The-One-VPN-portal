@@ -6,7 +6,7 @@
 
 - **Last updated:** 2026-12-25
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** v1.4.1 released (logout permission fix) and deployed to Coolify; production verified at portal.mcc-soft.de.
+- **Commit status:** v1.5.1 candidate tested locally; verify publication and rollout separately.
 
 ---
 
@@ -42,7 +42,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | Item | Status |
 |---|---|
 | Managed XUI devices | Real 3.12.0 and 3.13.0 probe, issue, reveal, rotation, removal, two-device block and recovery passed. See §7 for tunnel measurements. |
-| Coolify | v1.4.0 stack is documented and smoke-tested. v1.4.1 contains the logout fix. Live IdP E2E and production panel jobs still require staged verification. |
+| Coolify | v1.5.0 deployed; first live request stopped before dispatch. After upgrade, cancel the stale reservation and request again. |
 | Account refresh | Pending devices use bounded metadata polling and explicit reveal. 1.5.0 candidate: web 60/60, server 316/316. |
 | Toolchain | node **v22.24.0**, pnpm **9.15.9** (nvm, WSL). `node-linker=hoisted` → `node_modules` at repo root |
 | `pnpm exec tsc --noEmit` | ✅ **exit 0 (clean)** |
@@ -55,7 +55,7 @@ interface management, complex tariffs, client apps, self-invites, RBAC beyond
 | `docker build` / `compose` | ✅ `bash scripts/smoke-compose.sh --upgrade` re-run 2026-12-20: **SMOKE OK**, migrations **10/10**, legacy data preserved, runtime session policy, branding, IdP, link/unlink + veto, api uid 1000, restart stable |
 | Web SPA | C2 complete locally: Edge 1360/375, [browser acceptance](../../README.md#c2-browser-acceptance-windows), real API, disposable PG, simulated issuer and panel. Admin follow-up: Edge built bundle + real local API, disposable PG and demo issuer passed; fixtures 360/1360; prior A checkpoint: `pnpm -r build` exit 0. Edge/Playwright: local OIDC, employee, RU/EN, dark mode, admin and logout; desktop 1360 and mobile 360, no page errors. |
 | Panel modules | [ADR-0009](../adr/0009-panel-modules.md): login, monitoring, suspension scope, retry, devices, assignment, subscription, worker dispatch and UI registration. 3X-UI managed; swg read-only. Device modules require a worker handler. |
-| Git | v1.4.1 published; main at 3fb06c5; Coolify IMAGE_TAG=1.4.1 deployed. |
+| Git | v1.5.0 published; v1.5.1 first-issue fix prepared on develop. |
 
 ---
 
@@ -228,14 +228,11 @@ docker compose up -d --build
 - Both digest-pinned images passed `smoke-token.py --version <version>` with two running watchers, replacement, denial of the old token and recovery. Added both runs to CI. The same image selector drives both lifecycle tests, re-run successfully. No runtime changes.
 - Disposable 3.13.0: REST MCP flag matched disabled and enabled states; monitor denied access to settings. Unit tests cover independently malformed flags. Full server: 319/319. Compose verified gateway version 1.5.0 and privileges before and after removing the XUI profile on the same disposable volume.
 
-### 2026-12-25 — OPEN BUG: first VPN issue stalls in PROVISIONING (live finding)
+### 2026-12-25 — First VPN issue (1.5.1)
 
-- **Symptom:** oleg.lobanov@mcc-soft.de (user #3) logged in via SSO, group `vpn-users` matched, panel `3xui` assigned, reserved device `Mobile`. Worker claimed the `provision` job and finished it `SUPERSEDED / STALE_INTENT`; no client created on 3X-UI, no subscription issued.
-- **Root cause:** new policy-allowed users are created with `User.status = "PROVISIONING"` (`services/identity.ts`), and no code anywhere promotes PROVISIONING → ACTIVE. But `services/subscription-access.ts` returns `granted = eligible && status === "ACTIVE"`, and `workers/xui-provision.ts` requires `granted` in its validity check; `providers/panels/3xui/subscription.ts::storeVlessSubscription` also filters `user.status = "ACTIVE"`. Deadlock: PROVISIONING user cannot be provisioned, and nothing else ever sets ACTIVE.
-- **Why tests missed it:** integration tests (`http.test.ts::seedUser`) always seed users as `ACTIVE`; only `identity.test.ts` covers PROVISIONING creation, and nothing covers the PROVISIONING → provision path.
-- **Fix direction (not implemented yet):** allow the provision path for policy-eligible PROVISIONING users and move the user to ACTIVE atomically when the first device is issued/sealed; add a regression test starting from a PROVISIONING user; verify requirements for `granted` semantics in subscriptions/resync; release as v1.5.1.
-- **Live state:** device `Mobile` still reserved (`desiredStatus=requested`, no backendResourceId), job SUPERSEDED. No production DB edits made. After the fix, user can cancel and re-reserve, or the job may need re-enqueue.
-- **Unrelated observations (live):** 3X-UI v3.13.0, REST probe OK, 3 eligible VLESS inbounds (1/8443, 2/14375, 6/50254); MCP enabled on panel but portal uses REST only; restartXrayOnClientDisable=true (global sweep). Portal v1.5.0 deployed, Coolify env updated (XUI_PROFILES, XUI_PRIMARY_TOKEN, XUI_PRIMARY_KEY, COMPOSE_PROFILES=xui) and restarted; API/web healthy, worker running.
+- RED: eligible PROVISIONING accounts hit SUPERSEDED / STALE_INTENT before dispatch; owner cancellation returned 409. ACTIVE-only fixtures masked the issue.
+- GREEN: require current group eligibility and USER role at each worker checkpoint. Activate in the same transaction as validated storage. Reveal and resync still require ACTIVE. First-attempt stale reservations without a remote handle can be cancelled by the owner and reserved again; no automatic replay or production DB edits.
+- Verified nine lifecycle cases including denied, offline and stale; server 323/323 and web 60/60, typecheck, builds, disposable TLS lifecycle on 3.12.0 and 3.13.0 starting from PROVISIONING. Production reissue remains a separate owner check.
 
 ### 3.13.0 REST and MCP
 

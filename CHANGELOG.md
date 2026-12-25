@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-25
+
+Upgrade all three images together (`IMAGE_TAG=1.5.1`). No migration or key changes.
+
+### Fixed
+- Eligible users can request their first 3X-UI device while provisioning. Activation commits with validated subscription storage, not merely with client creation.
+- Owners can cancel a stale first request that stopped before panel dispatch and reserve again. No automatic replay of old requests.
+
 ### Changed
 - CI checks managed token rotation against both supported panel releases and verifies the gateway version with and without the worker.
 
