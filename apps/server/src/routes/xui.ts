@@ -217,7 +217,7 @@ export function xuiRoutes(
           ...policy,
           provider: selectedGroups[0]!.provider,
           group: selectedGroups[0]!.group,
-          accessGroups: selectedGroups,
+          ...(policy.accessGroups ? { accessGroups: selectedGroups } : {}),
           guid: enabled ? p!.guid : prior!.guid,
           revision: randomUUID(),
         };
