@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-25
+
+Upgrade all three images together (`IMAGE_TAG=1.6.0`). Keep the existing worker, profiles and encryption key. Back up the database and key separately before adding panels. Do not downgrade while portal-managed profiles need to issue or revoke access.
+
+### Added
+- Register multiple public HTTPS 3X-UI profiles from VPN panels, including automatic GUID discovery, encrypted configuration, token rotation and worker reload. Existing environment profiles remain supported. No schema migration. For a first profile without environment targets, use the updated Compose file and `XUI_PORTAL_PROFILES=true`.
+
 ## [1.5.1] - 2026-12-25
 
 Upgrade all three images together (`IMAGE_TAG=1.5.1`). No migration or key changes.

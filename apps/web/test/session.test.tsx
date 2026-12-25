@@ -516,6 +516,33 @@ it.each([[true, "MCP is enabled"], [false, "MCP is disabled"], [undefined, "MCP 
   expect(host.textContent).toContain("No global restart");
 });
 
+it("registers another panel through a write-only profile form", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  document.body.append(host);
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/xui/profiles")) {
+      writes.push(JSON.parse(String(init.body)));
+      return Response.json({id:"east",revision:"rev"});
+    }
+    return Response.json({panels:[],users:[],total:0,profiles:writes.length?["office","east"]:["office"],groups:[],canRegister:true});
+  });
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+    <AdminPage manage onSignOut={async () => {}} /></Shell>));
+  await click("VPN panels");
+  expect(host.textContent).toContain("Add 3X-UI panel");
+  await click("Add 3X-UI panel");
+  const data = {id:"east",base:"https://east.invalid/private/",subBase:"https://sub.invalid/links/",token:"fixture-token"};
+  const form = host.querySelector<HTMLInputElement>('input[name="base"]')!.form!;
+  for (const [name,value] of Object.entries(data)) (form.elements.namedItem(name) as HTMLInputElement).value=value;
+  expect(form.querySelector<HTMLInputElement>('[name="token"]')!.type).toBe("password");
+  await act(async () => form.requestSubmit());
+  expect(writes).toEqual([data]);
+  expect(host.textContent).toContain("east");
+  expect([...host.querySelectorAll("select")].find(s=>s.textContent?.includes("east"))?.value).toBe("east");
+  expect(host.innerHTML).not.toContain(data.token);
+});
+
 it("requires a deliberate replacement when the saved inbound disappeared", async () => {
   vi.spyOn(navigator, "language", "get").mockReturnValue("en");
   document.body.append(host);

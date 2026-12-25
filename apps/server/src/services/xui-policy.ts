@@ -13,7 +13,11 @@ const profile = z
     managedToken: z.boolean().optional(),
   })
   .strict();
-export type Profile = z.infer<typeof profile> & { token: string; key: string };
+export type Profile = z.infer<typeof profile> & { token: string; key: string; portal?: boolean };
+// A portal profile keeps its secret URL in the encrypted store, not Backend.
+export function profileBinding(p: Profile) {
+  return p.portal ? `portal:${p.id}:${p.guid}` : p.base;
+}
 export function loadProfiles(
   env: NodeJS.ProcessEnv,
   encryptionKey?: string,
@@ -76,7 +80,7 @@ export function resolvePanel(config: AppConfig, b: Backend) {
     (p) =>
       p.id === policy.profile &&
       p.guid === policy.guid &&
-      p.base === b.baseUrl &&
+      profileBinding(p) === b.baseUrl &&
       b.credentialsRef === `xui:${p.id}`,
   );
   if (target) return { policy, target };

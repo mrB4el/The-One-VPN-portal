@@ -8,6 +8,7 @@ import { decryptSubscription } from "../../../services/subscription.js";
 import { canReadPanel, resolvePanel, planXui } from "../../../services/xui-policy.js";
 import { refreshTokens } from "../../../services/xui-tokens.js";
 import type { PanelModule } from "../modules.js";
+import { publicFetch } from "./profiles.js";
 import { manifest } from "./manifest.js";
 import { XuiClient } from "../xui.js";
 
@@ -57,7 +58,7 @@ export function xuiModule(deps: AppDeps): PanelModule {
         const entry = resolvePanel(config, panel);
         if (!entry) throw new ApiError("BACKEND_UNAVAILABLE", "Panel unavailable", 502);
         const { target, policy } = entry;
-        return new XuiClient(target.base, target.token, xuiFetch).monitor(target.guid, policy.inboundId);
+        return new XuiClient(target.base, target.token, xuiFetch ?? (target.portal ? publicFetch : fetch)).monitor(target.guid, policy.inboundId);
       },
     },
   };

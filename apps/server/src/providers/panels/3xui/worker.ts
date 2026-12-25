@@ -16,6 +16,7 @@ export async function processPanel(
   const entry = resolvePanel(config, b);
   const encryptionKey = config.subscriptionKeyHex;
   if (!entry || !b.enabled || !encryptionKey) throw Error("XUI_CONFIG");
+  if (entry.target.portal && fetchImpl === fetch) fetchImpl = publicFetch;
   const removal = await runXuiRemoval(db, b, config, fetchImpl);
   if (removal !== "IDLE") return removal;
   const provision = await runXuiProvision(db, b, config, fetchImpl);
@@ -26,12 +27,13 @@ export async function processPanel(
     client.sealSubscription(
       { deviceId: binding.deviceId, panelGuid: target.guid, inboundId: policy.inboundId },
       target.key,
-      { ...binding, base: target.subBase, encryptionKey },
+      { ...binding, base: target.subBase, encryptionKey }, fetchImpl,
     ),
   );
 }
 
 
+import { publicFetch } from "./profiles.js";
 import { manifest } from "./manifest.js";
 import type { PanelModule } from "../modules.js";
 

@@ -261,6 +261,12 @@ export class XuiClient {
     return { removed: true };
   }
 
+  async discoverGuid() {
+    const { panelGuid } = await this.checkedStatus();
+    if (!panelGuid || !z.string().uuid().safeParse(panelGuid).success) throw failure("XUI_PANEL");
+    return panelGuid;
+  }
+
   async status() {
     const { panelVersion } = await this.checkedStatus();
     return { panelVersion };

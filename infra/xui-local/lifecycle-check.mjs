@@ -42,7 +42,7 @@ async function clientOnPanel(token, email) {
 
 async function main() {
   check(process.env.DATABASE_URL === "postgresql://postgres@127.0.0.1:5432/lifecycle", "fixture DB");
-  const token = JSON.parse((await input.next()).value);
+  const [token, secondToken] = JSON.parse((await input.next()).value);
 
   // 1. panel GUID + version
   const st = await fetch(base + "/panel/api/server/status", { headers: { authorization: "Bearer " + token } });
@@ -120,7 +120,22 @@ async function main() {
     return fetch(url, init);
   };
 
-  const app = await buildApp({ config, db, logger: pino({ level: "silent" }) });
+  // Test-only mapping to the second isolated TLS listener; no host ports or external DNS.
+  const secondBase = "https://east.invalid/";
+  const links = "https://east.invalid:2097/links/";
+  const transport = (url, init) => {
+    const path = String(url);
+    if (path.startsWith(secondBase)) {
+      check(new Headers(init.headers).get("authorization") === "Bearer " + secondToken, "token separation");
+      return fetch(path.replace(secondBase, "https://127.0.0.1:2054/"),init);
+    }
+    if (path.startsWith(links)) {
+      check(!new Headers(init.headers).has("authorization"), "links isolation");
+      return fetch(path.replace(links,"https://127.0.0.1:2097/links/"),init);
+    }
+    return subFetch(url,init);
+  };
+  const app = await buildApp({ config, db, xuiFetch: transport, logger: pino({ level: "silent" }) });
   async function session(user) {
     const auth = await createSession(db, user.id, config.sessionTtlSeconds);
     return { cookies: { [config.cookieName]: auth.id }, headers: { "x-csrf-token": auth.csrfToken } };
@@ -248,6 +263,33 @@ async function main() {
   const d4now = await db.vpnDevice.findUniqueOrThrow({ where: { id: d4.id } });
   check(d4now.confirmedStatus === "enabled" && d4now.backendResourceId === c4.email, "lost lease: device enabled + bound");
   console.log("lost-lease");
+
+  const { managedWorker } = await import("./dist/providers/panels/3xui/worker.js");
+  const workerConfig = structuredClone(config);
+  const watcher = managedWorker(db,workerConfig,transport);
+  check((await watcher.poll()).length === 1, "static panel only");
+  const remote = await transport(secondBase+"panel/api/inbounds/add", {method:"POST", ...authed(secondToken, {
+    enable:true, remark:"east", port:18444, protocol:"vless", settings:{clients:[],decryption:"none"},
+    streamSettings:{network:"tcp",security:"none"},sniffing:{enabled:false},
+  })});
+  check(remote.ok && (await remote.json()).success,"second panel VLESS");
+  const adminPost = (suffix,payload) => app.inject({method:"POST",url:"/api/admin/xui"+suffix,...adminSession,payload});
+  const registered = await adminPost("/profiles",{id:"east",base:secondBase,subBase:links,token:secondToken});
+  check(registered.statusCode===201,"register second panel");
+  const inventory = (await adminPost("/probe",{profile:"east"})).json();
+  const saved = await adminPost("",{profile:"east",name:"East",enabled:true,provider:"default",group:"vpn-users",
+    limit:1,inboundId:inventory.inbounds[0].id});
+  check(saved.statusCode===200,"enable second panel");
+  const east = saved.json().id;
+  check((await watcher.poll()).length===2,"worker hot reload");
+  await db.backendUser.create({data:{userId:u4.id,backendId:east,desiredStatus:"enabled"}});
+  const owner = await session(u4);
+  const other = await app.inject({method:"POST",url:"/api/me/devices",...owner,payload:{backendId:east,title:"Watch"}});
+  check(other.statusCode===201,"independent quota");
+  check(await runManagedOnce(db,workerConfig,east,transport)==="DONE","east provisioning");
+  check((await reveal(other.json().id,owner)).json().url.startsWith(links),"second subscription");
+  check((await reveal(d4.id,owner)).json().url===subBase+c4.subId,"first subscription unchanged");
+  console.log("multi-panel");
 
   await app.close();
   await db.$disconnect();

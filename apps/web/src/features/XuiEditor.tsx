@@ -14,7 +14,7 @@ type Panel = Group & {
   revision?: string;
 };
 type Target = { id: string; revision: string | null; unavailable?: boolean };
-type Catalog = { panels: Panel[]; profiles: string[]; groups: Group[]; targets?: Target[] };
+type Catalog = { canRegister?: boolean; panels: Panel[]; profiles: string[]; groups: Group[]; targets?: Target[] };
 const endpoint = "/api/admin/xui";
 const load = () => request(endpoint) as Promise<Catalog>;
 const post = (path: string, data: object) =>
@@ -24,29 +24,37 @@ const post = (path: string, data: object) =>
     true,
   );
 export function XuiEditor({ refresh }: { refresh: () => void }) {
-  const { data, failure } = useResource(load);
+  const [created, select] = useState("");
+  const [generation, reload] = useState(0);
+  const { data, failure } = useResource(load, generation);
   const { error, t } = useUI();
   if (failure) return <p role="alert">{error(failure)}</p>;
   if (!data) return <p role="status">{t("loading")}</p>;
-  return <Editor catalog={data} refresh={refresh} />;
+  return <Editor catalog={data} refresh={refresh} created={created} onRegistered={id => {
+    select(id);
+    reload(n => n + 1);
+  }} />;
 }
 function Editor({
-  catalog: { panels, profiles, groups, targets = [] },
-  refresh,
+  catalog: { panels, profiles, groups, targets = [], canRegister },
+  refresh, created, onRegistered,
 }: {
+  created: string;
+  onRegistered: (id: string) => void;
   catalog: Catalog;
   refresh: () => void;
 }) {
   const { t, error } = useUI();
   const fresh: Panel = {
     name: "",
-    profile: profiles[0] ?? "",
+    profile: profiles.includes(created) ? created : profiles[0] ?? "",
     inboundId: 0,
     limit: 1,
     enabled: true,
     provider: groups[0]?.provider ?? "",
     group: groups[0]?.group ?? "",
   };
+  const [adding, add] = useState(false);
   const [draft, set] = useState(fresh);
   const [renaming, rename] = useState<number>();
   const [connecting, connect] = useState<string>();
@@ -108,6 +116,38 @@ function Editor({
     <section className="card admin-panel panel-editor">
       <h2>3X-UI · Strict</h2>
       <p className="notice">{t("x_strict")}</p>
+      {canRegister && (!adding ? <button className="btn" type="button" disabled={busy}
+        onClick={() => { notify(""); connect(undefined); add(true); }}>{t("x_addPanel")}</button> :
+        <form className="query" autoComplete="off" onSubmit={event => {
+          event.preventDefault();
+          if (busy) return;
+          const form = event.currentTarget;
+          const data = Object.fromEntries(new FormData(form));
+          const token = form.elements.namedItem("token") as HTMLInputElement;
+          token.value = "";
+          void run(async () => {
+            const result = await post("/profiles", data) as { id: string; activationPending?: boolean };
+            if (result.activationPending || result.id !== data.id) {
+              notify(t("x_activationPending"));
+              return;
+            }
+            form.reset();
+            add(false);
+            onRegistered(result.id);
+          });
+        }}>
+          <p className="notice">{t("x_addHint")}</p>
+          <label>{t("x_profileId")}<input name="id" required disabled={busy} maxLength={32}
+            pattern="[a-z][a-z0-9_]{0,31}" placeholder="office_east" /></label>
+          <label>{t("x_panelBase")}<input name="base" type="url" required disabled={busy}
+            maxLength={512} placeholder="https://panel.example.org/prefix/" spellCheck={false} /></label>
+          <label>{t("x_linksBase")}<input name="subBase" type="url" required disabled={busy}
+            maxLength={1800} placeholder="https://vpn.example.org/sub/" spellCheck={false} /></label>
+          <label>{t("x_token")}<input name="token" type="password" required disabled={busy}
+            maxLength={256} autoComplete="new-password" /></label>
+          <button type="submit" className="btn primary" disabled={busy}>{t("x_verifySave")}</button>
+          <button type="button" className="btn" disabled={busy} onClick={() => add(false)}>{t("x_cancelName")}</button>
+        </form>)}
       {targets.map(({ id, revision, unavailable }) => (
         <div className="toolbar panel-row" key={id}>
           <strong>{id}</strong>
@@ -191,7 +231,7 @@ function Editor({
         </p>
       )}
       {!profiles.length ? (
-        <p>{t(targets.length ? "x_pending" : "x_setup")}</p>
+        <p>{t(canRegister ? "x_addHint" : targets.length ? "x_pending" : "x_setup")}</p>
       ) : (
         <form
           className="query"

@@ -125,6 +125,7 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
     data: { passwordHash: null, settings: Prisma.DbNull, secret: null, revision: 0 } });
   await reset();
   const config = await runtimeConfig(db, env);
+  const extraGuid = crypto.randomUUID();
   let status = 200, calls = 0;
   const app = await buildApp({ db, config, logger: pino({ level: "silent" }),
     panelModules: [{kind:"reference", monitor: {
@@ -138,7 +139,7 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
     if (String(url).endsWith("/clients/onlines")) return Response.json({success:true,obj:["fixture-private","other","other"]});
     const row = { id: 9, port: 443, enable: true, protocol: "vless", settings: "sensitive" };
     return Response.json({ success: true, obj: String(url).endsWith("/status")
-      ? { panelGuid: guid, panelVersion: "3.13.0" } : [row, {...row, id: 10, enable: false}, {...row,id:7,port:444,up:256,down:512,clientStats:[{email:"fixture-private"}]}] }, {status});
+      ? { panelGuid: String(url).startsWith(profile.base) ? guid : extraGuid, panelVersion: "3.13.0" } : [row, {...row, id: 10, enable: false}, {...row,id:7,port:444,up:256,down:512,clientStats:[{email:"fixture-private"}]}] }, {status});
   }});
   try {
     const password = randomBytes(24).toString("hex");
@@ -153,6 +154,35 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
     expect((await app.inject({...post, payload: {...post.payload, base: profile.base}})).statusCode).toBe(400);
     expect(calls).toBe(0);
     expect((await app.inject(post)).json()).toEqual({version: "3.13.0", mcpEnabled: true, revocationIsolation: true, total: 3, inbounds: [{id:9,port:443},{id:7,port:444}]});
+    const payload = { id: "east_test", base: "https://east.invalid/private/", subBase: "https://links.invalid/sub/",
+      token: randomBytes(32).toString("hex") };
+    const add = { ...post, url: "/api/admin/xui/profiles", payload };
+    expect((await app.inject({...add, headers: {cookie}})).statusCode).toBe(403);
+    const count = calls;
+    for (const base of ["http://east.invalid/", "https://127.0.0.1/", "https://user@east.invalid/"]) {
+      expect((await app.inject({...add, payload:{...payload, base}})).statusCode).toBe(400);
+    }
+    expect(calls).toBe(count);
+    const created = await app.inject(add);
+    expect(created.statusCode).toBe(201);
+    expect(created.json().id).toBe(payload.id);
+    expect((await app.inject(add)).statusCode).toBe(409);
+    expect((await app.inject({...add,payload:{...payload,id:"west_test",base:"https://west.invalid/"}})).statusCode).toBe(409);
+    const index = await app.inject({url:"/api/admin/xui",headers});
+    expect(index.json().profiles).toEqual([profile.id,payload.id]);
+    const persisted = JSON.stringify(await db.xuiToken.findMany());
+    for (const value of [payload.token,payload.base,payload.subBase,extraGuid]) {
+      expect([created.body,index.body,persisted].some(text=>text.includes(value))).toBe(false);
+    }
+    const restored = await runtimeConfig(db,env);
+    const extra = restored.xuiProfiles!.find(p=>p.id===payload.id)!;
+    expect(extra.token===payload.token && extra.key!==env.XUI_EDITOR_LAB_KEY).toBe(true);
+    const rotate = { ...post, url:"/api/admin/xui/token",payload:{profile:payload.id,revision:created.json().revision,token:"replacement"} };
+    expect((await app.inject(rotate)).statusCode).toBe(200);
+    expect((await app.inject(rotate)).statusCode).toBe(409);
+    const again = (await runtimeConfig(db,env)).xuiProfiles!.find(p=>p.id===payload.id)!;
+    expect(again.key===extra.key && again.token==="replacement").toBe(true);
+    expect((await app.inject({...post,payload:{profile:payload.id}})).statusCode).toBe(200);
     const policy = {profile: profile.id, guid, inboundId: 7, provider: "default", group: "staff",
       limit: 1, revision: "8ec55ad6-84d0-41f3-914c-2a83bf073408"};
     const backend = await db.backend.create({data: {kind:"3xui", name:"Office inventory test",
@@ -208,6 +238,7 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
       expect(denied.json().error.message).toBe(reason);
     }
   } finally {
+    await db.xuiToken.deleteMany({where:{id:{in:["@east_test","east_test","@west_test","west_test"]}}});
     await app.close();
     await reset();
     await db.$disconnect();

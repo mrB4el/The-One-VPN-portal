@@ -10,6 +10,6 @@ export async function runManagedOnce(db: PrismaClient, config: AppConfig, backen
 }
 export async function watchManaged(db: PrismaClient, config: AppConfig, signal: AbortSignal,
   report: (id:number, status:string) => void) {
-  if (!config.xuiProfiles?.length && !config.xuiTargets?.length) throw Error("XUI_CONFIG");
+  if (!config.xuiPortal && !config.xuiProfiles?.length && !config.xuiTargets?.length) throw Error("XUI_CONFIG");
   return panelRunner(db, [managedWorker(db, config)]).watch(signal, report);
 }

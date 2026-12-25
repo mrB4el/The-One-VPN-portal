@@ -143,8 +143,24 @@ await db.$disconnect();
     assert docker('inspect','--format','{{.State.Running}}:{{.RestartCount}}',worker) == 'true:0'
     print('Runtime DML and permission checks OK; worker running, no restarts', flush=True)
     dc('down','--timeout','5')
-    env.pop('COMPOSE_PROFILES')
     env.pop('XUI_PROFILES')
+    env['XUI_PORTAL_PROFILES'] = 'true'
+    dc('up','--pull','never','-d','--wait','--wait-timeout','100')
+    check_health()
+    assert 'worker' in dc('ps','--services','--status','running').splitlines()
+    dc('exec','-T','worker','node','--input-type=module',data="""
+import { PrismaClient } from '@prisma/client';
+import { runtimeConfig } from './dist/services/setup.js';
+import { panelWorkers } from './dist/providers/panels/workers.js';
+const db = new PrismaClient();
+const config = await runtimeConfig(db);
+if (!config.xuiPortal || config.xuiProfiles.length || !panelWorkers(db,config).length) throw Error('registration disabled');
+await db.$disconnect();
+""")
+    print('Portal-only registration enabled without static profiles', flush=True)
+    dc('down','--timeout','5')
+    env.pop('XUI_PORTAL_PROFILES')
+    env.pop('COMPOSE_PROFILES')
     env.pop('BOOTSTRAP_ADMIN_PASSWORD')
     dc('up','--pull','never','-d','--wait','--wait-timeout','100')
     assert json.loads(fetch('/api/providers'))['providers'][0]['id'] == 'default'

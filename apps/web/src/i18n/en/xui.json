@@ -1,4 +1,9 @@
 {
+  "x_addPanel": "Add 3X-UI panel",
+  "x_addHint": "Use public HTTPS hosts. Enter the panel address without /panel and the links directory without a client ID. After verification, choose the new profile below and configure its inbound, group and limit.",
+  "x_profileId": "Unique profile ID",
+  "x_panelBase": "Panel URL",
+  "x_linksBase": "Subscription base URL",
   "x_activationPending": "Token saved. Activation not confirmed. Refresh the panel list before making further changes.",
   "x_tokenUnavailable": "Cannot read the stored token. Check the profile, keys and database backup.",
   "x_connect": "Connect profile",

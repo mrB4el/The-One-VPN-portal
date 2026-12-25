@@ -4,7 +4,7 @@ Use `docker-compose.coolify.yml` from the repository root or paste it into a Com
 SQL is embedded in the images. No repository preservation or host SQL mounts are needed.
 Use a dedicated PostgreSQL volume. Never attach a shared cluster. Back up the DB and keys before upgrades.
 
-1. Set `IMAGE_TAG=1.5.1` or a newer matching release of all three GHCR images
+1. Set `IMAGE_TAG=1.6.0` or a newer matching release of all three GHCR images
    (`the-one-vpn-portal`, `the-one-vpn-portal-web`, `the-one-vpn-portal-db-init`).
    Grant Coolify pull access to any private packages. When upgrading, keep the same
    resource, `pgdata` and credentials. Remove obsolete custom mounts at `/init.sql`,
@@ -50,8 +50,7 @@ It checks the panel GUID, supported version and read access to inbounds, not wri
 worker health or selective revocation. Only enabled local VLESS inbounds with a positive
 port are eligible. A missing saved inbound requires explicit replacement. **Rename**
 changes only the display name and editor revision, even if the panel is disabled or offline.
-When no profiles are registered, the catalog is read-only. Endpoints and service credentials
-remain operator-managed by default.
+For **Add 3X-UI panel**, keep a configured environment profile or set `XUI_PORTAL_PROFILES=true` in the updated Compose file with `COMPOSE_PROFILES=xui` and a stable `SUBSCRIPTION_KEY_HEX`. The flag must reach migrate, API and worker. See [onboarding](connecting-xui.md). Leave both registration and profiles off for identity-only deployments.
 
 **Optional portal-managed token (1.2.0).** After applying migration
 `20261222140000_xui_token` and the managed XUI grants, set `managedToken: true`
@@ -81,7 +80,7 @@ Set `XUI_PROFILES` as a single JSON string with the real panel GUID and URLs:
 
 Set `XUI_PRIMARY_TOKEN` (dedicated API token; 3X-UI 3.12.0 bulkDel needs admin
 scope) and an independent persistent `XUI_PRIMARY_KEY` (`openssl rand -hex 32`).
-For each extra profile explicitly map its token and key into both API and worker.
+For each extra **environment** profile explicitly map its token and key into both API and worker.
 With profiles configured, migration also applies `scripts/postgres-xui-grants.sql`:
 the shared runtime role can write panel/device records and delete devices. These
 privileges are not row-scoped. Disabling requires stopping the worker, clearing

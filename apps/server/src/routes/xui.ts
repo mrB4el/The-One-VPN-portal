@@ -1,5 +1,7 @@
 import type { FastifyInstance } from "fastify";
-import { randomUUID } from "node:crypto";
+import { registration, publicFetch } from "../providers/panels/3xui/profiles.js";
+import { profileBinding } from "../services/xui-policy.js";
+import { randomBytes, randomUUID } from "node:crypto";
 import { assignmentRoutes } from "./panel-assignments.js";
 import { z } from "zod";
 import type { AppDeps } from "../app.js";
@@ -47,7 +49,7 @@ export function xuiRoutes(
     config: { rateLimit: { max: config.rateLimitStrictMax } },
   };
   async function probe(p: Profile) {
-    const client = new XuiClient(p.base, p.token, xuiFetch);
+    const client = new XuiClient(p.base, p.token, xuiFetch ?? (p.portal ? publicFetch : fetch));
     const { version, rows } = await client.inventory(p.guid);
     const inbounds = rows
       .filter(
@@ -71,7 +73,21 @@ export function xuiRoutes(
       return [{ id, name, enabled, ...policy, revision: editorRevision ?? policy.revision }];
     });
     const targets = await refreshTokens(db, config);
-    return { profiles: profiles.map((p) => p.id), groups, panels, targets };
+    return { profiles: profiles.map((p) => p.id), groups, panels, targets,
+      ...(config.xuiPortal ? {canRegister:true} : {}) };
+  });
+  app.post("/api/admin/xui/profiles", write, async (req,reply) => {
+    const parsed = registration.safeParse(req.body);
+    if (!config.xuiPortal || !config.subscriptionKeyHex || !parsed.success) throw invalid();
+    const {id, base, subBase, token} = parsed.data;
+    const catalog = await refreshTokens(db,config);
+    if (catalog.some(t=>t.id===id) || profiles.some(t=>t.id===id)) throw conflict();
+    const guid = await new XuiClient(base, token, xuiFetch ?? publicFetch).discoverGuid();
+    const target: Profile = {id, base, subBase, guid, key:randomBytes(32).toString("hex"),
+      managedToken:true, portal:true, token};
+    await probe(target);
+    const saved = await saveToken(db,config,target,token,null,req.user!.id);
+    return reply.code(201).send({id,...saved});
   });
   const tokenInput = settings.pick({ profile: true }).extend({
     token: z.string().regex(/^[A-Za-z0-9_-]{1,256}$/),
@@ -81,9 +97,9 @@ export function xuiRoutes(
     const parsed = tokenInput.safeParse(req.body);
     if (!parsed.success) throw invalid();
     const { profile, token, revision } = parsed.data;
-    const target = config.xuiTargets?.find(p => p.id === profile);
-    if (!target) throw invalid();
     const current = (await refreshTokens(db, config)).find(t => t.id === profile);
+    const target = config.xuiTargets?.find(p => p.id === profile) ?? profiles.find(p=>p.portal && p.id===profile);
+    if (!target) throw invalid();
     if (!current || current.unavailable || current.revision !== revision) throw conflict();
     await probe({ ...target, token });
     return saveToken(db, config, target, token, revision, req.user!.id);
@@ -162,7 +178,7 @@ export function xuiRoutes(
           enabled &&
           old &&
           prior &&
-          (old.baseUrl !== p?.base ||
+          (old.baseUrl !== profileBinding(p!) ||
             prior.guid !== p?.guid ||
             prior.profile !== policy.profile ||
             prior.inboundId !== policy.inboundId ||
@@ -192,7 +208,7 @@ export function xuiRoutes(
           name,
           enabled,
           credentialsRef: ref,
-          baseUrl: enabled ? p!.base : old!.baseUrl,
+          baseUrl: enabled ? profileBinding(p!) : old!.baseUrl,
           capabilitiesJson,
         };
         const row = id

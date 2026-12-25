@@ -24,7 +24,7 @@ Operator walkthrough: [Connecting a 3X-UI panel](connecting-xui.md) ·
 
 Success means one local assignment, one `provision` intent and one `xui.assignment.requested` audit entry. Strict still refuses issue (`UNSUPPORTED`); this is not VPN access. Login-based planning is unchanged. No new environment variables or migrations.
 
-Optional; absent `XUI_PROFILES` means no managed dispatch. Set the same profiles, secrets, database, primary IdP and group policy in the API and worker. Example shape only (replace the example GUID, URLs and subscription path with deployment values):
+Optional; with no environment profiles, use `XUI_PORTAL_PROFILES=true` to enable encrypted admin registration and worker discovery. Leave it off for identity-only deployments. Set the same profiles, secrets, database, primary IdP and group policy in the API and worker. Example shape only (replace the example GUID, URLs and subscription path with deployment values):
 
 ```json
 [{"id":"office","base":"https://panel.example.org","guid":"932c80ee-4b24-4a14-951f-24449775c137","subBase":"https://sub.example.org/links/"}]

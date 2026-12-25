@@ -48,6 +48,7 @@ services:
         condition: service_completed_successfully
     environment:
       XUI_PROFILES: ${XUI_PROFILES:-[]}
+      XUI_PORTAL_PROFILES: ${XUI_PORTAL_PROFILES:-false}
       DATABASE_URL: "postgresql://portal_migrator:${MIGRATOR_PASSWORD:?Set MIGRATOR_PASSWORD}@postgres:5432/${POSTGRES_DB:-portal}?schema=public"
     restart: "no"
     command:
@@ -56,7 +57,7 @@ services:
       - |
         ../../node_modules/.bin/prisma migrate deploy
         ../../node_modules/.bin/prisma db execute --schema prisma/schema.prisma --file /opt/portal/postgres-grants.sql
-        if [ "$${XUI_PROFILES}" != '[]' ]; then
+        if [ "$${XUI_PROFILES}" != '[]' ] || [ "$${XUI_PORTAL_PROFILES}" = true ]; then
           ../../node_modules/.bin/prisma db execute --schema prisma/schema.prisma --file /opt/portal/postgres-xui-grants.sql
         fi
 
@@ -99,6 +100,7 @@ services:
       BODY_LIMIT_BYTES: ${BODY_LIMIT_BYTES:-262144}
       SUBSCRIPTION_KEY_HEX: ${SUBSCRIPTION_KEY_HEX:-}
       XUI_PROFILES: ${XUI_PROFILES:-[]}
+      XUI_PORTAL_PROFILES: ${XUI_PORTAL_PROFILES:-false}
       XUI_PRIMARY_TOKEN: ${XUI_PRIMARY_TOKEN:-}
       XUI_PRIMARY_KEY: ${XUI_PRIMARY_KEY:-}
     expose:
@@ -133,6 +135,7 @@ services:
       OIDC_EXTRA_PROVIDERS: ${OIDC_EXTRA_PROVIDERS:-[]}
       SUBSCRIPTION_KEY_HEX: ${SUBSCRIPTION_KEY_HEX:-}
       XUI_PROFILES: ${XUI_PROFILES:-[]}
+      XUI_PORTAL_PROFILES: ${XUI_PORTAL_PROFILES:-false}
       XUI_PRIMARY_TOKEN: ${XUI_PRIMARY_TOKEN:-}
       XUI_PRIMARY_KEY: ${XUI_PRIMARY_KEY:-}
 

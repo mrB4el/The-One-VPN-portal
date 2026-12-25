@@ -9,10 +9,18 @@ portal configuration, the admin setup flow, access issuance and the background w
 
 - **3X-UI 3.12.0 or 3.13.0** only. The portal uses REST. On 3.13.0 leave MCP off unless another integration needs it. Check connection displays the setting, not endpoint reachability. Never give an AI client the portal token.
 - Create a dedicated **admin** API token in the panel. `node-sync` cannot call `clients/bulkDel`. Reissuing an existing token can invalidate it.
-- Read `obj.panelGuid` and `obj.panelVersion` from authenticated `GET <base>/panel/api/server/status`. Include the panel path prefix in `base`. Use a protected HTTP client; do not log the response or token.
+- For environment profiles only, read `obj.panelGuid` and `obj.panelVersion` from authenticated `GET <base>/panel/api/server/status`. Include the panel path prefix in `base`. Use a protected HTTP client; do not log the response or token.
 - Enable a local VLESS inbound and the subscription service. Set the actual HTTPS subscription path with a trailing slash. The worker expects a base64-encoded single VLESS link as `text/plain`, without redirects.
 
-## 2. Portal configuration
+## Add a panel in the portal
+
+With the worker enabled (`COMPOSE_PROFILES=xui`) and an existing profile, no additional Coolify variables are needed. For a first installation with `XUI_PROFILES=[]`, use the updated Compose file, set `XUI_PORTAL_PROFILES=true` for migration, API and worker, and provision a stable `SUBSCRIPTION_KEY_HEX`. Keep this setup enabled and back up the key separately from PostgreSQL.
+
+1. As ADMIN open **VPN panels → Add 3X-UI panel**. Enter a unique ID (`office_east`), the HTTPS panel base including its prefix **without `/panel`**, the HTTPS links directory **without a client ID**, and a dedicated admin token. Use public DNS names; private networks and IP literals require operator configuration instead.
+2. **Verify and save** checks the version, GUID and inventory. The portal generates a per-panel key. The addresses, key and token are encrypted in PostgreSQL. Verify the links path carefully: the subscription itself is tested only during issuance. Addresses cannot be edited in place. Use **Rotate token** for credentials.
+3. For the selected new profile enter a display name, choose the group, check connectivity, select one enabled local VLESS inbound, set the device limit and save. Adding a profile alone grants no access. Each panel has its own assignments and quota. Repeat with a different GUID and base (64 profiles total).
+
+## 2. Environment configuration (alternative)
 
 `XUI_PROFILES` is a JSON array of profiles:
 
@@ -68,7 +76,7 @@ Deletion denies new connections and invalidates the subscription. With `restartX
 
 ## Security notes
 
-- Secrets live in an external secret store / environment, never in Git, `VITE_*` or the profile JSON.
+- For environment profiles, secrets live in an external secret store / environment, never in Git, `VITE_*` or the profile JSON.
 - Only the loopback stand may use plain HTTP; every other panel and subscription base must be HTTPS.
 - The token must be admin scope — `node-sync` cannot delete clients.
 

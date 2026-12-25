@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID } f
 import type { PrismaClient } from "@prisma/client";
 import type { AppConfig } from "../config.js";
 import { ApiError } from "../errors.js";
+import { decodeProfile, encodeProfile, overlaps } from "../providers/panels/3xui/profiles.js";
 import type { Profile } from "./xui-policy.js";
 import { recordAudit } from "./audit.js";
 
@@ -16,15 +17,27 @@ function binding(config: AppConfig, target: Profile, revision: string) {
 // Serialize reads per process so a delayed refresh never reinstalls an older token.
 const pending = new WeakMap<AppConfig, Promise<void>>();
 export async function refreshTokens(db: PrismaClient, config: AppConfig) {
-  const targets = config.xuiTargets ?? [];
-  if (!targets.length) return [];
+  if (!config.xuiPortal && !config.xuiTargets?.length) return [];
   const read = async () => {
-    const rows = await db.xuiToken.findMany({ where: { id: { in: targets.map(p => p.id) } } });
+    const targets = [...(config.xuiTargets ?? [])];
+    const rows = await db.xuiToken.findMany({
+      where: config.xuiPortal ? {} : { id: { in: targets.map(p => p.id) } }, orderBy: { id: "asc" },
+    });
     const profiles = config.xuiProfiles ??= [];
     const next = profiles.filter(p => !p.managedToken);
+    const unavailable: { id: string; revision: string; unavailable: true }[] = [];
+    for (const row of rows.filter(r => r.id.startsWith("@"))) {
+      try {
+        const target = decodeProfile(config.subscriptionKeyHex!, row);
+        if ([...next,...targets].some(p => overlaps(p,target))) throw Error("Profile conflict");
+        targets.push(target);
+      } catch {
+        unavailable.push({id:row.id.slice(1),revision:row.revision,unavailable:true});
+      }
+    }
     const catalog = targets.map(target => {
       const row = rows.find(r => r.id === target.id);
-      if (!row) return { id: target.id, revision: null };
+      if (!row) return { id: target.id, revision: null, ...(target.portal ? {unavailable:true} : {}) };
       let token: string;
       try {
         const { key, aad } = binding(config, target, row.revision);
@@ -41,7 +54,7 @@ export async function refreshTokens(db: PrismaClient, config: AppConfig) {
       return { id: target.id, revision: row.revision };
     });
     profiles.splice(0, profiles.length, ...next);
-    return catalog;
+    return [...catalog, ...unavailable];
   };
   const result = (pending.get(config) ?? Promise.resolve()).then(read).catch(error => {
     // Never serve a previous managed credential when the current snapshot is unverifiable.
@@ -65,6 +78,21 @@ export async function saveToken(db: PrismaClient, config: AppConfig, target: Pro
   const id = target.id;
   await db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`xui-token:${id}`}))`;
+    if (target.portal && previous === null) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('xui-profile-create'))`;
+      const stored = await tx.xuiToken.findMany({where:{id:{startsWith:"@"}}});
+      const known = [...(config.xuiTargets ?? []), ...(config.xuiProfiles ?? []).filter(p=>!p.managedToken)];
+      for (const record of stored) {
+        try { known.push(decodeProfile(config.subscriptionKeyHex!,record)); }
+        catch { throw new ApiError("CONFLICT", "Profile unavailable", 409); }
+      }
+      if (known.length >= 64 || known.some(p=>overlaps(p,target)) ||
+          await tx.backend.count({where:{credentialsRef:`xui:${id}`}}))
+        throw new ApiError("CONFLICT", "Profile already registered", 409);
+      await tx.xuiToken.create({data:encodeProfile(config.subscriptionKeyHex!, target, randomUUID())});
+      await recordAudit(tx, {actorType:"admin", actorId:String(actor), action:"xui.profile.create",
+        targetType:"profile",targetId:id,success:true});
+    }
     const row = await tx.xuiToken.findUnique({ where: { id }, select: { revision: true } });
     if ((row?.revision ?? null) !== previous) throw new ApiError("CONFLICT", "Profile changed", 409);
     if (row) await tx.xuiToken.update({ where: { id }, data: { revision, secret } });
