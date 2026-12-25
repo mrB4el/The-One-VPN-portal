@@ -602,7 +602,34 @@ it("requires a deliberate replacement when the saved inbound disappeared", async
   const select = button.form!.querySelector<HTMLSelectElement>('select:has(option[value="9"])')!;
   await act(async () => { select.value = "9"; select.dispatchEvent(new Event("change", {bubbles:true})); });
   await click("Save and enable");
-  expect(saved).toEqual([{...panel, enabled:true, inboundId:9}]);
+  expect(saved).toEqual([{...panel, accessGroups:[group], enabled:true, inboundId:9}]);
+});
+
+it("defaults a new panel to All and allows explicit IdP group selection", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  document.body.append(host);
+  const all = {provider:"*",group:"All"};
+  const managers = {provider:"default",group:"Managers"};
+  let payload: Record<string, unknown> | undefined;
+  vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
+    if (url.endsWith("/admin/panels")) return Response.json({panels:[]});
+    if (url.endsWith("/xui/probe")) return Response.json({version:"3.12.0",total:1,inbounds:[{id:3,port:443}]});
+    if (url.endsWith("/xui") && init.method==="POST") {
+      payload=JSON.parse(String(init.body));
+      return Response.json({id:1,revision:"new-rev"});
+    }
+    return Response.json({panels:[],profiles:["office"],groups:[all,managers],users:[],total:0});
+  });
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async()=>{}}>
+    <AdminPage manage onSignOut={async()=>{}} /></Shell>));
+  await click("VPN panels");
+  expect(host.textContent).toContain("All allowed users");
+  const checks = [...host.querySelectorAll<HTMLInputElement>('.group-picker input[type="checkbox"]')];
+  expect(checks.map(input=>input.checked)).toEqual([true,false]);
+  await act(async()=>checks[0]!.click());
+  await act(async()=>checks[1]!.click());
+  expect(checks.map(input=>input.checked)).toEqual([false,true]);
+  expect(payload).toBeUndefined();
 });
 
 it("renames an offline panel without enabling it or sending its policy", async () => {

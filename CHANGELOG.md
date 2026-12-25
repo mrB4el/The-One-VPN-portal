@@ -14,6 +14,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 - Audit rows now show resolved actor and target names, with email for
   non-local users and a role fallback for local administrators.
+- VPN panel policies can grant the same panel to multiple IdP groups. The
+  administrator selects groups explicitly, and every login, worker operation
+  and secret reveal rechecks membership in at least one selected group.
 
 ## [1.7.0] - 2026-12-25
 

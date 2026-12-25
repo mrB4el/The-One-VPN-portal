@@ -76,5 +76,5 @@ export async function subscriptionAccess(
     user.groups.some(
       ({ group: g }) => g.providerId === user.issuer && g.name === group,
     );
-  return { user, granted: eligible && user.status === "ACTIVE", assignedGroup };
+  return { user, eligible, granted: eligible && user.status === "ACTIVE", assignedGroup };
 }

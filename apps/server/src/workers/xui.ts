@@ -65,8 +65,8 @@ export async function runXuiRefresh(
     if (!current.enabled || current.kind !== backend.kind || current.baseUrl !== backend.baseUrl || current.credentialsRef !== backend.credentialsRef)
       return finish({status:"FAILED",code:"CONFIG_CHANGED"});
     const {assignmentId,version} = parsed.data;
-    const {user,granted,assignedGroup} = await subscriptionAccess(config,tx,userId);
-    if(current.updatedAt.getTime()!==backend.updatedAt.getTime() || !canReadPanel(config,current,assignedGroup))
+    const {user,eligible,granted,assignedGroup} = await subscriptionAccess(config,tx,userId);
+    if(current.updatedAt.getTime()!==backend.updatedAt.getTime() || !canReadPanel(config,current,assignedGroup,!!eligible))
       return finish({status:"SUPERSEDED",code:"STALE_INTENT"});
     const row = user.backendUsers.find(a=>a.backendId===backendId && a.id===assignmentId && a.version===version && a.lastSyncedAt);
     const externalResourceId = row?.externalResourceId;

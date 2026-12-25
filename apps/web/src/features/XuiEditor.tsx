@@ -5,6 +5,7 @@ import { useResource } from "./useResource";
 
 type Group = { provider: string; group: string };
 type Panel = Group & {
+  accessGroups?: Group[];
   name: string;
   profile: string;
   inboundId: number;
@@ -55,6 +56,7 @@ function Editor({
     enabled: true,
     provider: groups[0]?.provider ?? "",
     group: groups[0]?.group ?? "",
+    accessGroups: groups[0] ? [groups[0]] : [],
   };
   const [adding, add] = useState(false);
   const [draft, set] = useState(fresh);
@@ -67,7 +69,7 @@ function Editor({
   const ports = report?.inbounds;
   function edit(p: Panel) {
     rename(undefined);
-    set(p);
+    set({ ...p, accessGroups: p.accessGroups ?? [{ provider: p.provider, group: p.group }] });
     list(undefined);
     notify("");
   }
@@ -114,9 +116,27 @@ function Editor({
   }
   const previous = panels.find(p => p.id === draft.id && p.profile === draft.profile && p.protocol === draft.protocol);
   const missing = previous && ports && !ports.some(r => r.id === previous.inboundId && r.protocol === previous.protocol);
-  const index = groups.findIndex(
-    (g) => g.group === draft.group && g.provider === draft.provider,
+  const selectedGroups = draft.accessGroups ?? [{ provider: draft.provider, group: draft.group }];
+  const selected = (group: Group) => selectedGroups.some(
+    value => value.provider === group.provider && value.group === group.group,
   );
+  const groupKey = (group: Group) => `${group.provider}\0${group.group}`;
+  const groupLabel = (group: Group) =>
+    group.provider === "*" && group.group === "All"
+      ? t("x_groupAll")
+      : `${group.provider} / ${group.group}`;
+  function toggleGroup(group: Group, enabled: boolean) {
+    const next = enabled
+      ? [...new Map([...selectedGroups, group].map(value => [groupKey(value), value])).values()]
+      : selectedGroups.filter(value => groupKey(value) !== groupKey(group));
+    const first = next[0];
+    set({
+      ...draft,
+      provider: first?.provider ?? draft.provider,
+      group: first?.group ?? draft.group,
+      accessGroups: next,
+    });
+  }
   return (
     <section className="card admin-panel panel-editor">
       <h2>3X-UI · Strict</h2>
@@ -218,7 +238,7 @@ function Editor({
           </>}
           <span className="panel-state" data-enabled={p.enabled}>{t(p.enabled ? "x_enabled" : "x_disabled")}</span>
           <span className="panel-meta">
-            {p.profile} · {p.protocol ?? "VLESS"} #{p.inboundId} · {p.provider} / {p.group}
+            {p.profile} · {p.protocol ?? "VLESS"} #{p.inboundId} · {(p.accessGroups ?? [p]).map(groupLabel).join(", ")}
           </span>
           <button
             className="btn"
@@ -255,7 +275,7 @@ function Editor({
             e.preventDefault();
             if (
               !busy &&
-              index >= 0 &&
+              selectedGroups.length > 0 &&
               ports?.some((r) => r.id === draft.inboundId && r.protocol === draft.protocol)
             )
               save(draft);
@@ -289,23 +309,20 @@ function Editor({
             </select>
           </label>
           {!groups.length ? <p>{t("x_groups")}</p> : <>
-          <label>
-            {t("x_group")}
-            <select
-              disabled={busy}
-              value={index}
-              onChange={(e) =>
-                set({ ...draft, ...groups[Number(e.target.value)] })
-              }
-            >
-              {index < 0 && <option disabled value={-1}>{t("x_missingGroup")} · {draft.group}</option>}
-              {groups.map((g, i) => (
-                <option key={i} value={i}>
-                  {g.provider} / {g.group}
-                </option>
-              ))}
-            </select>
-          </label>
+          <fieldset className="group-picker" disabled={busy}>
+            <legend>{t("x_groupsAllowed")}</legend>
+            <p className="muted">{t("x_groupsHint")}</p>
+            {groups.map(group => (
+              <label className="check-row" key={groupKey(group)}>
+                <input
+                  type="checkbox"
+                  checked={selected(group)}
+                  onChange={event => toggleGroup(group, event.target.checked)}
+                />
+                <span>{groupLabel(group)}</span>
+              </label>
+            ))}
+          </fieldset>
           <label>
             {t("x_limit")}
             <input
@@ -360,7 +377,7 @@ function Editor({
             ))}
           {groups.length > 0 && <button
             className="btn primary"
-            disabled={busy || !draft.inboundId || !ports?.length || index < 0 || !draft.name.trim()}
+            disabled={busy || !draft.inboundId || !ports?.length || !selectedGroups.length || !draft.name.trim()}
           >
             {t("x_save")}
           </button>}

@@ -10,6 +10,7 @@ import { storeVlessSubscription } from "../providers/panels/3xui/subscription.js
 import { claim, lockLease, finishJob, MAX_ATTEMPTS, type Result } from "./lease.js";
 
 import { mode } from "../providers/panels/lucx/adapter.js";
+import { policyAllows } from "../services/xui-groups.js";
 
 const plan = z.object({
   assignmentId: z.number().int().positive(),
@@ -75,7 +76,7 @@ export async function runXuiProvision(
         include: { backend: true },
       });
       const resolved = assignment && resolvePanel(config, assignment.backend);
-      const { user, assignedGroup } = await subscriptionAccess(config, tx, userId);
+      const { user, eligible, assignedGroup } = await subscriptionAccess(config, tx, userId);
       const device = await tx.vpnDevice.findUnique({ where: { id: intent.deviceId } });
       const valid =
         // assignedGroup enforces current policy for both first issue and active users.
@@ -88,7 +89,7 @@ export async function runXuiProvision(
         device.userId === userId &&
         device.backendId === backendId &&
         device.protocol === (resolved.policy.protocol ?? "VLESS") &&
-        assignedGroup(resolved.policy.provider, resolved.policy.group);
+        policyAllows(resolved.policy, assignedGroup, !!eligible);
       if (!valid)
         return finish({ status: "SUPERSEDED", code: "STALE_INTENT" });
       if (attempts > MAX_ATTEMPTS)

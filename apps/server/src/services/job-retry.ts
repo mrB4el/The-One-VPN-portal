@@ -44,7 +44,7 @@ export async function retryJob(tx: Prisma.TransactionClient, config: AppConfig, 
   const resource = assignment?.externalResourceId;
   const devices = user.devices.filter(d => d.backendId === backendId && d.backendResourceId === resource);
   const device = devices[0];
-  if (!granted || user.role !== "USER" || !assignedGroup(policy.provider, policy.group) ||
+  if (!granted || user.role !== "USER" || !policy.allows(assignedGroup, granted) ||
       !assignment?.lastSyncedAt || !resource || devices.length !== 1 || !device || device.protocol !== policy.protocol ||
       device.confirmedStatus !== "enabled" || device.desiredStatus !== "enabled" ||
       await tx.backendUser.count({ where: { backendId, externalResourceId: resource } }) !== 1) throw conflict();

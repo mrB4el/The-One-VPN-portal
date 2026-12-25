@@ -12,7 +12,7 @@ import {
   type makeSessionGuard,
 } from "../plugins/session-guard.js";
 import { providers, parseCsvList } from "../config.js";
-import { assignmentOptions, requestAssignment, managed, settings, type Profile } from "../services/xui-policy.js";
+import { allPanelGroup, assignmentOptions, requestAssignment, managed, policyGroups, settings, type Profile } from "../services/xui-policy.js";
 import { XuiClient } from "../providers/panels/xui.js";
 import { recordAudit } from "../services/audit.js";
 import { refreshTokens, saveToken } from "../services/xui-tokens.js";
@@ -37,14 +37,14 @@ export function xuiRoutes(
   guard: ReturnType<typeof makeSessionGuard>,
 ) {
   const profiles = config.xuiProfiles ?? [];
-  const groups = providers(config)
+  const groups = [allPanelGroup, ...providers(config)
     .filter((p) => !p.linkOnly)
     .flatMap((p) =>
       parseCsvList(p.vpnAllowedGroups).map((group) => ({
         provider: p.id,
         group,
       })),
-    );
+    )];
   const preHandler = [guard, makeRoleGuard(["ADMIN"])];
   const write = {
     preHandler: [...preHandler, makeCsrfGuard()],
@@ -158,12 +158,19 @@ export function xuiRoutes(
     if (!!id !== !!revision) throw invalid();
     if (enabled) await refreshTokens(db, config);
     const p = profiles.find((row) => row.id === policy.profile);
+    const selectedGroups = policyGroups(policy);
+    if (new Set(selectedGroups.map(group => `${group.provider}\0${group.group}`)).size !== selectedGroups.length)
+      throw invalid();
     if (
       enabled &&
       (!p ||
-        !groups.some(
-          (g) => g.group === policy.group && g.provider === policy.provider,
-        ) ||
+        !selectedGroups.length ||
+        selectedGroups.some(selected => !(
+          selected.provider === allPanelGroup.provider &&
+          selected.group === allPanelGroup.group
+        ) && !groups.some(
+          (g) => g.group === selected.group && g.provider === selected.provider,
+        )) ||
         !(await probe(p)).inbounds.some((r) => r.id === policy.inboundId && ("protocol" in r ? r.protocol : undefined)===policy.protocol))
     )
       throw invalid();
@@ -192,8 +199,7 @@ export function xuiRoutes(
             prior.guid !== p?.guid ||
             prior.profile !== policy.profile ||
             prior.inboundId !== policy.inboundId || prior.protocol !== policy.protocol ||
-            prior.group !== policy.group ||
-            prior.provider !== policy.provider) &&
+            JSON.stringify(policyGroups(prior)) !== JSON.stringify(selectedGroups)) &&
           (await tx.backendUser.count({ where: { backendId: id } }))
         )
           throw conflict();
@@ -209,6 +215,9 @@ export function xuiRoutes(
           throw conflict();
         const capabilitiesJson = {
           ...policy,
+          provider: selectedGroups[0]!.provider,
+          group: selectedGroups[0]!.group,
+          ...(policy.accessGroups ? { accessGroups: selectedGroups } : {}),
           guid: enabled ? p!.guid : prior!.guid,
           revision: randomUUID(),
         };
