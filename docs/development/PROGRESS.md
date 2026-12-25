@@ -6,7 +6,9 @@
 
 - **Last updated:** 2026-12-25
 - **Branch:** `develop` · **Repo:** `git@github.com:mrB4el/The-One-VPN-portal.git`
-- **Commit status:** v1.7.0 released and deployed to Coolify; production `/healthz` confirmed 1.7.0.
+- **Release:** v1.8.0 includes PRs #5–#8 through `ff025c3`: LucX ownership tests,
+  connection and audit UI, multiple identity groups per panel. No Compose or schema changes.
+  Last confirmed production version before rollout: v1.7.0.
 
 ---
 

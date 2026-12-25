@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-25
+
+Upgrade all three images together (`IMAGE_TAG=1.8.0`). No schema migration.
+Existing single-group policies remain valid. Select **All** only for panels
+intended for every eligible VPN user.
+
 ### Changed
 - Clarified the employee connection workflow with explicit access/device/connect
   steps and clearer device issuance states.
