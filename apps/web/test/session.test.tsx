@@ -592,6 +592,7 @@ it("diagnoses a panel before any OIDC group exists", async () => {
   await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
     <AdminPage manage onSignOut={async () => {}} /></Shell>));
   await click("VPN panels");
+  await click("New connection");
   expect(host.textContent).toContain("Check connection");
   await click("Check connection");
   expect(host.textContent).toContain("3.12.0");
@@ -608,6 +609,7 @@ it("flags a panel that restarts Xray on removal", async () => {
   await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
     <AdminPage manage onSignOut={async () => {}} /></Shell>));
   await click("VPN panels");
+  await click("New connection");
   await click("Check connection");
   expect(host.textContent).toContain("Revocation ends the session");
 });
@@ -620,6 +622,7 @@ it("confirms isolated revocation when the panel never restarts on removal", asyn
   await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
     <AdminPage manage onSignOut={async () => {}} /></Shell>));
   await click("VPN panels");
+  await click("New connection");
   await click("Check connection");
   expect(host.textContent).toContain("Revocation is deny-only");
   expect(host.querySelector("[role=alert]")).toBeNull();
@@ -634,6 +637,7 @@ it.each([[true, "MCP is enabled"], [false, "MCP is disabled"], [undefined, "MCP 
   await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
     <AdminPage manage onSignOut={async () => {}} /></Shell>));
   await click("VPN panels");
+  await click("New connection");
   await click("Check connection");
   expect(host.textContent).toContain(label);
   expect(host.textContent).not.toContain("deny-only");
@@ -685,8 +689,8 @@ it("registers another panel through a write-only profile form", async () => {
   await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
     <AdminPage manage onSignOut={async () => {}} /></Shell>));
   await click("VPN panels");
-  expect(host.textContent).toContain("Add 3X-UI panel");
-  await click("Add 3X-UI panel");
+  expect(host.textContent).toContain("Add 3X-UI profile");
+  await click("Add 3X-UI profile");
   expect(host.textContent).toContain("AmneziaWG 3.1");
   expect(host.textContent).toContain("CSQTT");
   expect(host.querySelector<HTMLInputElement>('input[name="memberKey"]')?.type).toBe("password");
@@ -696,6 +700,7 @@ it("registers another panel through a write-only profile form", async () => {
   expect(form.querySelector<HTMLInputElement>('[name="token"]')!.type).toBe("password");
   await act(async () => form.requestSubmit());
   expect(writes).toEqual([data]);
+  await click("New connection");
   expect(host.textContent).toContain("east");
   expect([...host.querySelectorAll("select")].find(s=>s.textContent?.includes("east"))?.value).toBe("east");
   expect(host.innerHTML).not.toContain(data.token);
@@ -746,6 +751,7 @@ it("defaults a new panel to All and allows explicit IdP group selection", async 
   await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async()=>{}}>
     <AdminPage manage onSignOut={async()=>{}} /></Shell>));
   await click("VPN panels");
+  await click("New connection");
   expect(host.textContent).toContain("All allowed users");
   const checks = [...host.querySelectorAll<HTMLInputElement>('.group-picker input[type="checkbox"]')];
   expect(checks.map(input=>input.checked)).toEqual([true,false]);
@@ -753,6 +759,91 @@ it("defaults a new panel to All and allows explicit IdP group selection", async 
   await act(async()=>checks[1]!.click());
   expect(checks.map(input=>input.checked)).toEqual([false,true]);
   expect(payload).toBeUndefined();
+});
+
+it("lists named user connections with labeled fields before server profiles and hides the form by default", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  document.body.append(host);
+  const group = {provider:"default",group:"Managers"};
+  const all = {provider:"*",group:"All"};
+  const panel = {id:3,name:"Lab",enabled:true,limit:7,profile:"office",inboundId:14,
+    protocol:"CSQTT",native:true as const,accessGroups:[group],revision:"rev"};
+  vi.stubGlobal("fetch", async (url:string) => Response.json(url.endsWith("/admin/panels")
+    ? {panels:[]}
+    : url.endsWith("/xui")
+      ? {panels:[panel],profiles:["office"],groups:[all,group],
+          targets:[{id:"office",revision:"r"},{id:"portal",revision:"r2",editable:true}]}
+      : {panels:[],users:[],total:0}));
+  await act(async()=>root.render(<Shell area="admin" brand={defaultBrand} signOut={async()=>{}}>
+    <AdminPage manage onSignOut={async()=>{}} /></Shell>));
+  await click("VPN panels");
+  expect(host.textContent).toContain("New connection");
+  expect([...host.querySelectorAll("button")].some(b=>b.textContent==="Check connection")).toBe(false);
+  expect(host.querySelector<HTMLInputElement>('input[name="native"]')).toBeNull();
+  const connections = host.textContent!.indexOf("User connections");
+  const server = host.textContent!.indexOf("Server profiles");
+  expect(connections).toBeGreaterThan(-1);
+  expect(server).toBeGreaterThan(connections);
+  const card = host.querySelector(".panel-card")!;
+  expect(card.querySelector("strong")?.textContent).toBe("Lab");
+  expect([...card.querySelectorAll("dt")].map(n=>n.textContent)).toEqual(
+    ["Connection profile","Inbound","Groups","Device limit","Status"]);
+  expect([...card.querySelectorAll("dd")].map(n=>n.textContent)).toEqual(
+    ["office","CSQTT Native #14","default / Managers","7","Enabled"]);
+  const actions = card.querySelector('[role="group"]')!;
+  expect([...actions.querySelectorAll("button")].map(b=>b.textContent)).toEqual(["Rename","Edit","Disable"]);
+  const targets = [...host.querySelectorAll(".panel-target")];
+  const office = targets.find(t=>t.querySelector("strong")?.textContent==="office")!;
+  const portal = targets.find(t=>t.querySelector("strong")?.textContent==="portal")!;
+  expect(office.textContent).toContain("Static profile");
+  expect([...office.querySelectorAll("button")].some(b=>b.textContent==="LucX services")).toBe(false);
+  expect(portal.textContent).not.toContain("Static profile");
+  expect(portal.textContent).toContain("LucX services");
+});
+
+it("opens a titled edit form with cancellable focus and separated connection and access sections", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  document.body.append(host);
+  const group = {provider:"default",group:"vpn-users"};
+  const panel = {id:1,name:"Lab",enabled:false,limit:1,profile:"office",inboundId:7,revision:"rev",...group};
+  const scroll = vi.fn();
+  const previous = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {configurable:true,writable:true,value:scroll});
+  try {
+    vi.stubGlobal("fetch", async (url:string) => Response.json(url.endsWith("/admin/panels")
+      ? {panels:[]}
+      : {panels:[panel],profiles:["office"],groups:[group],users:[],total:0}));
+    await act(async()=>root.render(<Shell area="admin" brand={defaultBrand} signOut={async()=>{}}>
+      <AdminPage manage onSignOut={async()=>{}} /></Shell>));
+    await click("VPN panels");
+    const trigger = [...host.querySelectorAll("button")].find(b=>b.textContent==="New connection")!;
+    await act(async()=>{trigger.focus();trigger.click();});
+    const title = host.querySelector<HTMLHeadingElement>(".panel-form-head h3")!;
+    expect(title.textContent).toBe("New connection");
+    expect(document.activeElement).toBe(title);
+    expect(scroll).toHaveBeenCalled();
+    const form = title.closest("form")!;
+    const legends = [...form.querySelectorAll("legend")].map(l=>l.textContent);
+    expect(legends).toContain("Connection");
+    expect(legends).toContain("Access and limit");
+    const checkbox = form.querySelector<HTMLInputElement>(".group-picker input[type=checkbox]")!;
+    expect(checkbox.closest("label.check-row")).not.toBeNull();
+    expect(checkbox.nextElementSibling?.tagName).toBe("SPAN");
+    await click("Cancel");
+    expect(host.querySelector(".panel-connection-form")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    const editTrigger = [...host.querySelectorAll("button")].find(b=>b.textContent==="Edit")!;
+    await click("Edit");
+    const editTitle = host.querySelector<HTMLHeadingElement>(".panel-form-head h3")!;
+    expect(editTitle.textContent).toBe("Edit: Lab");
+    expect(document.activeElement).toBe(editTitle);
+    await click("Cancel");
+    expect(host.querySelector(".panel-connection-form")).toBeNull();
+    expect(document.activeElement).toBe(editTrigger);
+  } finally {
+    if (previous) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", previous);
+    else delete (HTMLElement.prototype as unknown as {scrollIntoView?: unknown}).scrollIntoView;
+  }
 });
 
 it("renames an offline panel without enabling it or sending its policy", async () => {
@@ -807,6 +898,7 @@ it("lets only an administrator probe a registered 3X-UI profile", async () => {
     ),
   );
   await click("VPN panels");
+  await click("New connection");
   expect(host.textContent).toContain("office");
   await click("Check connection");
   expect(host.textContent).toContain("VLESS #9");

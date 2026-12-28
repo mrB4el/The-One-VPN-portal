@@ -6,7 +6,7 @@ Use a dedicated PostgreSQL volume. Never attach a shared cluster. Back up the DB
 
 **Before upgrading to 1.12.0:** review failed device removals and rotations. An enabled panel with a matching GUID can resume an exhausted `REVOKE_PENDING` intent on the first worker poll. Depending on panel settings this may restart Xray and briefly disconnect other clients. New network failures wait five minutes between recovery checks per job. A successful probe is not revocation proof. Native panel absence blocks replacement until key revocation can be verified.
 
-1. Set `IMAGE_TAG=1.12.0` or a newer matching release of all three GHCR images
+1. Set `IMAGE_TAG=1.13.0` or a newer matching release of all three GHCR images
    (`the-one-vpn-portal`, `the-one-vpn-portal-web`, `the-one-vpn-portal-db-init`).
    Grant Coolify pull access to any private packages. When upgrading, keep the same
    resource, `pgdata` and credentials. Remove obsolete custom mounts at `/init.sql`,
@@ -52,7 +52,7 @@ It checks the panel GUID, supported version and read access to inbounds, not wri
 worker health or selective revocation. Only enabled local VLESS inbounds with a positive
 port are eligible. A missing saved inbound requires explicit replacement. **Rename**
 changes only the display name and editor revision, even if the panel is disabled or offline.
-For **Add 3X-UI panel**, keep a configured environment profile or set `XUI_PORTAL_PROFILES=true` in the updated Compose file with `COMPOSE_PROFILES=xui` and a stable `SUBSCRIPTION_KEY_HEX`. The flag must reach migrate, API and worker. See [onboarding](connecting-xui.md). Leave both registration and profiles off for identity-only deployments.
+For **Add 3X-UI profile**, keep a configured environment profile or set `XUI_PORTAL_PROFILES=true` in the updated Compose file with `COMPOSE_PROFILES=xui` and a stable `SUBSCRIPTION_KEY_HEX`. The flag must reach migrate, API and worker. See [onboarding](connecting-xui.md). Leave both registration and profiles off for identity-only deployments.
 
 **Optional portal-managed token (1.2.0).** After applying migration
 `20261222140000_xui_token` and the managed XUI grants, set `managedToken: true`

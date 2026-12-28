@@ -1229,6 +1229,86 @@ beforeEach(async()=>{
   await db.userGroup.deleteMany({where:{group:{providerId:ISSUER,name:"vpn-users"}}});
 });
 
+it.each(["fresh","existing","legacy","rotate"])("Native slot release: %s", async scenario => {
+  const profile = `native_${scenario}`;
+  const {config,guid,key}=xuiDeleteLab(profile);
+  const revision=crypto.randomUUID();
+  const backend = await db.backend.create({data:{name:profile,kind:"3xui",enabled:true,
+    credentialsRef:`xui:${profile}`,baseUrl:config.xuiProfiles![0]!.base,
+    capabilitiesJson:{profile,guid,revision,protocol:"CSQTT",native:true,inboundId:9,
+      provider:"default",group:"vpn-users",limit:1}}});
+  const backendId=backend.id;
+  const {userId,sessionId}=await seedUser(profile,"USER");
+  const group=await db.group.upsert({where:{providerId_name:{providerId:ISSUER,name:"vpn-users"}},
+    create:{providerId:ISSUER,name:"vpn-users"},update:{}});
+  await db.userGroup.create({data:{userId,groupId:group.id}});
+  await db.backendUser.create({data:{userId,backendId,desiredStatus:"enabled",confirmedStatus:"enabled",lastSyncedAt:new Date()}});
+  const d=await db.vpnDevice.create({data:{userId,backendId,title:"Phone",protocol:"CSQTT",confirmedStatus:"enabled"}});
+  const identity=vlessIdentity({deviceId:d.id,inboundId:9,panelGuid:guid},key);
+  await db.vpnDevice.update({where:{id:d.id},data:{backendResourceId:identity.email}});
+  let present=false,writes=0;
+  const send:typeof fetch=async (url,init)=>{
+    if(init?.method==="POST") writes++;
+    const path=String(url).split("/panel/api/").pop();
+    const obj=path==="server/status" ? {panelGuid:guid,panelVersion:"3.12.0-lucx.431"} :
+      path==="inbounds/list" ? [{id:9,protocol:"csqtt",enable:true,port:443,settings:{clients:[]}}] :
+      path==="clients/list" ? (present?[{...identity,uuid:identity.id,inboundIds:[9]}]:[]) : null;
+    return Response.json({success:true,obj});
+  };
+  const local=await buildApp({config,db,logger:pino({level:"silent"}),oidc:fakeOidc(),xuiFetch:send});
+  try {
+    const cookies={[config.cookieName]:sessionId};
+    const headers={"x-csrf-token":(await local.inject({url:"/api/me",cookies})).json().csrfToken};
+    const url="/api/me/devices";
+    const slots=async()=> (await local.inject({url,cookies})).json().panels[0];
+    const reserve=()=>local.inject({url,method:"POST",cookies,headers,payload:{backendId,title:"Phone"}});
+    expect((await local.inject({url:`${url}/${d.id}/${scenario==="rotate"?"rotate":"remove"}`,method:"POST",cookies,headers})).statusCode).toBe(202);
+    const {runManagedOnce}=await import("../../src/workers/managed-xui.js");
+    const tick=()=>runManagedOnce(db,config,backendId,send);
+    const job=await db.syncJob.findFirstOrThrow({where:{userId,backendId,action:"suspend"}});
+    if (scenario==="fresh" || scenario==="rotate") {
+      expect(await tick()).toBe("FAILED");
+      expect((await db.syncJob.findUniqueOrThrow({where:{id:job.id}})).lastError).toBe("PANEL_REMOVED_UNVERIFIED");
+    }
+    if(scenario==="rotate") {
+      expect((await slots()).used).toBe(1);
+      expect((await reserve()).statusCode).toBe(409);
+      return;
+    }
+    if(scenario!=="fresh") {
+      // Restore an old version's unresolved device, including a generic error.
+      const {removalBinding}=await import("../../src/services/retry-removal.js");
+      const where={id:job.id};
+      await db.syncJob.update({where,data:{status:"FAILED",attempts:1,completedAt:new Date(),
+        lastError:scenario==="legacy"?"BACKEND_UNAVAILABLE":"PANEL_REMOVED_UNVERIFIED",
+        payloadJson:{...job.payloadJson as object,binding:removalBinding(userId,backend,d.id,identity.email)},
+      }});
+      const offline=async()=>{throw Error("offline")};
+      await runManagedOnce(db,config,backendId,offline);
+      expect((await slots()).used).toBe(1);
+      await db.syncJob.update({where,data:{availableAt:new Date(0)}});
+      present=true;
+      await tick();
+      expect((await slots()).used).toBe(1);
+      present=false;
+      await db.syncJob.update({where,data:{availableAt:new Date(0)}});
+      await tick();
+    }
+    await tick();
+    expect(writes).toBe(0);
+    expect(await slots()).toMatchObject({used:0,issued:[]});
+    expect(await db.vpnDevice.findUniqueOrThrow({where:{id:d.id}})).toMatchObject({
+      backendResourceId:identity.email,subscriptionCiphertext:null,desiredStatus:"removed_unverified",
+    });
+    expect(await db.auditEvent.count({where:{action:"device.slot_released",targetId:String(d.id)}})).toBe(1);
+    expect((await local.inject({url:"/api/me/subscriptions",cookies})).json().devices).toEqual([]);
+    expect((await db.syncJob.findUniqueOrThrow({where:{id:job.id}})).status).toBe("FAILED");
+    expect(await db.syncJob.count({where:{userId,backendId,action:"provision"}})).toBe(0);
+    expect((await reserve()).statusCode).toBe(201);
+    expect((await reserve()).statusCode).toBe(409);
+  } finally {await local.close()}
+});
+
 it.each(["normal","admin","auto"])("managed xui removal deletes the client, confirms absence, and records disabled: %s", async scenario => {
   const { config, guid, clients, bulkDel, send } = xuiDeleteLab(`removal_${scenario}`);
   const local = await buildApp({ config, db, logger: pino({ level: "silent" }), oidc: fakeOidc(), xuiFetch: send });

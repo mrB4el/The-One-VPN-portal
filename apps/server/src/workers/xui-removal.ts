@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { Backend, PrismaClient } from "@prisma/client";
+import type { Backend, PrismaClient, Prisma, SyncJob } from "@prisma/client";
+import { recordAudit } from "../services/audit.js";
 import { removalIntent as payloadSchema, removalBinding, requeueRemoval } from "../services/retry-removal.js";
 import type { AppConfig } from "../config.js";
 import { ApiError } from "../errors.js";
@@ -29,6 +30,65 @@ async function bounded<T>(call: (signal: AbortSignal) => Promise<T>) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// Removing an owner's slot and certifying key revocation are independent facts.
+// Keep the remote identity for future suspension; never issue a replacement here.
+async function retireSlot(tx: Prisma.TransactionClient, job: SyncJob, deviceId: number) {
+  const {userId,backendId} = job;
+  const changed = await tx.vpnDevice.updateMany({
+    where:{id:deviceId,userId,backendId,protocol:"CSQTT",desiredStatus:"remove",subscriptionCiphertext:null},
+    data:{desiredStatus:"removed_unverified",confirmedStatus:"panel_absent"},
+  });
+  if (changed.count) await recordAudit(tx,{
+    actorType:"system",action:"device.slot_released",success:true,backendId,
+    targetType:"device",targetId:String(deviceId),
+    metadata:{jobId:job.id,revocationConfirmed:false,code:"PANEL_REMOVED_UNVERIFIED"},
+  });
+}
+
+// One read-only panel check per old request per cooldown. A historical error
+// (including ambiguous pre-1.12 errors) never suffices to release capacity.
+async function reconcileSlot(db: PrismaClient, backend: Backend, config: AppConfig, send: typeof fetch) {
+  const entry = resolvePanel(config,backend);
+  if (!backend.enabled || !entry || entry.policy.protocol !== "CSQTT" || !mode(entry.policy,entry.target).native) return;
+  const backendId=backend.id;
+  const [job] = await db.$queryRaw<SyncJob[]>`
+    SELECT j.* FROM "SyncJob" j JOIN "VpnDevice" d ON d."backendId"=j."backendId" AND d."userId"=j."userId"
+      AND d.id::text = j."payloadJson"->>'deviceId'
+    WHERE j."backendId"=${backendId} AND j.action='suspend' AND j.status='FAILED'
+      AND j."lastError" IN ('PANEL_REMOVED_UNVERIFIED','BACKEND_UNAVAILABLE')
+      AND j."payloadJson"->>'operation'='remove' AND d."desiredStatus"='remove' AND d.protocol='CSQTT'
+      AND j."availableAt"<=clock_timestamp() ORDER BY j."availableAt",j.id LIMIT 1`;
+  if (!job) return;
+  const p=payloadSchema.safeParse(job.payloadJson).data;
+  const {id,userId}=job;
+  const reserved=await db.syncJob.updateMany({where:{id,status:"FAILED",availableAt:job.availableAt},
+    data:{availableAt:new Date(Date.now()+300_000)}});
+  if (!reserved.count || !p?.binding || p.operation!=="remove" || p.revision!==entry.policy.revision ||
+      job.idempotencyKey!==suspensionKey(p.assignmentId,p.version,p.deviceId)) return;
+  const {deviceId}=p;
+  const device=await db.vpnDevice.findUnique({where:{id:deviceId}});
+  const externalId=device?.backendResourceId;
+  if (!externalId || removalBinding(userId,backend,deviceId,externalId)!==p.binding) return;
+  const {target,policy}=entry;
+  const client=new XuiClient(target.base,target.token,send,mode(policy,target));
+  const absent=await bounded(signal=>client.nativeClientAbsent({deviceId,panelGuid:policy.guid,
+    inboundId:policy.inboundId},target.key,externalId,signal)).catch(()=>false);
+  if (!absent) return;
+  await db.$transaction(async tx=>{
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "BackendUser" WHERE id=${p.assignmentId} FOR UPDATE`;
+    const [panel]=await tx.$queryRaw<Backend[]>`SELECT * FROM "Backend" WHERE id=${backendId} FOR SHARE`;
+    const current=panel?.enabled && resolvePanel(config,panel);
+    if (!current || current.policy.revision!==p.revision || current.policy.guid!==policy.guid ||
+        current.policy.inboundId!==policy.inboundId || current.policy.protocol!=="CSQTT" ||
+        !mode(current.policy,current.target).native ||
+        !await tx.backendUser.count({where:{id:p.assignmentId,userId,backendId,version:p.version,desiredStatus:"enabled"}}) ||
+        !await tx.syncJob.count({where:{id,status:"FAILED",attempts:job.attempts,lastError:job.lastError}}) ||
+        !await tx.vpnDevice.count({where:{id:deviceId,userId,backendId,backendResourceId:externalId}})) return;
+    await retireSlot(tx,job,deviceId);
+  });
 }
 
 // Revoke one device's client on a managed 3X-UI panel by deletion (ADR-0008).
@@ -65,7 +125,10 @@ export async function runXuiRemoval(
       }
     }
   }
-  if (!claimed) return "IDLE";
+  if (!claimed) {
+    await reconcileSlot(db,backend,config,fetchImpl);
+    return "IDLE";
+  }
   const job = claimed;
   const { userId, backendId, id, attempts, idempotencyKey } = job;
   const parsed = payloadSchema.safeParse(job.payloadJson);
@@ -137,6 +200,11 @@ export async function runXuiRemoval(
           token: entry.target.token,
           key: entry.target.key,
         };
+      if (result.code === "PANEL_REMOVED_UNVERIFIED" && payload.operation === "remove") {
+        const live = resolvePanel(config,assignment.backend);
+        if (live && live.policy.revision === payload.revision && live.policy.protocol === "CSQTT" &&
+            mode(live.policy,live.target).native) await retireSlot(tx,job,device.id);
+      }
       if (result.status === "DONE" && payload.operation) {
         // Free capacity only on panel readback. A fresh row means a new UUID;
         // the replacement passes the normal provision policy checkpoint.

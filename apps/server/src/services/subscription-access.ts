@@ -39,6 +39,9 @@ export async function subscriptionAccess(
         },
       },
       devices: {
+        // Retain unresolved credentials for administrator audit and future cleanup,
+        // but do not expose retired slots in the owner's catalog or quota.
+        where: { desiredStatus: { not: "removed_unverified" } },
         select: {
           id: true,
           title: true,

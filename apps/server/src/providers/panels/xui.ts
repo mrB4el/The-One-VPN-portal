@@ -301,6 +301,14 @@ export class XuiClient {
     return { panelEnabled: enable };
   }
 
+  // Historical remove requests: inspect ownership only, never issue a second delete.
+  async nativeClientAbsent(input: VlessAssignment, key: string, externalId: string, signal?: AbortSignal) {
+    if (this.variant.protocol !== "CSQTT" || !this.variant.native) return false;
+    const client = vlessIdentity(input,key);
+    if (client.email !== externalId) return false;
+    return await this.lucxState(input,client,signal,true) === undefined;
+  }
+
   // Revocation primitive (ADR-0008): remove the client entirely. Deletion denies
   // reconnect and kills the subscription; readback is the source of truth, so a
   // lost response is resolved by re-reading, never by blind retry.

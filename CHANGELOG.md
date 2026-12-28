@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-28
+
+- Redesign 3X-UI administration: separate user connections from server profiles, on-demand connection form and labelled device limits.
+- CSQTT Native explicit removal releases the owner's device slot after panel-confirmed absence. Keep failed revocation and identity for administrators; no automatic replacement.
+- Recheck older failed Native removals read-only, avoid blind deletion and retain audit.
+
+
 ## [1.12.0] - 2026-12-28
 
 - ADMIN: retry eligible failed resync and device revocation jobs individually or from the filtered list. Confirm the affected panels first. Stale selections are skipped; retries are audited.
