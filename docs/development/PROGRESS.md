@@ -7,7 +7,7 @@
 - **Last updated:** 2026-12-28
 - **Live 1.13.0** (`9a022c5`, tag `v1.13.0`): GitHub release published, three GHCR images verified, Coolify IMAGE_TAG 1.12.0 → 1.13.0. `https://sos.mcc-soft.de/healthz` ok, SPA asset has new panel editor strings, `/api/providers` 200, preflight 204 with sos CORS; Web/API/Postgres healthy, Worker running unknown. No migration. Server 349/349, web 77/77.
 - **Production target:** `https://sos.mcc-soft.de` (TLS fixed; old portal host returns 503).
-- **Working tree 1.14.1:** Fix disable validation for saved `accessGroups` (reference comparison caused 400 `Invalid panel settings`). RED integration test reproduced with array-valued policy; server 351/351, typecheck/build; no migration.
+- **Committed 1.14.1 (`ca09d9a`, not pushed/deployed):** Fix disable validation for saved `accessGroups` (reference comparison caused 400 `Invalid panel settings`). RED integration test reproduced with array-valued policy; server 351/351, typecheck/build; no migration.
 - **Live 1.14.0** (`1b72704`, tag `v1.14.0`): GitHub release, three GHCR images verified, Coolify IMAGE_TAG 1.13.0 → 1.14.0. `https://sos.mcc-soft.de/healthz` ok, SPA asset contains `memberCheckBase` and `3.12.0-lucx.434`, `/api/providers` 200, preflight CORS sos. No migration. Server 351/351, web 79/79, typecheck/build passed. Production `nsk` is LucX .434 per operator; verification fields still need configuration.
 - **CSQTT Native verification:** profile fields `memberCheckBase`/`memberCheckKey` (encrypted, never returned). Only trusted HTTPS URL with `/api/clients` works; direct self-signed `:46002` and cert SAN mismatch rejected. Prefer CSQTT `webPath` behind the LucX site (e.g. `https://nsk.0xl.click/<webPath>/`) plus panel password.
 - **Working tree after 1.12.0:** Separate connection and profile controls in editor. Explicit Native remove: free slot on verified panel absence, retain unresolved revocation and ownership record for operators. No automatic replacement; Strict, rotation and account suspension unchanged. RED → GREEN 4/4: Native fresh, existing, legacy and rotation. Worker checks old explicit removals read-only; keeps `removed_unverified` for follow-up and logs `device.slot_released`.
@@ -23,6 +23,21 @@
 - **2026-12-25 Native:** Temporary client on LucX .431 returned the shared inbound link initially, then a different stable link. Confirmed panel cleanup and original seven records; no member or traffic guarantee. Native compares two samples with the shared baseline on both sides. A failed removal confirmation blocks replacement. Real portal issuance not tested. Candidate checks: server 343/343, web 65/65; typecheck and builds passed.
 - **Working tree, 2026-12-25:** Newly enabled assignments on creation capture an upper user ID. The 3X-UI worker scans at most 16 accounts per transaction, rechecks group policy and status, and shares the normal reservation/outbox path. Cursor progress is atomic with jobs. No retroactive sweep of older panels. No migration. Server 342/342 and web 65/65 passed, typecheck/build passed.
 - **LucX:** Optional automatic CSQTT key from the sole local inbound, pinned same-origin HTTPS proxy only. Native clients/links uses the shared fallback and does not prove individual revocation. See docs/connecting-xui.ru.md. nginx syntax and negative routes checked in isolated Docker; live proxy, issuance and cleanup still unverified. No production changes.
+
+## In progress — 2026-12-28
+
+### 1.14.1 hotfix
+- Committed to `develop` as `ca09d9a` (`fix: allow disabling panels with saved access groups`); not pushed, tagged, released or deployed.
+- Cause: disabling a panel compared `accessGroups` arrays by reference, returning 400 `INVALID_REQUEST` / “Check the request parameters.” Fixed by comparing normalized `policyGroups(...)`, leaving other policy checks strict.
+- Verification: RED integration test in `apps/server/test/integration/xui-editor.test.ts`; server **351/351**, server typecheck/build passed. Web unchanged (last verified 79/79).
+- Next: push `develop`, bump/release `v1.14.1` through CI/GHCR, then Coolify `IMAGE_TAG=1.14.1` and verify `/healthz`, SPA asset and `/api/providers`.
+
+### LucX via Coolify (new separate instance)
+- Target: Coolify project `Last hope VPN` → `production`, server `mcc-ru-1` (`api-backend-01.mcc-soft.de`, IP `178.236.240.9`), domain `lucx.mcc-soft.de`, SQLite in Docker volumes.
+- Coolify resource created: service `lucx` (UUID `hurvjn8wvxw9vz8y4wra6g2g`), currently **Exited / not deployed**; its compose service is `lucx`.
+- Compose baseline: image `ghcr.io/alexeylcp/lucx-ui:v3.12.0-lucx.434`; `expose: 2053`; `cap_add: NET_ADMIN, NET_RAW`; env `XUI_ENABLE_FAIL2BAN=true`, `XUI_SKIP_HSTS=true`, `XUI_PORT=2053`; named volumes `lucx_db:/etc/x-ui`, `lucx_cert:/root/cert`, `lucx_acme:/root/.acme.sh`.
+- Blocker: DNS record for `lucx.mcc-soft.de` does not exist yet. Create `A lucx.mcc-soft.de → 178.236.240.9` (optional `AAAA → 2a12:5940:d964::2`).
+- Next: configure Coolify domain/FQDN for service `lucx` port `2053`, deploy, confirm container is running, read generated initial admin credentials from container logs, verify HTTPS certificate and login, then add/publish VPN inbound ports and configure CSQTT panel verification. Do not expose the panel before reviewing generated credentials.
 
 ---
 
