@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.14.1] - 2026-12-28
+
+- Fix disabling a 3X-UI panel that has multiple access groups. Array-valued `accessGroups` is compared by normalized group contents instead of object identity. No schema change.
+
+
 ## [1.14.0] - 2026-12-28
 
 - Support LucX-UI `3.12.0-lucx.431` and `3.12.0-lucx.434`.

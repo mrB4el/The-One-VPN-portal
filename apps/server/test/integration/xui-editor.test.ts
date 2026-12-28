@@ -194,6 +194,7 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
     expect(again.key===extra.key && again.token==="replacement").toBe(true);
     expect((await app.inject({...post,payload:{profile:payload.id}})).statusCode).toBe(200);
     const policy = {profile: profile.id, guid, inboundId: 7, provider: "default", group: "staff",
+      accessGroups: [{provider: "default", group: "staff"}],
       limit: 1, revision: "8ec55ad6-84d0-41f3-914c-2a83bf073408"};
     const backend = await db.backend.create({data: {kind:"3xui", name:"Office inventory test",
       baseUrl: profile.base, credentialsRef: "xui:editor_lab", enabled: true, capabilitiesJson: policy}});

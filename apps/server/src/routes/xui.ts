@@ -211,8 +211,9 @@ export function xuiRoutes(
           (!prior ||
             !old ||
             name !== old.name || prior.protocol !== policy.protocol ||
+            JSON.stringify(policyGroups(prior)) !== JSON.stringify(selectedGroups) ||
             Object.entries(policy).some(
-              ([k, v]) => prior[k as keyof typeof policy] !== v,
+              ([k, v]) => k !== "accessGroups" && prior[k as keyof typeof prior] !== v,
             ))
         )
           throw invalid();
