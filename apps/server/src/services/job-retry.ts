@@ -8,6 +8,8 @@ import { recordAudit } from "./audit.js";
 import { subscriptionAccess } from "./subscription-access.js";
 import type { PanelModules } from "../providers/panels/modules.js";
 
+import { retryableRemoval, requeueRemoval } from "./retry-removal.js";
+
 const intent = z.object({ assignmentId: z.number().int().positive(), version: z.number().int().nonnegative() }).strict();
 const conflict = () => new ApiError("CONFLICT", "Job cannot be retried", 409);
 
@@ -20,14 +22,21 @@ function exhaustedResync(job: SyncJob) {
 }
 
 export function retryCandidate(modules: PanelModules, job: SyncJob & {backend: Backend}) {
+  if (job.action === "suspend") return retryableRemoval(job, modules.devicePolicy(job.backend));
   return exhaustedResync(job) && !!modules.resyncRetry(job.backend, job.lastError);
 }
 
 // Keep the original terminal record and its fencing token. Serialize with admin resync
 // and the worker; a successor permanently supersedes this retry decision.
-export async function retryJob(tx: Prisma.TransactionClient, config: AppConfig, modules: PanelModules, id: number, actorId: number) {
+export async function retryJob(tx: Prisma.TransactionClient, config: AppConfig, modules: PanelModules, id: number, actorId: number, expectedAttempts?:number) {
   const source = await tx.syncJob.findUnique({ where: { id } });
   if (!source) throw new ApiError("NOT_FOUND", "Unknown job", 404);
+  if (expectedAttempts !== undefined && expectedAttempts !== source.attempts) throw conflict();
+  if (source.action === "suspend") {
+    const queued = await requeueRemoval(tx,source,panel=>modules.devicePolicy(panel),actorId);
+    if (!queued) throw conflict();
+    return queued;
+  }
   if (!exhaustedResync(source)) throw conflict();
   const { userId, backendId } = source;
   await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`;
@@ -54,7 +63,7 @@ export async function retryJob(tx: Prisma.TransactionClient, config: AppConfig, 
   } });
   await recordAudit(tx, {
     actorType: "admin", actorId: String(actorId), action: "admin.job.retry", success: true,
-    targetType: "job", targetId: String(id), backendId, metadata: { jobId: job.id, userId },
+    targetType: "job", targetId: String(id), backendId, metadata: { jobId: job.id, userId, attempts:source.attempts, code:source.lastError },
   });
   return { sourceId: id, jobId: job.id };
 }

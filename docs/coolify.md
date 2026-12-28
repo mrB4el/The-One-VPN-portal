@@ -4,7 +4,9 @@ Use `docker-compose.coolify.yml` from the repository root or paste it into a Com
 SQL is embedded in the images. No repository preservation or host SQL mounts are needed.
 Use a dedicated PostgreSQL volume. Never attach a shared cluster. Back up the DB and keys before upgrades.
 
-1. Set `IMAGE_TAG=1.11.1` or a newer matching release of all three GHCR images
+**Before upgrading to 1.12.0:** review failed device removals and rotations. An enabled panel with a matching GUID can resume an exhausted `REVOKE_PENDING` intent on the first worker poll. Depending on panel settings this may restart Xray and briefly disconnect other clients. New network failures wait five minutes between recovery checks per job. A successful probe is not revocation proof. Native panel absence blocks replacement until key revocation can be verified.
+
+1. Set `IMAGE_TAG=1.12.0` or a newer matching release of all three GHCR images
    (`the-one-vpn-portal`, `the-one-vpn-portal-web`, `the-one-vpn-portal-db-init`).
    Grant Coolify pull access to any private packages. When upgrading, keep the same
    resource, `pgdata` and credentials. Remove obsolete custom mounts at `/init.sql`,

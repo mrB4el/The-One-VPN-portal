@@ -1229,21 +1229,21 @@ beforeEach(async()=>{
   await db.userGroup.deleteMany({where:{group:{providerId:ISSUER,name:"vpn-users"}}});
 });
 
-it("managed xui removal deletes the client, confirms absence, and records disabled", async () => {
-  const { config, guid, clients, bulkDel, send } = xuiDeleteLab();
+it.each(["normal","admin","auto"])("managed xui removal deletes the client, confirms absence, and records disabled: %s", async scenario => {
+  const { config, guid, clients, bulkDel, send } = xuiDeleteLab(`removal_${scenario}`);
   const local = await buildApp({ config, db, logger: pino({ level: "silent" }), oidc: fakeOidc(), xuiFetch: send });
   try {
-    const adminSession = (await seedUser("removal-admin", "ADMIN")).sessionId;
+    const adminSession = (await seedUser(`removal-admin-${scenario}`, "ADMIN")).sessionId;
     const cookies = { [config.cookieName]: adminSession };
     const csrf = (await local.inject({ url: "/api/me", cookies })).json().csrfToken;
     const admin = await local.inject({
       url: "/api/admin/xui", method: "POST", cookies,
       headers: { "x-csrf-token": csrf },
-      payload: { name: crypto.randomUUID(), profile: "removal", inboundId: 9, provider: "default", group: "vpn-users", limit: 2, enabled: true },
+      payload: { name: crypto.randomUUID(), profile: `removal_${scenario}`, inboundId: 9, provider: "default", group: "vpn-users", limit: 2, enabled: true },
     });
     expect(admin.statusCode).toBe(200);
     const backendId = admin.json().id;
-    const { userId } = await seedUser("removal-target", "USER");
+    const { userId } = await seedUser(`removal-target-${scenario}`, "USER");
     await db.userGroup.create({ data: { userId, groupId: (await db.group.upsert({ where: { providerId_name: { providerId: ISSUER, name: "vpn-users" } }, create: { providerId: ISSUER, name: "vpn-users" }, update: {} })).id } });
     const assignment = await db.backendUser.create({ data: { userId, backendId, desiredStatus: "disabled", version: 1 } });
     const device = await db.vpnDevice.create({ data: { userId, backendId, protocol: "VLESS", policy: "xui-slot:dev", title: "Laptop", desiredStatus: "enabled", confirmedStatus: "enabled" } });
@@ -1254,6 +1254,47 @@ it("managed xui removal deletes the client, confirms absence, and records disabl
       idempotencyKey:`suspend:${assignment.id}:1`,payloadJson:{assignmentId:assignment.id,version:1}}});
     await db.syncJob.create({ data: { userId, backendId, action: "suspend", idempotencyKey: `suspend:${assignment.id}:1:${device.id}`, payloadJson: { assignmentId: assignment.id, version: 1, deviceId: device.id } } });
     const { runManagedOnce } = await import("../../src/workers/managed-xui.js");
+    if (scenario !== "normal") {
+      const where = {idempotencyKey:`suspend:${assignment.id}:1:${device.id}`};
+      await db.syncJob.update({where,data:{attempts:4}});
+      const offline=async()=>{throw Error("offline")};
+      expect(await runManagedOnce(db,config,backendId,offline)).toBe("FAILED");
+      const job=await db.syncJob.findUniqueOrThrow({where});
+      const auth={cookies,headers:{"x-csrf-token":csrf}};
+      const list=await local.inject({url:"/api/admin/jobs?status=FAILED",...auth});
+      expect(list.json().jobs.find((j:{id:number})=>j.id===job.id)).toMatchObject({retryCandidate:true,lastError:"PANEL_OFFLINE"});
+      if(scenario==="admin") {
+        const req={method:"POST" as const,url:"/api/admin/jobs/retry-failed",payload:{jobs:[{id:job.id,attempts:job.attempts}]}};
+        expect((await local.inject({...req,cookies})).statusCode).toBe(403);
+        const oc={[config.cookieName]:(await seedUser("bulk-op","OPERATOR")).sessionId};
+        const token=(await local.inject({url:"/api/me",cookies:oc})).json().csrfToken;
+        expect((await local.inject({...req,cookies:oc,headers:{"x-csrf-token":token}})).statusCode).toBe(403);
+        const both=await Promise.all([1,2].map(()=>local.inject({...req,...auth})));
+        expect(both.map(v=>v.json().queued).sort()).toEqual([0,1]);
+        const single = () => local.inject({url:`/api/admin/jobs/${job.id}/retry`,method:"POST",...auth});
+        expect((await single()).statusCode).toBe(409);
+        // Simulate process death after the authorized retry claim.
+        await db.syncJob.update({where,data:{status:"RUNNING",startedAt:new Date(0),attempts:6}});
+        expect(await runManagedOnce(db,config,backendId,send)).toBe("FAILED");
+        expect((await db.syncJob.findUniqueOrThrow({where})).lastError).toBe("LEASE_EXHAUSTED");
+        expect((await single()).statusCode).toBe(200);
+      } else {
+        await db.syncJob.update({where,data:{availableAt:new Date(0)}});
+        const stuck = runManagedOnce(db, config, backendId, () => new Promise<Response>(()=>{}));
+        expect(await Promise.race([stuck,new Promise(resolve=>setTimeout(()=>resolve("hung"),12000))])).not.toBe("hung");
+        await db.syncJob.update({where,data:{availableAt:new Date(0)}});
+        await runManagedOnce(db,config,backendId,offline);
+        expect((await db.syncJob.findUniqueOrThrow({where})).attempts).toBe(5);
+        await db.syncJob.update({where,data:{availableAt:new Date(0)}});
+        const noop:typeof send = (url,init) => String(url).endsWith("clients/bulkDel")
+          ? Promise.resolve(Response.json({success:false})) : send(url,init);
+        expect(await runManagedOnce(db,config,backendId,noop)).toBe("FAILED");
+        const failed = await db.syncJob.findUniqueOrThrow({where});
+        expect(failed).toMatchObject({attempts:6,lastError:"REVOKE_PENDING"});
+        expect(failed.availableAt.getTime()).toBeGreaterThan(Date.now()+290000);
+        await db.syncJob.update({where,data:{availableAt:new Date(0)}});
+      }
+    }
     expect(await runManagedOnce(db, config, backendId, send)).toBe("DONE");
     expect(await db.syncJob.findUniqueOrThrow({where:{id:legacy.id}})).toMatchObject({status:"PENDING",attempts:0});
     expect(bulkDel).toEqual([{ emails: [identity.email], keepTraffic: false }]);
@@ -1415,6 +1456,24 @@ it.each(["block", "race", "rotate", "remove", "failed", "first", "denied", "offl
       const old = clients[1]!.id;
       expect((await submit()).statusCode).toBe(202);
       expect((await submit()).statusCode).not.toBe(202);
+      if (scenario === "remove") {
+        const source = await db.syncJob.findFirstOrThrow({where:{backendId,userId,action:"suspend"}});
+        const where={id:source.id};
+        await db.syncJob.update({where,data:{attempts:4}});
+        expect(await runManagedOnce(db,config,backendId,async()=>{throw Error("offline")})).toBe("FAILED");
+        const issued = async () => (await local.inject({url,...owner})).json().panels.find((p:{backendId:number})=>p.backendId===backendId).issued;
+        expect(await issued()).toContainEqual(expect.objectContaining({id:phone,pending:true,revocationError:"PANEL_OFFLINE"}));
+        const retry=()=>local.inject({url:`/api/admin/jobs/${source.id}/retry`,method:"POST",cookies,headers:{"x-csrf-token":csrf}});
+        await db.syncJob.update({where,data:{lastError:"PANEL_REMOVED_UNVERIFIED"}});
+        expect((await retry()).statusCode).toBe(409);
+        expect(await issued()).toContainEqual(expect.objectContaining({id:phone,revocationError:"PANEL_REMOVED_UNVERIFIED"}));
+        await db.syncJob.update({where,data:{lastError:"REVOKE_PENDING"}});
+        await db.vpnDevice.update({where:{id:phone},data:{desiredStatus:"enabled"}});
+        expect((await retry()).statusCode).toBe(409);
+        await db.vpnDevice.update({where:{id:phone},data:{desiredStatus:"remove"}});
+        expect((await retry()).json()).toEqual({sourceId:source.id,jobId:source.id});
+        expect((await db.syncJob.findUniqueOrThrow({where})).attempts).toBe(5);
+      }
       expect((await local.inject({ url: `/api/me/subscriptions/${phone}/reveal`, method: "POST", ...owner })).statusCode).not.toBe(200);
       expect(await tick()).toBe("DONE");
       expect(clients.map(c => c.email)).toEqual([emails[0]]);

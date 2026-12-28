@@ -799,11 +799,21 @@ function Jobs({ revision, manage, busy, lock, refresh }: {
   const { t, date, error } = useUI();
   const [pending, review] = useState<SyncJobRow>();
   const [created, report] = useState<number>();
+  const [bulk, setBulk] = useState<{ id: number; attempts: number; backendId: number }[]>();
+  const [bulkResult, reportBulk] = useState<{ queued: number; skipped: number }>();
   const [failureText, fail] = useState<string>();
-  React.useEffect(() => review(undefined), [revision]);
+  React.useEffect(() => { review(undefined); setBulk(undefined); }, [revision]);
+  const isRetryable = (j: SyncJobRow) =>
+    j.status === "FAILED" && j.retryCandidate && (j.action === "resync" || j.action === "suspend");
+  const [status, set] = useState("");
+  const load = useCallback(() => getAdminJobs(status || undefined), [status]);
+  const { data, failure } = useResource(load, revision);
+  const eligible = (data?.jobs ?? []).filter(isRetryable);
   async function retry() {
     if (!pending || !manage || busy) return;
     lock(true);
+    fail(undefined);
+    reportBulk(undefined);
     try {
       const result = await request(`/api/admin/jobs/${pending.id}/retry`, {method: "POST"}, true) as {sourceId:number; jobId:number};
       if (result?.sourceId !== pending.id || !Number.isSafeInteger(result.jobId) || result.jobId <= 0) throw new Error();
@@ -816,9 +826,46 @@ function Jobs({ revision, manage, busy, lock, refresh }: {
       refresh();
     }
   }
-  const [status, set] = useState("");
-  const load = useCallback(() => getAdminJobs(status || undefined), [status]);
-  const { data, failure } = useResource(load, revision);
+  function askBulk() {
+    if (!manage || busy || pending) return;
+    const jobs = eligible.map(j => ({ id: j.id, attempts: j.attempts, backendId: j.backendId }));
+    if (!jobs.length || jobs.length > 200) return;
+    report(undefined);
+    reportBulk(undefined);
+    fail(undefined);
+    review(undefined);
+    setBulk(jobs);
+  }
+  async function retryBulk() {
+    if (!bulk || !manage || busy) return;
+    lock(true);
+    fail(undefined);
+    report(undefined);
+    reportBulk(undefined);
+    const snapshot = bulk;
+    try {
+      const current = eligible;
+      if (snapshot.some(item => !current.some(j =>
+        j.id === item.id && j.attempts === item.attempts && j.backendId === item.backendId))) {
+        fail(t("adm_retryFailedChanged"));
+        setBulk(undefined);
+        return;
+      }
+      const result = await request("/api/admin/jobs/retry-failed", {
+        method: "POST",
+        body: JSON.stringify({ jobs: snapshot.map(({ id, attempts }) => ({ id, attempts })) }),
+      }, true) as { queued: number; skipped: number };
+      if (!result || !Number.isSafeInteger(result.queued) || result.queued < 0 ||
+          !Number.isSafeInteger(result.skipped) || result.skipped < 0) throw new Error();
+      reportBulk({ queued: result.queued, skipped: result.skipped });
+    } catch (e) {
+      fail(error(e));
+    } finally {
+      setBulk(undefined);
+      lock(false);
+      refresh();
+    }
+  }
   return (
     <section className="card admin-panel">
       <div className="toolbar">
@@ -826,7 +873,7 @@ function Jobs({ revision, manage, busy, lock, refresh }: {
           aria-label={t("adm_status")}
           value={status}
           disabled={busy}
-          onChange={(e) => { review(undefined); set(e.target.value); }}
+          onChange={(e) => { review(undefined); setBulk(undefined); set(e.target.value); }}
         >
           <option value="">{t("adm_all")}</option>
           {jobStates.map((s) => (
@@ -835,16 +882,40 @@ function Jobs({ revision, manage, busy, lock, refresh }: {
             </option>
           ))}
         </select>
+        {manage && (
+          <button className="btn" disabled={busy || !eligible.length || !!pending} onClick={askBulk}>
+            {t("adm_retryFailed")}
+          </button>
+        )}
         <span className="muted">{t("adm_queue")}</span>
       </div>
       <p className="muted">{t("c_retryPolicy")}</p>
       {created && <p role="status">{t("c_queued")} #{created}</p>}
+      {bulkResult && (
+        <p role="status">
+          {t("adm_retryFailedResult", { queued: bulkResult.queued, skipped: bulkResult.skipped })}
+        </p>
+      )}
       {failureText && <p role="alert">{failureText} {t("c_verifyHold")}</p>}
       {pending && manage && <div role="alertdialog" className="notice" aria-label={t("adm_retryJob")}>
-        <strong>#{pending.id} · {t("adm_user")} #{pending.userId} · {t("adm_server")} #{pending.backendId}</strong>
-        <p>{t("c_retryScope")}</p>
+        <strong>#{pending.id} · {pending.action} · {t("adm_user")} #{pending.userId} · {t("adm_server")} #{pending.backendId}</strong>
+        <p>{t(pending.action === "suspend" ? "c_retrySuspendScope" : "c_retryScope")}</p>
         <button className="btn primary" disabled={busy} onClick={retry}>{t("adm_confirm")}</button>
         <button className="btn" disabled={busy} onClick={() => review(undefined)}>{t("cancel")}</button>
+      </div>}
+      {bulk && manage && <div role="alertdialog" className="notice" aria-label={t("adm_retryFailed")}>
+        <strong>{t("adm_retryFailedConfirm", { count: bulk.length })}</strong>
+        <p>
+          {t("adm_retryFailedPanels", {
+            panels: [...new Set(bulk.map(j => j.backendId))]
+              .sort((a, b) => a - b)
+              .map(id => `#${id}`)
+              .join(", "),
+          })}
+        </p>
+        <p>{t("adm_retryFailedScope")}</p>
+        <button className="btn primary" disabled={busy} onClick={retryBulk}>{t("adm_confirm")}</button>
+        <button className="btn" disabled={busy} onClick={() => setBulk(undefined)}>{t("cancel")}</button>
       </div>}
       {!data ? (
         <State failure={failure} />
@@ -874,9 +945,9 @@ function Jobs({ revision, manage, busy, lock, refresh }: {
             date(j.completedAt),
             j.lastError ? t(panelJobError(j.lastError)) : "—",
             j.status === "PENDING" && j.attempts > 0 ? date(j.availableAt) : "—",
-            manage && j.retryCandidate && j.action === "resync" && j.status === "FAILED" ?
-              <button className="btn" disabled={busy || !!pending} onClick={() => {
-                report(undefined); fail(undefined); review(j);
+            manage && isRetryable(j) ?
+              <button className="btn" disabled={busy || !!pending || !!bulk} onClick={() => {
+                report(undefined); reportBulk(undefined); fail(undefined); setBulk(undefined); review(j);
               }}>{t("adm_retryJob")}</button> : "—",
           ])}
         />

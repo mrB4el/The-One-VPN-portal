@@ -135,9 +135,9 @@ it("native CSQTT waits out shared fallback and never certifies removal",async()=
   expect(samples).toBeGreaterThanOrEqual(3);
   ambiguous=true;
   await expect(client.sealSubscription(target,key,binding,transport)).rejects.toThrow("XUI_SUB_UNVERIFIED");
-  await expect(client.deleteClient(target,key,identity.email)).rejects.toThrow("XUI_UNCONFIRMED");
+  await expect(client.deleteClient(target,key,identity.email)).rejects.toThrow("PANEL_REMOVED_UNVERIFIED");
   expect(added).toBe(false);
-  await expect(client.deleteClient(target,key,identity.email)).rejects.toThrow("XUI_UNCONFIRMED");
+  await expect(client.deleteClient(target,key,identity.email)).rejects.toThrow("PANEL_REMOVED_UNVERIFIED");
 });
 for (const protocol of ["CSQTT","AWG3.1","AWG3.0","VLESS"] as const) {
  it(`issues only verified ${protocol} and confirms deletion`,async()=>{

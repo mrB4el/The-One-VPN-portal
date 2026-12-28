@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { subscriptions } from "./portal";
 import { useUI } from "../ui";
 import { request } from "../api";
+import { safeJobError } from "./job-errors";
 import { useResource } from "./useResource";
 
 type SlotPanel = {
@@ -11,7 +12,13 @@ type SlotPanel = {
   limit: number;
   used: number;
   devices: { id: number; title: string }[];
-  issued?: { id: number; title: string; pending: boolean; failed?: boolean }[];
+  issued?: {
+    id: number;
+    title: string;
+    pending: boolean;
+    failed?: boolean;
+    revocationError?: string;
+  }[];
 };
 const endpoint = "/api/me/devices";
 const load = () => request(endpoint) as Promise<{ panels: SlotPanel[] }>;
@@ -55,7 +62,7 @@ export function DeviceSlots({ onIssued }: { onIssued: () => void }) {
     };
   }, [watch, onIssued]);
   useEffect(() => {
-    const pending = data?.panels?.flatMap(p => p.issued?.filter(d => d.pending) ?? []) ?? [];
+    const pending = data?.panels?.flatMap(p => p.issued?.filter(d => d.pending && !d.revocationError) ?? []) ?? [];
     if (!pending.length) return;
     let live = true;
     let attempts = 0;
@@ -64,7 +71,8 @@ export function DeviceSlots({ onIssued }: { onIssued: () => void }) {
       try {
         const { panels } = await load();
         if (!live) return;
-        if (pending.some(d => !panels.some(p => p.issued?.some(item => item.id === d.id && item.pending)))) {
+        if (pending.some(d => !panels.some(p => p.issued?.some(item =>
+          item.id === d.id && item.pending && !item.revocationError)))) {
           onIssued();
           return;
         }
@@ -132,21 +140,26 @@ export function DeviceSlots({ onIssued }: { onIssued: () => void }) {
             aria-label={`${p.name}: ${t("c_quota")}`}
           />
           {p.used >= p.limit && <small>{t("c_full")}</small>}
-          {p.issued?.map(d => (
-            <div className="device" key={d.id}>
-              <div>
-                <strong>{d.title}</strong>
-                <small className={`status-label ${d.failed ? "issue" : d.pending ? "wait" : "ok"}`}>
-                  {t(d.failed ? "x_stateFailed" : d.pending ? "x_revoking" : "x_stateReady")}
-                </small>
+          {p.issued?.map(d => {
+            const revocationError = d.revocationError
+              ? t(safeJobError(d.revocationError) ?? "err_FAILED")
+              : undefined;
+            return (
+              <div className="device" key={d.id}>
+                <div>
+                  <strong>{d.title}</strong>
+                  <small className={`status-label ${d.failed || revocationError ? "issue" : d.pending ? "wait" : "ok"}`}>
+                    {t(d.failed || revocationError ? "x_stateFailed" : d.pending ? "x_revoking" : "x_stateReady")}
+                  </small>
+                </div>
+                {revocationError ? <small role="alert">{revocationError}</small> : d.pending ? <small role="status">{t("x_wait")}</small> : <>
+                  {d.failed ? <small>{t("x_issueFailed")}</small> :
+                    <button className="btn" disabled={busy} onClick={() => void change(d.id, d.title, "rotate")}>{t("x_rotate")}</button>}
+                  <button className="btn" disabled={busy} onClick={() => void change(d.id, d.title, "remove")}>{t("x_remove")}</button>
+                </>}
               </div>
-              {d.pending ? <small role="status">{t("x_wait")}</small> : <>
-                {d.failed ? <small>{t("x_issueFailed")}</small> :
-                  <button className="btn" disabled={busy} onClick={() => void change(d.id, d.title, "rotate")}>{t("x_rotate")}</button>}
-                <button className="btn" disabled={busy} onClick={() => void change(d.id, d.title, "remove")}>{t("x_remove")}</button>
-              </>}
-            </div>
-          ))}
+            );
+          })}
           {p.devices.map((d) => (
             <div key={d.id} className="device">
               <div>

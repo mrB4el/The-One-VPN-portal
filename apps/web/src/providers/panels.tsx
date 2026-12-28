@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import { XuiEditor } from "../features/XuiEditor";
+import { safeJobError } from "../features/job-errors";
 import { useUI } from "../ui";
 
 type EditorProps = { refresh: () => void };
@@ -38,7 +39,7 @@ export function createPanelUI(entries: readonly PanelUI[]) {
       const key = panel.errors?.get(code);
       if (key) return key;
     }
-    return "adm_error";
+    return safeJobError(code) ?? "adm_error";
   };
   return { Editors, Warnings, jobError };
 }

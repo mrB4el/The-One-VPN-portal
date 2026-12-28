@@ -1,6 +1,6 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { Backend, PrismaClient } from "@prisma/client";
-import { z } from "zod";
+import { removalIntent as payloadSchema, removalBinding, requeueRemoval } from "../services/retry-removal.js";
 import type { AppConfig } from "../config.js";
 import { ApiError } from "../errors.js";
 import { XuiClient } from "../providers/panels/xui.js";
@@ -10,14 +10,7 @@ import { claim, lockLease, finishJob, MAX_ATTEMPTS, type Result } from "./lease.
 
 import { mode } from "../providers/panels/lucx/adapter.js";
 
-const payloadSchema = z.object({
-  assignmentId: z.number().int().positive(),
-  version: z.number().int().nonnegative(),
-  deviceId: z.number().int().positive(),
-  binding: z.string().optional(),
-  operation: z.enum(["rotate", "remove"]).optional(),
-  revision: z.string().uuid().optional(),
-});
+
 const retry = (code: string): Result => ({ status: "PENDING", code });
 
 // Bound even non-cooperative transports. A timeout cannot recall a transmitted
@@ -48,7 +41,30 @@ export async function runXuiRemoval(
   fetchImpl: typeof fetch = fetch,
 ) {
   const entry = resolvePanel(config, backend);
-  const claimed = await claim(db, backend.id, "suspend", "device");
+  let claimed = await claim(db, backend.id, "suspend", "device");
+  if (!claimed && entry && backend.enabled) {
+    // Reserve a probe window without holding DB locks over network I/O. Include
+    // legacy network failures. Limit ambiguous readbacks to two extra attempts
+    // rather than issuing deletion requests indefinitely against a healthy panel.
+    const due = await db.syncJob.findFirst({where:{backendId:backend.id,action:"suspend",status:"FAILED",
+      availableAt:{lte:new Date()},payloadJson:{path:["deviceId"],gt:0},
+      OR:[{lastError:"PANEL_OFFLINE"},{lastError:"REVOKE_PENDING",attempts:{gte:MAX_ATTEMPTS,lt:MAX_ATTEMPTS+2}}]},
+      orderBy:[{availableAt:"asc"},{id:"asc"}]});
+    if (due) {
+      const reserved = await db.syncJob.updateMany({where:{id:due.id,status:"FAILED",attempts:due.attempts,
+        availableAt:due.availableAt},data:{availableAt:new Date(Date.now()+300_000)}});
+      if (reserved.count) {
+        const probe = new XuiClient(entry.target.base,entry.target.token,fetchImpl,mode(entry.policy,entry.target));
+        if (await bounded(signal=>probe.discoverGuid(signal)).catch(()=>null) === entry.policy.guid) {
+          const queued = await db.$transaction(tx=>requeueRemoval(tx,due,panel=>{
+            const current=resolvePanel(config,panel)?.policy;
+            if (current?.guid === entry.policy.guid) return {revision:current.revision,protocol:current.protocol ?? "VLESS"};
+          }));
+          if (queued) claimed = await claim(db,backend.id,"suspend","device");
+        }
+      }
+    }
+  }
   if (!claimed) return "IDLE";
   const job = claimed;
   const { userId, backendId, id, attempts, idempotencyKey } = job;
@@ -77,7 +93,7 @@ export async function runXuiRemoval(
         assignment.backendId !== backend.id
       )
         return finish({ status: "SUPERSEDED", code: "STALE_INTENT" });
-      if (attempts > MAX_ATTEMPTS)
+      if (attempts > MAX_ATTEMPTS && attempts !== payload.retryAttempt)
         return finish({ status: "FAILED", code: "LEASE_EXHAUSTED" });
       if (!assignment.backend.enabled)
         return finish(retry("BACKEND_DISABLED"));
@@ -97,9 +113,9 @@ export async function runXuiRemoval(
       if (payload.operation && (device.desiredStatus !== payload.operation ||
           payload.revision !== entry.policy.revision))
         return finish({ status: "FAILED", code: "CONFIG_CHANGED" });
-      const binding = createHash("sha256")
-        .update(JSON.stringify([userId, backendId, "3xui", backend.baseUrl, backend.credentialsRef, payload.deviceId, externalId]))
-        .digest("hex");
+      const binding = removalBinding(userId, assignment.backend, payload.deviceId, externalId);
+      if (assignment.backend.baseUrl !== backend.baseUrl || assignment.backend.credentialsRef !== backend.credentialsRef)
+        return finish({status:"FAILED",code:"CONFIG_CHANGED"});
       if (payload.binding !== undefined && payload.binding !== binding)
         return finish({ status: "FAILED", code: "BINDING_CHANGED" });
       if (payload.binding === undefined) {
@@ -163,7 +179,11 @@ export async function runXuiRemoval(
     );
     result = outcome.removed ? { status: "DONE" } : retry("REVOKE_PENDING");
   } catch (e) {
-    if (e instanceof ApiError && e.code === "BACKEND_UNSUPPORTED")
+    if (e instanceof ApiError && e.message === "PANEL_REMOVED_UNVERIFIED")
+      result = {status:"FAILED",code:"PANEL_REMOVED_UNVERIFIED"};
+    else if (e instanceof ApiError && e.retryable && ["XUI_NETWORK","XUI_HTTP"].includes(e.message))
+      result = retry("PANEL_OFFLINE");
+    else if (e instanceof ApiError && e.code === "BACKEND_UNSUPPORTED")
       result = { status: "UNSUPPORTED", code: e.code };
     else if (e instanceof ApiError && !e.retryable)
       result = { status: "FAILED", code: e.code };

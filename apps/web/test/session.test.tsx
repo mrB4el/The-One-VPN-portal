@@ -285,6 +285,98 @@ it('bulk holds require uniform employee state, review and fresh versions', async
   expect(writes.slice(2)).toEqual([`unblock:301:${updatedAt}`,`unblock:302:${updatedAt}`]);
 });
 
+it('bulk retry confirms only eligible visible jobs and panel IDs',async()=>{
+  const writes:unknown[]=[];
+  const jobs=[1,2,3].map(id=>({id,backendId:id,userId:2,action:id===1?'suspend':'resync',status:'FAILED',retryCandidate:id!==3,attempts:5,maxAttempts:5,lastError:'PANEL_OFFLINE'}));
+  vi.stubGlobal('fetch',async(url:string,init?:RequestInit)=>{
+    if(init?.method==='POST'){writes.push(JSON.parse(String(init.body)));return Response.json({queued:1,skipped:1});}
+    return Response.json({jobs,users:[],total:0});
+  });
+  await act(async()=>root.render(<AdminPage manage onSignOut={async()=>{}}/>));
+  await click('Задачи');
+  expect(host.textContent).toContain('Повторить неудачные');
+  await click('Повторить неудачные');
+  expect(host.querySelector('[role=alertdialog]')?.textContent).toContain('#1, #2');
+  expect(writes).toEqual([]);
+  await click('Подтвердить');
+  expect(writes).toEqual([{jobs:[{id:1,attempts:5},{id:2,attempts:5}]}]);
+  expect(host.textContent).toContain('Пропущено: 1');
+});
+it('bulk retry can be cancelled and reports localized errors without automatic retry',async()=>{
+  const writes:unknown[]=[];
+  let fail=false;
+  const jobs=[1,2].map(id=>({id,backendId:id,userId:2,action:id===1?'suspend':'resync',status:'FAILED',retryCandidate:true,attempts:5,maxAttempts:5,lastError:'PANEL_OFFLINE'}));
+  vi.stubGlobal('fetch',async(url:string,init?:RequestInit)=>{
+    if(init?.method==='POST'){
+      writes.push(JSON.parse(String(init.body)));
+      return fail?Response.json({error:{code:'CONFLICT',message:'private SQL'}},{status:409}):Response.json({queued:1,skipped:1});
+    }
+    return Response.json({jobs,users:[],total:0});
+  });
+  await act(async()=>root.render(<AdminPage manage onSignOut={async()=>{}}/>));
+  await click('Задачи');
+  await click('Повторить неудачные');
+  expect(host.querySelector('[role=alertdialog]')?.textContent).toContain('#1, #2');
+  await click('Отмена');
+  expect(host.querySelector('[role=alertdialog]')).toBeNull();
+  expect(writes).toEqual([]);
+  fail=true;
+  await click('Повторить неудачные');
+  await click('Подтвердить');
+  expect(writes).toHaveLength(1);
+  expect(host.querySelector('[role=alert]')?.textContent).toContain(strings('ru').t('CONFLICT'));
+  expect(host.textContent).not.toContain('private SQL');
+  expect(writes).toHaveLength(1);
+});
+
+it('bulk retry locks its actions while sending and refreshes the list once',async()=>{
+  const jobs=[{id:1,backendId:4,userId:2,action:'suspend',status:'FAILED',retryCandidate:true,attempts:5,maxAttempts:5,lastError:'REVOKE_PENDING'}];
+  let resolvePost!:(r:Response)=>void;
+  const post=new Promise<Response>(resolve=>{resolvePost=resolve});
+  let lists=0;
+  vi.stubGlobal('fetch',async(url:string,init?:RequestInit)=>{
+    if(init?.method==='POST') return post;
+    if(url.includes('/jobs')&&!url.includes('limit=3')) lists++;
+    return Response.json({jobs:lists===1?jobs:[],users:[],total:0});
+  });
+  await act(async()=>root.render(<AdminPage manage onSignOut={async()=>{}}/>));
+  await click('Задачи');
+  await click('Повторить неудачные');
+  const button=(label:string)=>[...host.querySelectorAll('button')].find(b=>b.textContent===label) as HTMLButtonElement;
+  await click('Подтвердить');
+  expect(button('Подтвердить').disabled).toBe(true);
+  expect(button('Отмена').disabled).toBe(true);
+  expect(button('Повторить неудачные').disabled).toBe(true);
+  const before=lists;
+  await act(async()=>{resolvePost(Response.json({queued:1,skipped:0})); await post;});
+  await act(async()=>{await Promise.resolve();});
+  expect(lists).toBe(before+1);
+  expect(host.textContent).toContain(strings('ru').t('adm_retryFailedResult',{queued:1,skipped:0}));
+});
+
+it('shows localized safe job errors in Jobs and retries failed suspend jobs',async()=>{
+  const codes=['PANEL_OFFLINE','REVOKE_PENDING','PANEL_REMOVED_UNVERIFIED','FAILED'];
+  const writes:string[]=[];
+  const jobs=codes.map((lastError,i)=>({id:200+i,status:'FAILED',userId:2,backendId:3,action:'suspend',attempts:5,maxAttempts:5,retryCandidate:i===0,availableAt:'2026-01-01T10:00:00Z',lastError}));
+  vi.stubGlobal('fetch',async(url:string,init?:RequestInit)=>{
+    if(init?.method==='POST'){writes.push(new URL(url,location.origin).pathname);return Response.json({sourceId:200,jobId:999});}
+    return Response.json({jobs:writes.length?[]:jobs,users:[],total:0});
+  });
+  await act(async()=>root.render(<AdminPage manage onSignOut={async()=>{}}/>));
+  await click('Задачи');
+  for(const key of ['err_PANEL_OFFLINE','err_REVOKE_PENDING','err_PANEL_REMOVED_UNVERIFIED','err_FAILED'])
+    expect(host.textContent).toContain(strings('ru').t(key));
+  for(const code of codes) expect(host.textContent).not.toContain(code);
+  await click('Повторить задачу');
+  const dialog=host.querySelector('[role=alertdialog]')?.textContent;
+  expect(dialog).toContain('#200');
+  expect(dialog).toContain(strings('ru').t('c_retrySuspendScope'));
+  expect(writes).toEqual([]);
+  await click('Подтвердить');
+  expect(writes).toEqual(['/api/admin/jobs/200/retry']);
+  expect(host.textContent).toContain('#999');
+});
+
 it('job retry shows schedule, confirms only eligible failures and refreshes once', async()=>{
   const writes:string[]=[];
   const jobs = ['FAILED','UNSUPPORTED','PENDING'].map((status,i)=>({id:91+i,status,userId:2,backendId:3,action:'resync',attempts:i===2?1:5,maxAttempts:5,retryCandidate:i===0,availableAt:'2026-01-01T10:00:00Z',lastError:'private SQL'}));
@@ -417,7 +509,7 @@ it('pages on the server and resets the offset on a new search', async () => {
   expect(params()).toMatchObject({q:'a+b & c',status:'ACTIVE',sort:'displayName',dir:'asc',offset:'0'});
 });
 
-import { Shell } from '../src/ui';
+import { Shell, strings } from '../src/ui';
 import { defaultBrand } from '../src/branding';
 it('localizes admin navigation and protects audit error details', async()=>{
   vi.spyOn(navigator,'language','get').mockReturnValue('en');
@@ -851,6 +943,36 @@ it("explains pending device setup without offering a credential", async () => {
   expect(host.querySelector('.flow-steps')?.getAttribute("aria-label")).toBe("Шаги подключения");
   expect(host.textContent).toContain("Следующий шаг: добавьте устройство");
   expect(host.querySelector(".secret")).toBeNull();
+});
+
+it("shows a localized revocation error and stops pending polling", async () => {
+  vi.useFakeTimers();
+  try {
+    let deviceLoads = 0;
+    let subscriptionLoads = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.endsWith("/api/providers")) return Response.json({providers:[{id:"default",name:"Default"}]});
+      if (url.endsWith("/access")) return Response.json({allowed:true,status:"ACTIVE",matchedGroup:"team"});
+      if (url.endsWith("/api/me/devices")) {
+        deviceLoads++;
+        return Response.json({panels:[{backendId:7,name:"Office",limit:1,used:1,devices:[],
+          issued:[{id:8,title:"Laptop",pending:true,revocationError:"PANEL_REMOVED_UNVERIFIED"}]}]});
+      }
+      if (url.endsWith("/subscriptions")) {subscriptionLoads++; return Response.json({devices:[]});}
+      if (url.endsWith("/identities")) return Response.json({identities:[]});
+      return Response.json({user:{id:123,displayName:"Tester",role:"USER",status:"ACTIVE"},csrfToken:"test"});
+    });
+    await click("Обновить");
+    expect(host.querySelector(".slots [role=alert]")?.textContent).toContain(strings("ru").t("err_PANEL_REMOVED_UNVERIFIED"));
+    expect(host.textContent).toContain("Laptop");
+    expect(host.textContent).not.toContain("PANEL_REMOVED_UNVERIFIED");
+    expect(host.textContent).not.toContain(strings("ru").t("x_wait"));
+    const devices = deviceLoads;
+    const subscriptions = subscriptionLoads;
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(deviceLoads).toBe(devices);
+    expect(subscriptionLoads).toBe(subscriptions);
+  } finally { vi.useRealTimers(); }
 });
 
 it("C1 shows platform steps and honest readiness without a subscription", async () => {

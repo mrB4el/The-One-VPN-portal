@@ -281,8 +281,8 @@ export async function adminRoutes(
     const latestIds = new Set(latest.map(row => row._max.id));
     return {
       jobs: jobs.map((j) => ({
-        maxAttempts: MAX_ATTEMPTS,
-        retryCandidate: latestIds.has(j.id) && retryCandidate(modules, j),
+        maxAttempts: Math.max(MAX_ATTEMPTS, j.attempts + (j.status === "PENDING" ? 1 : 0)),
+        retryCandidate: req.user?.role === "ADMIN" && (j.action === "suspend" || latestIds.has(j.id)) && retryCandidate(modules, j),
         id: j.id,
         userId: j.userId,
         backendId: j.backendId,
@@ -295,6 +295,27 @@ export async function adminRoutes(
         completedAt: j.completedAt,
       })),
     };
+  });
+
+  app.post("/api/admin/jobs/retry-failed", {
+    preHandler: [sessionGuard, makeRoleGuard(["ADMIN"]), csrfGuard],
+    config: { rateLimit: { max: config.rateLimitStrictMax } },
+  }, async req => {
+    const number = z.number().int().positive().max(2147483647);
+    const batch = z.object({jobs:z.array(z.object({id:number,attempts:number}).strict()).min(1).max(200)}).strict().safeParse(req.body);
+    if (!batch.success || new Set(batch.data.jobs.map(j=>j.id)).size !== batch.data.jobs.length)
+      throw new ApiError("INVALID_REQUEST","Invalid retry selection",400);
+    let queued = 0;
+    // Independent transactions: a stale selection must not roll back its siblings.
+    for (const {id,attempts} of batch.data.jobs) {
+      try {
+        await db.$transaction(tx=>retryJob(tx,config,modules,id,req.user!.id,attempts));
+        queued++;
+      } catch (e) {
+        if (!(e instanceof ApiError && [404,409].includes(e.httpStatus))) throw e;
+      }
+    }
+    return {queued,skipped:batch.data.jobs.length-queued};
   });
 
   app.post("/api/admin/jobs/:id/retry", {

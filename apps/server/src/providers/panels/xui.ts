@@ -311,7 +311,7 @@ export class XuiClient {
     const read = async () => this.variant.protocol ? (await this.lucxState(target,client,signal,true))?.enable : this.readClientState(target, client, signal);
     const confirm = async () => {
       // Panel absence is not CSQTT member absence. Block automatic replacement.
-      if (this.variant.protocol==="CSQTT" && this.variant.native) throw failure("XUI_UNCONFIRMED");
+      if (this.variant.protocol==="CSQTT" && this.variant.native) throw failure("PANEL_REMOVED_UNVERIFIED");
       if (this.variant.protocol==="CSQTT" && await this.checkMember(target.panelGuid,target.inboundId,client.email)) throw failure("XUI_UNCONFIRMED",true);
       return {removed:true};
     };
@@ -333,8 +333,8 @@ export class XuiClient {
     return confirm();
   }
 
-  async discoverGuid() {
-    const { panelGuid } = await this.checkedStatus();
+  async discoverGuid(signal?: AbortSignal) {
+    const { panelGuid } = await this.checkedStatus(signal);
     if (!panelGuid || !z.string().uuid().safeParse(panelGuid).success) throw failure("XUI_PANEL");
     return panelGuid;
   }

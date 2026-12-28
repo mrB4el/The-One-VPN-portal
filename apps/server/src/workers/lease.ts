@@ -52,7 +52,8 @@ export async function finishJob(tx: Prisma.TransactionClient, job: SyncJob, { st
       availableAt:
         status === "PENDING"
           ? new Date(now.getTime() + 5000 * 2 ** (attempts - 1))
-          : undefined,
+          : status === "FAILED" && job.action === "suspend" && (code === "PANEL_OFFLINE" || code === "REVOKE_PENDING")
+            ? new Date(now.getTime()+300_000) : undefined,
     },
   });
   await recordAudit(tx, {

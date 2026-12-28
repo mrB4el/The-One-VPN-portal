@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-28
+
+- ADMIN: retry eligible failed resync and device revocation jobs individually or from the filtered list. Confirm the affected panels first. Stale selections are skipped; retries are audited.
+- **Upgrade behavior:** managed workers can resume exhausted device revocations, including legacy `REVOKE_PENDING`, after verifying the panel GUID. Removal may restart Xray and briefly disconnect other clients. No migration.
+- A missing Native client is not proof of key revocation. Keep the device blocked and report the distinction to the owner and administrator.
+
 ## [1.11.1] - 2026-12-25
 
 - Fix QR and text reveal for existing CSQTT devices. Accept bounded `csqtt://` payloads only for CSQTT, without navigating to them. HTTPS and file delivery are unchanged. No migration or key rotation.

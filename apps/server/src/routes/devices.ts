@@ -71,6 +71,14 @@ export function deviceRoutes(
       },
       include: { backend: true },
     });
+    const keys = rows.flatMap(row=>user.devices.filter(d=>d.backendId===row.backendId &&
+      ["remove","rotate"].includes(d.desiredStatus)).map(d=>suspensionKey(row.id,row.version,d.id)));
+    const failures = keys.length ? await tx.syncJob.findMany({
+      where:{userId,action:"suspend",status:"FAILED",idempotencyKey:{in:keys}},
+      select:{idempotencyKey:true,lastError:true},
+    }) : [];
+    const errors = new Map(failures.map(({idempotencyKey,lastError})=>[idempotencyKey,
+      lastError && ["PANEL_REMOVED_UNVERIFIED","PANEL_OFFLINE","REVOKE_PENDING"].includes(lastError) ? lastError : "FAILED"]));
     return rows.flatMap(({ backend, backendId, id: assignmentId, version }) => {
       const policy = modules.devicePolicy(backend);
       if (!policy || !policy.allows(assignedGroup, !!eligible))
@@ -95,6 +103,7 @@ export function deviceRoutes(
             (d.policy.startsWith(policy.slotPrefix) && ["issue_failed", "remove"].includes(d.desiredStatus)) ||
             (d.confirmedStatus === "enabled" && policy.ownsIssued(d.id, d.policy))))
             .map(({ id, title, desiredStatus }) => ({ id, title, failed: desiredStatus === "issue_failed",
+              revocationError: errors.get(suspensionKey(assignmentId,version,id)),
               pending: !["enabled", "issue_failed"].includes(desiredStatus) })),
           used: all.length,
           limit: policy.limit,
