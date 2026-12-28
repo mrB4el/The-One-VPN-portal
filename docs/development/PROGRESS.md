@@ -5,7 +5,8 @@
 > snapshot at the top accurate; move finished items from *Open issues* into *Done*.
 
 - **Last updated:** 2026-12-28
-- **Production target:** `https://sos.mcc-soft.de` (TLS fixed; API 1.12.0, CORS sos; old portal host returns 503).
+- **Live 1.13.0** (`9a022c5`, tag `v1.13.0`): GitHub release published, three GHCR images verified, Coolify IMAGE_TAG 1.12.0 → 1.13.0. `https://sos.mcc-soft.de/healthz` ok, SPA asset has new panel editor strings, `/api/providers` 200, preflight 204 with sos CORS; Web/API/Postgres healthy, Worker running unknown. No migration. Server 349/349, web 77/77.
+- **Production target:** `https://sos.mcc-soft.de` (TLS fixed; old portal host returns 503).
 - **Working tree after 1.12.0:** Separate connection and profile controls in editor. Explicit Native remove: free slot on verified panel absence, retain unresolved revocation and ownership record for operators. No automatic replacement; Strict, rotation and account suspension unchanged. RED → GREEN 4/4: Native fresh, existing, legacy and rotation. Worker checks old explicit removals read-only; keeps `removed_unverified` for follow-up and logs `device.slot_released`.
 - **Retry contract:** ADMIN `POST /api/admin/jobs/retry-failed` accepts `{jobs:[{id,attempts}]}` (1–200 distinct), returns `{queued,skipped}`. Per-row `/retry` returns `{sourceId,jobId}`. Display `PANEL_OFFLINE`, `REVOKE_PENDING`, `PANEL_REMOVED_UNVERIFIED` and optional issued device `revocationError` (same safe codes or `FAILED`).
 - **Live 1.12.0** (`509275b`): develop/tag CI 52239389450/52240045706 passed. GHCR images, release, Coolify tag, public API and SPA verified. Production audit confirmed worker.recovery → worker.suspend DONE on attempt 6 for legacy VLESS. Legacy CSQTT BACKEND_UNAVAILABLE remains FAILED (not retryable); panel absence and member revocation unknown. No manual retry. Never certify Native key removal from panel absence.
