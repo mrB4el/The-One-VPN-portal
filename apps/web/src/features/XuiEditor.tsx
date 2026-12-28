@@ -489,9 +489,12 @@ function Editor({
                   });
                 }}>
                   <p>{t("x_serviceHint")}</p>
+                  <p className="muted">{t("x_memberCheckHint")}</p>
                   <label className="check-row"><input type="checkbox" name="autoMember" disabled={busy}/><span>{t("x_autoMember")}</span></label>
                   <label>{t("x_memberBase")}<input type="url" name="memberBase" disabled={busy} maxLength={512}/></label>
                   <label>{t("x_memberKey")}<input type="password" name="memberKey" autoComplete="new-password" disabled={busy} maxLength={256}/></label>
+                  <label>{t("x_memberCheckBase")}<input type="url" name="memberCheckBase" disabled={busy} maxLength={512} spellCheck={false}/></label>
+                  <label>{t("x_memberCheckKey")}<input type="password" name="memberCheckKey" autoComplete="new-password" disabled={busy} maxLength={256}/></label>
                   <label>{t("x_vlessBase")}<input type="url" name="vlessBase" disabled={busy} maxLength={512}/></label>
                   <div className="panel-form-foot">
                     <button className="btn primary" disabled={busy}>{t("x_verifySave")}</button>

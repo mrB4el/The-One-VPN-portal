@@ -138,15 +138,15 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
     }});
     if (String(url).endsWith("/clients/onlines")) return Response.json({success:true,obj:["fixture-private","other","other"]});
     if (String(url)==="https://luc.invalid/csqtt-member/api/clients") return Response.json([]);
-    if (String(url).startsWith("https://luc.invalid/")) return Response.json({success:true,obj:String(url).endsWith("/status") ?
-      {panelGuid:"dbee1858-31f1-450e-b7f7-75c4d2ec3abb",panelVersion:"3.12.0-lucx.431"} : [
+    if (String(url).startsWith("https://luc.invalid/") || String(url).startsWith("https://lucverify.invalid/")) return Response.json({success:true,obj:String(url).endsWith("/status") ?
+      {panelGuid:"dbee1858-31f1-450e-b7f7-75c4d2ec3abb",panelVersion:"3.12.0-lucx.434"} : [
       {id:1,port:443,enable:true,protocol:"awg",settings:{awgVersion:"3.1"}},
       {id:2,port:444,enable:true,protocol:"awg",settings:{awgVersion:"3"}},
       {id:4,port:446,enable:true,protocol:"vless",remark:"office"},
       {id:5,port:447,enable:true,protocol:"vless",nodeId:33,remark:"remote"},
       {id:6,port:448,enable:false,protocol:"gateway"},
       {id:3,port:445,enable:true,protocol:"csqtt",settings:{password:"hidden",webPass:"auto-test-only"}}]});
-    if (String(url)==="https://members.invalid/api/clients") return Response.json([]);
+    if (String(url)==="https://members.invalid/api/clients" || String(url)==="https://verify.invalid/api/clients") return Response.json([]);
     const row = { id: 9, port: 443, enable: true, protocol: "vless", settings: "sensitive" };
     return Response.json({ success: true, obj: String(url).endsWith("/status")
       ? { panelGuid: String(url).startsWith(profile.base) ? guid : extraGuid, panelVersion: "3.13.0" } : [row, {...row, id: 10, enable: false}, {...row,id:7,port:444,up:256,down:512,clientStats:[{email:"fixture-private"}]}] }, {status});
@@ -276,6 +276,29 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
       expect(report.body).not.toContain(luc.memberKey);
       expect(report.body).not.toContain("hidden");
     } finally { await db.xuiToken.deleteMany({where:{id:{in:["luc_test","@luc_test"]}}}); }
+    const verifyProfile = {id:"luc_verify",base:"https://lucverify.invalid/",subBase:"https://links.invalid/sub/",
+      token:randomBytes(32).toString("hex")};
+    const addedVerify=await app.inject({...add,payload:verifyProfile});
+    expect(addedVerify.statusCode).toBe(201);
+    try {
+      const verifyKey=randomBytes(20).toString("hex");
+      const verifyEdit=await app.inject({...post,url:"/api/admin/xui/services",payload:{
+        profile:verifyProfile.id,revision:addedVerify.json().revision,
+        memberCheckBase:"https://verify.invalid/",memberCheckKey:verifyKey,
+      }});
+      expect(verifyEdit.statusCode).toBe(200);
+      expect(verifyEdit.body).not.toContain(verifyKey);
+      const verifyProbe=await app.inject({...post,payload:{profile:verifyProfile.id}});
+      expect(verifyProbe.json().inbounds).toContainEqual({id:3,port:445,protocol:"CSQTT",native:true});
+      expect(verifyProbe.body).not.toContain(verifyKey);
+      const restoredVerify=(await runtimeConfig(db,env)).xuiProfiles!.find(p=>p.id===verifyProfile.id)!;
+      expect(restoredVerify).toMatchObject({memberCheckBase:"https://verify.invalid/",memberCheckKey:verifyKey});
+      const conflictEdit=await app.inject({...post,url:"/api/admin/xui/services",payload:{
+        profile:verifyProfile.id,revision:verifyEdit.json().revision,
+        memberBase:"https://members.invalid/",memberKey:randomBytes(16).toString("hex"),
+      }});
+      expect(conflictEdit.statusCode).toBe(400);
+    } finally { await db.xuiToken.deleteMany({where:{id:{in:["luc_verify","@luc_verify"]}}}); }
     for (const [code, reason] of [[401,"XUI_AUTH"],[403,"XUI_SCOPE"]] as const) {
       status = code;
       const denied = await app.inject(post);

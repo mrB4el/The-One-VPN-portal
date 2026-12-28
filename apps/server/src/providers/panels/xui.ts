@@ -35,7 +35,7 @@ const lucxInbound = inbound.extend({
   protocol: inbound.shape.protocol.or(z.enum(["cover", "tproxy", "gateway"])),
 });
 function inventoryRow(version: string) {
-  return version === lucx.release ? lucxInbound : inbound;
+  return lucx.isRelease(version) ? lucxInbound : inbound;
 }
 function inventoryEnvelope(version: string) {
   return ack.extend({ obj: z.array(inventoryRow(version)) });
@@ -190,8 +190,8 @@ export class XuiClient {
     if (!parsed.success) throw failure("XUI_RESPONSE");
     const rows: XuiInbound[] = parsed.data.obj;
     if (new Set(rows.map(row => row.id)).size !== rows.length) throw failure("XUI_RESPONSE");
-    const awg31 = status.panelVersion === lucx.release ? this.awgIds(data) : [];
-    const awg30 = status.panelVersion === lucx.release ? this.awgIds(data,"3") : [];
+    const awg31 = lucx.isRelease(status.panelVersion) ? this.awgIds(data) : [];
+    const awg30 = lucx.isRelease(status.panelVersion) ? this.awgIds(data,"3") : [];
     return { version: status.panelVersion, rows, ...(awg30.length ? {awg30} : {}), ...(awg31.length ? {awg31} : {}) };
   }
 
@@ -201,17 +201,25 @@ export class XuiClient {
     return list.data?.obj.filter(r=>r.protocol==="awg" && r.settings?.awgVersion===version).map(r=>r.id) ?? [];
   }
 
-  async checkMember(guid:string,inboundId:number,email:string,signal?:AbortSignal) {
-    if (!this.variant.autoMember) return lucx.member(this.variant,this.send,email);
+  private async memberOptions(guid:string,inboundId:number,signal?:AbortSignal) {
+    if (!this.variant.autoMember) return this.variant;
     const status=await this.checkedStatus(signal);
-    if(status.panelGuid!==guid || status.panelVersion!==lucx.release) throw failure("XUI_PANEL");
+    if(status.panelGuid!==guid || !lucx.isRelease(status.panelVersion)) throw failure("XUI_PANEL");
     const data=await this.request("inbounds/list",undefined,signal);
-    return lucx.member(lucx.autoOptions(this.#base,data,inboundId),this.send,email);
+    return lucx.autoOptions(this.#base,data,inboundId);
+  }
+
+  async checkMember(guid:string,inboundId:number,email:string,signal?:AbortSignal) {
+    return lucx.member(await this.memberOptions(guid,inboundId,signal),this.send,email);
+  }
+
+  async memberPresent(guid:string,inboundId:number,email:string,signal?:AbortSignal) {
+    return lucx.hasMember(await this.memberOptions(guid,inboundId,signal),this.send,email);
   }
 
   private async lucxState(target:VlessAssignment, client:ReturnType<typeof vlessIdentity>, signal?:AbortSignal, cleanup=false) {
     const status=await this.checkedStatus(signal);
-    if (status.panelVersion!==lucx.release || status.panelGuid!==target.panelGuid) throw failure("XUI_PANEL");
+    if (!lucx.isRelease(status.panelVersion) || status.panelGuid!==target.panelGuid) throw failure("XUI_PANEL");
     const data=await this.request("inbounds/list",undefined,signal);
     const list=inventoryEnvelope(status.panelVersion).safeParse(data);
     const matches=list.data?.obj.filter(r=>r.id===target.inboundId);
@@ -245,7 +253,7 @@ export class XuiClient {
   private async readClientState(target: VlessAssignment, client: ReturnType<typeof vlessIdentity>, signal?: AbortSignal) {
     if (this.variant.protocol) return (await this.lucxState(target,client,signal))?.enable;
     const status = await this.checkedStatus(signal);
-    if (status.panelVersion===lucx.release || status.panelGuid !== target.panelGuid) throw failure("XUI_PANEL");
+    if (lucx.isRelease(status.panelVersion) || status.panelGuid !== target.panelGuid) throw failure("XUI_PANEL");
     const data = await this.request("inbounds/list", undefined, signal);
     const parsed = clientInventory.safeParse(data);
     if (!parsed.success) throw failure("XUI_RESPONSE");
@@ -318,9 +326,18 @@ export class XuiClient {
     if (externalId !== client.email) throw new ApiError("CONFLICT", "XUI_CONFLICT", 409);
     const read = async () => this.variant.protocol ? (await this.lucxState(target,client,signal,true))?.enable : this.readClientState(target, client, signal);
     const confirm = async () => {
-      // Panel absence is not CSQTT member absence. Block automatic replacement.
-      if (this.variant.protocol==="CSQTT" && this.variant.native) throw failure("PANEL_REMOVED_UNVERIFIED");
-      if (this.variant.protocol==="CSQTT" && await this.checkMember(target.panelGuid,target.inboundId,client.email)) throw failure("XUI_UNCONFIRMED",true);
+      if (this.variant.protocol === "CSQTT") {
+        const hasCheck = !!(this.variant.memberCheckBase || this.variant.memberCheckKey ||
+          this.variant.memberBase || this.variant.autoMember);
+        if (!hasCheck) {
+          // Panel absence is not CSQTT member absence. Block automatic replacement.
+          if (this.variant.native) throw failure("PANEL_REMOVED_UNVERIFIED");
+          throw failure("XUI_SUB_UNVERIFIED", true);
+        }
+        if (await this.memberPresent(target.panelGuid,target.inboundId,client.email)) {
+          throw failure("XUI_UNCONFIRMED",true);
+        }
+      }
       return {removed:true};
     };
     if (await read() === undefined) return confirm(); // already gone — idempotent
@@ -373,7 +390,7 @@ export class XuiClient {
   private async checkedStatus(signal?: AbortSignal) {
     const parsed = statusEnvelope.safeParse(await this.request("server/status", undefined, signal));
     if (!parsed.success) throw failure("XUI_RESPONSE");
-    if (!["3.12.0", "3.13.0", "3.12.0-lucx.431"].includes(parsed.data.obj.panelVersion)) {
+    if (!["3.12.0", "3.13.0", ...lucx.releases].includes(parsed.data.obj.panelVersion)) {
       throw new ApiError("BACKEND_UNSUPPORTED", "XUI_VERSION", 501);
     }
     return parsed.data.obj;

@@ -17,7 +17,7 @@ import { XuiClient } from "../providers/panels/xui.js";
 import { recordAudit } from "../services/audit.js";
 import { refreshTokens, saveToken } from "../services/xui-tokens.js";
 
-import { release } from "../providers/panels/lucx/adapter.js";
+import { isRelease } from "../providers/panels/lucx/adapter.js";
 
 const input = settings
   .extend({
@@ -51,12 +51,12 @@ export function xuiRoutes(
     config: { rateLimit: { max: config.rateLimitStrictMax } },
   };
   async function probe(p: Profile) {
-    const client = new XuiClient(p.base, p.token, xuiFetch ?? (p.portal ? publicFetch : fetch),{autoMember:p.autoMember,memberBase:p.memberBase,memberKey:p.memberKey});
+    const client = new XuiClient(p.base, p.token, xuiFetch ?? (p.portal ? publicFetch : fetch),{autoMember:p.autoMember,memberBase:p.memberBase,memberKey:p.memberKey,memberCheckBase:p.memberCheckBase,memberCheckKey:p.memberCheckKey});
     const { version, rows, awg31, awg30 } = await client.inventory(p.guid);
-    if (version===release) {
+    if (isRelease(version)) {
       const local=rows.find(r=>r.protocol==="csqtt" && r.nodeId===null && r.enable && r.port>0);
-      if(p.autoMember && !local) throw invalid();
-      if(p.memberBase || p.autoMember) await client.checkMember(p.guid,local?.id ?? 0,"portal-probe-"+randomUUID());
+      if((p.autoMember || p.memberCheckBase) && !local) throw invalid();
+      if(p.memberBase || p.memberCheckBase || p.autoMember) await client.checkMember(p.guid,local?.id ?? 0,"portal-probe-"+randomUUID());
       const inventory=rows.map(({id,port,protocol,remark,enable,nodeId})=>{
         const kind=protocol==="awg" ? (awg31?.includes(id)?"AWG3.1":awg30?.includes(id)?"AWG3.0":undefined) :
           protocol==="vless" ? "VLESS" : protocol==="csqtt" ? "CSQTT" : undefined;
@@ -97,12 +97,12 @@ export function xuiRoutes(
   app.post("/api/admin/xui/profiles", write, async (req,reply) => {
     const parsed = registration.safeParse(req.body);
     if (!config.xuiPortal || !config.subscriptionKeyHex || !parsed.success) throw invalid();
-    const {id, base, subBase, token, memberBase, memberKey, autoMember} = parsed.data;
+    const {id, base, subBase, token, memberBase, memberKey, memberCheckBase, memberCheckKey, autoMember} = parsed.data;
     const catalog = await refreshTokens(db,config);
     if (catalog.some(t=>t.id===id) || profiles.some(t=>t.id===id)) throw conflict();
     const guid = await new XuiClient(base, token, xuiFetch ?? publicFetch).discoverGuid();
     const target: Profile = {id, base, subBase, guid, key:randomBytes(32).toString("hex"),
-      managedToken:true, portal:true, token, memberBase, memberKey, autoMember};
+      managedToken:true, portal:true, token, memberBase, memberKey, memberCheckBase, memberCheckKey, autoMember};
     await probe(target);
     const saved = await saveToken(db,config,target,token,null,req.user!.id);
     return reply.code(201).send({id,...saved});
@@ -116,9 +116,10 @@ export function xuiRoutes(
     if (!target || !current || current.unavailable || current.revision!==revision) throw conflict();
     if (changes.memberKey===target.token || (changes.memberBase && changes.memberBase!==target.memberBase && changes.memberKey===target.memberKey)) throw invalid();
     const next={...target,...changes};
-    if(changes.autoMember){delete next.memberBase;delete next.memberKey;}
+    if(changes.autoMember){delete next.memberBase;delete next.memberKey;delete next.memberCheckBase;delete next.memberCheckKey;}
     if(changes.memberBase) delete next.autoMember;
-    if ((await probe(next)).version!==release) throw invalid();
+    if ((next.memberBase && next.memberCheckBase) || (changes.memberCheckKey && (changes.memberCheckKey===target.token || changes.memberCheckKey===target.memberKey))) throw invalid();
+    if (!isRelease((await probe(next)).version)) throw invalid();
     return saveToken(db,config,next,target.token,revision,req.user!.id,true);
   });
   const tokenInput = settings.pick({ profile: true }).extend({

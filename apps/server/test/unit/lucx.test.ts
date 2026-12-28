@@ -100,6 +100,40 @@ it("auto member uses only the pinned proxy and the current local inbound webPass
   await expect(check()).rejects.toThrow();
   expect(calls).toBe(2);
 });
+it("accepts LucX .434 inventory and rejects unknown LucX patch versions", async () => {
+  const reply = (panelVersion: string): typeof fetch => async url => Response.json({
+    success: true,
+    obj: String(url).endsWith("status") ? {panelGuid: guid, panelVersion} : rows,
+  });
+  const inventory = await new XuiClient(base, "test", reply("3.12.0-lucx.434")).inventory(guid);
+  expect(inventory.version).toBe("3.12.0-lucx.434");
+  expect(inventory.rows).toHaveLength(2);
+  await expect(new XuiClient(base, "test", reply("3.12.0-lucx.435")).inventory(guid))
+    .rejects.toThrow("XUI_VERSION");
+});
+it("confirms CSQTT Native removal through the configured panel API", async () => {
+  const target = { panelGuid: guid, deviceId: 5, inboundId: 1 };
+  const identity = vlessIdentity(target, key);
+  let present = true, lucxPresent = true, checks = 0, deleted = false;
+  const transport: typeof fetch = async (input, init) => {
+    const path = String(input).split("/panel/api/").pop();
+    if (path === "clients/list") return Response.json({ success: true, obj: lucxPresent ? [{...identity, uuid: identity.id, inboundIds: [1], enable: true}] : [] });
+    if (path === "clients/bulkDel") { lucxPresent = false; deleted = true; return Response.json({ success: true, obj: null }); }
+    if (String(input) === "https://member.invalid/api/clients") {
+      checks++;
+      expect(new Headers(init?.headers).get("x-api-key")).toBe("verify-key");
+      return Response.json(present ? [{ ...memberRow, name: identity.email }] : []);
+    }
+    return send(input);
+  };
+  const client = new XuiClient(base, "test", transport, { protocol: "CSQTT", native: true,
+    memberCheckBase: "https://member.invalid/", memberCheckKey: "verify-key" });
+  await expect(client.deleteClient(target, key, identity.email)).rejects.toMatchObject({ message: "XUI_UNCONFIRMED", retryable: true });
+  expect(deleted).toBe(true);
+  present = false;
+  await expect(client.deleteClient(target, key, identity.email)).resolves.toEqual({ removed: true });
+  expect(checks).toBeGreaterThanOrEqual(2);
+});
 const key = "ab".repeat(32);
 const encryptionKey = "cd".repeat(32);
 const privateKey = Buffer.alloc(32,1).toString("base64");

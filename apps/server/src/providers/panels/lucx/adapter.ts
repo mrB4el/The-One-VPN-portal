@@ -4,12 +4,16 @@ import { ApiError } from "../../../errors.js";
 import type { SubscriptionBinding } from "../3xui/subscription.js";
 import type { vlessIdentity } from "../xui-identity.js";
 
-export const release = "3.12.0-lucx.431";
+export const releases = ["3.12.0-lucx.431", "3.12.0-lucx.434"] as const;
+export const release = releases[releases.length - 1]!;
+export function isRelease(version: string) {
+  return (releases as readonly string[]).includes(version);
+}
 export const protocols = z.enum(["CSQTT", "AWG3.1", "AWG3.0", "VLESS"]);
 export type Protocol = z.infer<typeof protocols>;
-export type Options = {protocol?:Protocol; native?:true; autoMember?:boolean; vlessBase?:string; memberBase?:string; memberKey?:string};
+export type Options = {protocol?:Protocol; native?:true; autoMember?:boolean; vlessBase?:string; memberBase?:string; memberKey?:string; memberCheckBase?:string; memberCheckKey?:string};
 export function mode(policy: Options, profile: Options): Options {
-  return {protocol:policy.protocol, native:policy.native && !profile.autoMember && !profile.memberBase ? true : undefined, autoMember:profile.autoMember, vlessBase:profile.vlessBase, memberBase:profile.memberBase, memberKey:profile.memberKey};
+  return {protocol:policy.protocol, native:policy.native && !profile.autoMember && !profile.memberBase ? true : undefined, autoMember:profile.autoMember, vlessBase:profile.vlessBase, memberBase:profile.memberBase, memberKey:profile.memberKey, memberCheckBase:profile.memberCheckBase, memberCheckKey:profile.memberCheckKey};
 }
 const invalid = () => new ApiError("BACKEND_UNAVAILABLE", "XUI_SUB_UNVERIFIED", 502, true);
 const clients = z.object({success:z.literal(true),obj:z.array(z.object({
@@ -89,11 +93,17 @@ export async function nativeLink(readShared:()=>Promise<unknown>,readClient:()=>
   throw invalid();
 }
 const members=z.array(z.object({name:z.string(),active:z.boolean(),link:z.string(),password:z.string()}));
+function memberAccess(opts:Options) {
+  const memberBase = opts.memberCheckBase ?? opts.memberBase;
+  const memberKey = opts.memberCheckKey ?? opts.memberKey;
+  if (!memberBase?.startsWith("https://") || !memberKey) throw invalid();
+  return {memberBase, memberKey};
+}
 // Do not consume the public subscription: it falls back to the shared inbound credential.
 export async function member(opts:Options,send:typeof fetch,email:string) {
   try {
-    if (!opts.memberBase?.startsWith("https://") || !opts.memberKey) throw invalid();
-    const rows=members.parse(JSON.parse(await read(send,opts.memberBase+"api/clients",opts.memberKey)));
+    const access = memberAccess(opts);
+    const rows=members.parse(JSON.parse(await read(send,access.memberBase+"api/clients",access.memberKey)));
     const matches=rows.filter(m=>m.name.trim().toLowerCase()===email);
     if (!matches.length) return;
     const row=matches[0]!;
@@ -101,6 +111,15 @@ export async function member(opts:Options,send:typeof fetch,email:string) {
         rows.some(m=>m!==row && (m.link===row.link || m.password===row.password)) ||
         !/^csqtt:\/\/[A-Za-z0-9_-]{32,2039}$/.test(row.link)) throw invalid();
     return row.link;
+  } catch { throw invalid(); }
+}
+export async function hasMember(opts:Options,send:typeof fetch,email:string) {
+  try {
+    const access=memberAccess(opts);
+    const rows=members.parse(JSON.parse(await read(send,access.memberBase+"api/clients",access.memberKey)));
+    const matches=rows.filter(m=>m.name.trim().toLowerCase()===email.trim().toLowerCase());
+    if (matches.length > 1) throw invalid();
+    return matches.length === 1;
   } catch { throw invalid(); }
 }
 export async function awg(send:typeof fetch,base:string,subId:string,id:number,secret?:string|null,version:"AWG3.0"|"AWG3.1"="AWG3.1") {

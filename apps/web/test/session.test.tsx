@@ -664,15 +664,64 @@ it("edits LucX services without resending the panel token", async () => {
   expect(automatic?.type).toBe("checkbox");
   const key=host.querySelector<HTMLInputElement>('input[name="memberKey"]')!;
   const form=key.form!;
+  const checkBase=host.querySelector<HTMLInputElement>('input[name="memberCheckBase"]')!;
+  const checkKey=host.querySelector<HTMLInputElement>('input[name="memberCheckKey"]')!;
+  expect(checkBase.type).toBe("url");
+  expect(checkBase.maxLength).toBe(512);
+  expect(checkBase.disabled).toBe(false);
+  expect(checkKey.type).toBe("password");
+  expect(checkKey.maxLength).toBe(256);
+  expect(checkKey.getAttribute("autocomplete")).toBe("new-password");
+  expect(checkKey.disabled).toBe(false);
+  expect(host.textContent).toContain("CSQTT panel API");
   key.value="test-only";
   (form.elements.namedItem("memberBase") as HTMLInputElement).value="https://members.invalid/";
   await act(async()=>form.requestSubmit());
   expect(writes).toEqual([{profile:"office",revision:"old",memberBase:"https://members.invalid/",memberKey:"test-only"}]);
   expect(key.value).toBe("");
   await click("LucX services");
+  const checkForm=host.querySelector<HTMLInputElement>('input[name="memberCheckBase"]')!.form!;
+  (checkForm.elements.namedItem("memberCheckBase") as HTMLInputElement).value="https://check.invalid/";
+  (checkForm.elements.namedItem("memberCheckKey") as HTMLInputElement).value="check-only";
+  await act(async()=>checkForm.requestSubmit());
+  expect(writes[1]).toEqual({profile:"office",revision:"old",memberCheckBase:"https://check.invalid/",memberCheckKey:"check-only"});
+  await click("LucX services");
   const toggle=host.querySelector<HTMLInputElement>('input[name="autoMember"]')!;
   await act(async()=>{toggle.click();toggle.form!.requestSubmit();});
-  expect(writes[1]).toEqual({profile:"office",revision:"old",autoMember:true});
+  expect(writes[2]).toEqual({profile:"office",revision:"old",autoMember:true});
+});
+
+it("disables CSQTT Native verification fields while services are saving", async () => {
+  vi.spyOn(navigator,"language","get").mockReturnValue("en");
+  document.body.append(host);
+  let release!: () => void;
+  const pending = new Promise<void>(r => { release = r; });
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async(url:string, init:RequestInit) => {
+    if(url.endsWith("/xui/services")) {
+      writes.push(JSON.parse(String(init.body)));
+      await pending;
+      return Response.json({revision:"new"});
+    }
+    return Response.json({panels:[],users:[],total:0,profiles:["office"],groups:[],
+      targets:[{id:"office",revision:"old",editable:true}]});
+  });
+  await act(async()=>root.render(<Shell area="admin" brand={defaultBrand} signOut={async()=>{}}>
+    <AdminPage manage onSignOut={async()=>{}} /></Shell>));
+  await click("VPN panels");
+  await click("LucX services");
+  const checkBase=host.querySelector<HTMLInputElement>('input[name="memberCheckBase"]')!;
+  const checkKey=host.querySelector<HTMLInputElement>('input[name="memberCheckKey"]')!;
+  const form=checkBase.form!;
+  checkBase.value="https://check.invalid/";
+  checkKey.value="check-only";
+  await act(async()=>{ form.requestSubmit(); });
+  expect(checkBase.disabled).toBe(true);
+  expect(checkKey.disabled).toBe(true);
+  expect([...form.querySelectorAll("button")].every(b=>b.disabled)).toBe(true);
+  await act(async()=>{ release(); await new Promise(r=>setTimeout(r,0)); });
+  expect(writes).toEqual([{profile:"office",revision:"old",memberCheckBase:"https://check.invalid/",memberCheckKey:"check-only"}]);
+  expect(host.querySelector('input[name="memberCheckBase"]')).toBeNull();
 });
 
 it("registers another panel through a write-only profile form", async () => {
@@ -906,9 +955,30 @@ it("lets only an administrator probe a registered 3X-UI profile", async () => {
   const select=host.querySelector<HTMLOptionElement>('option[value="14"]')!.parentElement as HTMLSelectElement;
   await act(async()=>{select.value="14";select.dispatchEvent(new Event("change",{bubbles:true}));});
   expect(host.textContent).toContain("CSQTT Native");
+  expect(host.textContent).toContain("CSQTT panel API");
+  expect(host.textContent).toContain("manual");
   expect(host.querySelector<HTMLInputElement>('input[name="native"]')?.required).toBe(true);
   expect(host.textContent).not.toContain("admin-scope token");
   expect(host.querySelector<HTMLOptionElement>('option[value="10"]')?.disabled).toBe(true);
+});
+
+it("lists both supported LucX versions when the panel version is rejected", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  vi.stubGlobal("fetch", async (url: string) => Response.json(
+    url.endsWith("/probe")
+      ? {error:{code:"BACKEND_UNSUPPORTED",message:"XUI_VERSION"}}
+      : url.endsWith("/xui")
+        ? {panels:[],profiles:["office"],groups:[{provider:"default",group:"vpn-users"}]}
+        : {panels:[],users:[],total:0,pending:0,failed:0,blocked:0},
+    url.endsWith("/probe") ? {status:400} : undefined,
+  ));
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+    <AdminPage manage onSignOut={async () => {}} /></Shell>));
+  await click("VPN panels");
+  await click("New connection");
+  await click("Check connection");
+  expect(host.textContent).toContain("3.12.0-lucx.431");
+  expect(host.textContent).toContain("3.12.0-lucx.434");
 });
 
 import { Devices } from "../src/features/Devices";

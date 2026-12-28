@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-28
+
+- Support LucX-UI `3.12.0-lucx.431` and `3.12.0-lucx.434`.
+- Optional CSQTT Native removal verification through the CSQTT panel API (`memberCheckBase` / `memberCheckKey`). Deletion is confirmed only when both the LucX client and CSQTT member are absent. Otherwise the existing unverified-slot rule applies.
+- Update panel editor help and warnings for Native CSQTT verification.
+
+
 ## [1.13.0] - 2026-12-28
 
 - Redesign 3X-UI administration: separate user connections from server profiles, on-demand connection form and labelled device limits.
