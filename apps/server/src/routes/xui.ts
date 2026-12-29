@@ -15,7 +15,7 @@ import { providers, parseCsvList } from "../config.js";
 import { allPanelGroup, assignmentOptions, requestAssignment, managed, policyGroups, settings, type Profile } from "../services/xui-policy.js";
 import { XuiClient } from "../providers/panels/xui.js";
 import { recordAudit } from "../services/audit.js";
-import { refreshTokens, saveToken } from "../services/xui-tokens.js";
+import { refreshTokens, removeProfile, saveToken } from "../services/xui-tokens.js";
 
 import { isRelease } from "../providers/panels/lucx/adapter.js";
 
@@ -23,6 +23,8 @@ const input = settings
   .extend({
     name: z.string().trim().min(1).max(80),
     enabled: z.boolean(),
+    // Older clients spread catalog rows into edits. Ignore this server-derived hint.
+    removalBlocked: z.enum(["enabled","devices","jobs","assignments"]).nullable().optional(),
     id: z.number().int().positive().optional(),
     revision: z.string().uuid().optional(),
   })
@@ -83,17 +85,30 @@ export function xuiRoutes(
   app.get("/api/admin/xui", { preHandler }, async () => {
     const rows = await db.backend.findMany({
       where: { kind: "3xui" },
+      include: { _count: {select: {backendUsers:true, devices:true, jobs:true}} },
       orderBy: { id: "asc" },
     });
-    const panels = rows.flatMap(({ id, name, enabled, capabilitiesJson }) => {
+    const panels = rows.flatMap(({ id, name, enabled, capabilitiesJson, _count }) => {
       const m = managed.safeParse(capabilitiesJson);
       if (!m.success) return [];
       const { guid, editorRevision, backfill, ...policy } = m.data;
-      return [{ id, name, enabled, ...policy, revision: editorRevision ?? policy.revision }];
+      const removalBlocked = enabled ? "enabled" : _count.devices ? "devices" : _count.jobs ? "jobs" :
+        _count.backendUsers ? "assignments" : null;
+      return [{ id, name, enabled, removalBlocked, ...policy, revision: editorRevision ?? policy.revision }];
     });
     const targets = await refreshTokens(db, config);
-    return { profiles: profiles.map((p) => p.id), groups, panels, targets:targets.map(target=>profiles.some(p=>p.id===target.id && p.portal) ? {...target,editable:true} : target),
+    return { profiles: profiles.map((p) => p.id), groups, panels, targets:targets.map(target=>{
+      const visible: typeof target & {removalRevision?:string} = {...target};
+      if (rows.some(row => row.credentialsRef === `xui:${target.id}`)) delete visible.removalRevision;
+      return profiles.some(p=>p.id===target.id && p.portal) ? {...visible,editable:true} : visible;
+    }),
       ...(config.xuiPortal ? {canRegister:true} : {}) };
+  });
+  const removal = z.object({profile:settings.shape.profile, revision:z.string().uuid()}).strict();
+  app.post("/api/admin/xui/profiles/remove", write, async req => {
+    const parsed = removal.safeParse(req.body);
+    if (!parsed.success) throw invalid();
+    return removeProfile(db,config,parsed.data.profile,parsed.data.revision,req.user!.id);
   });
   app.post("/api/admin/xui/profiles", write, async (req,reply) => {
     const parsed = registration.safeParse(req.body);
@@ -156,6 +171,24 @@ export function xuiRoutes(
     if (!p) throw invalid();
     return probe(p);
   });
+  const removePanel = z.object({ id:positiveId, revision:z.string().uuid() }).strict();
+  app.post("/api/admin/xui/remove", write, async req => {
+    const parsed = removePanel.safeParse(req.body);
+    if (!parsed.success) throw invalid();
+    const {id, revision} = parsed.data;
+    return db.$transaction(async tx => {
+      const row = await tx.backend.findUnique({where:{id}});
+      const current = managed.safeParse(row?.capabilitiesJson).data;
+      if (!current || row?.kind !== "3xui" || row.enabled ||
+          (current.editorRevision ?? current.revision) !== revision) throw conflict();
+      const [result] = await tx.$queryRaw<{removed:boolean}[]>`
+        SELECT public.remove_unused_xui(${id}::integer, ${revision}::uuid) AS removed`;
+      if (!result?.removed) throw conflict();
+      await recordAudit(tx, {actorType:"admin", actorId:String(req.user!.id), action:"xui.remove",
+        targetType:"backend", targetId:String(id), success:true, metadata:{revision,profile:current.profile}});
+      return {removed:true};
+    });
+  });
   // A display-only change must never re-enable a panel or contact its upstream.
   const rename = z.object({ id: positiveId, revision: z.string().uuid(), name: input.shape.name }).strict();
   app.post("/api/admin/xui/rename", write, async (req) => {
@@ -180,9 +213,9 @@ export function xuiRoutes(
   app.post("/api/admin/xui", write, async (req) => {
     const parsed = input.safeParse(req.body);
     if (!parsed.success) throw invalid();
-    const { id, revision, name, enabled, ...policy } = parsed.data;
+    const { id, revision, name, enabled, removalBlocked: _ignored, ...policy } = parsed.data;
     if (!!id !== !!revision) throw invalid();
-    if (enabled) await refreshTokens(db, config);
+    const snapshot = enabled ? await refreshTokens(db, config) : [];
     const p = profiles.find((row) => row.id === policy.profile);
     const selectedGroups = policyGroups(policy);
     if (new Set(selectedGroups.map(group => `${group.provider}\0${group.group}`)).size !== selectedGroups.length)
@@ -243,6 +276,12 @@ export function xuiRoutes(
             })
         )
           throw conflict();
+        // A profile may have been removed or replaced while its probe was in flight.
+        if (enabled && p?.portal) {
+          const expected = snapshot.find(t => t.id === policy.profile && !t.unavailable)?.revision;
+          const current = await tx.xuiToken.findUnique({where:{id:policy.profile}, select:{revision:true}});
+          if (!expected || current?.revision !== expected) throw conflict();
+        }
         // Bound this one-time rollout to accounts already present at creation.
         const last = !old && enabled ? await tx.user.findFirst({orderBy:{id:"desc"},select:{id:true}}) : null;
         const backfill = last ? {through:last.id,after:0} : prior?.backfill;

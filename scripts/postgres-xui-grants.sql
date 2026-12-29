@@ -1,5 +1,6 @@
 -- Optional managed 3X-UI extension. Apply after the baseline grants on each deploy.
 BEGIN;
+GRANT EXECUTE ON FUNCTION public.remove_unused_xui(integer, uuid) TO portal_runtime;
 GRANT SELECT, INSERT, UPDATE (revision, secret) ON public."XuiToken" TO portal_runtime;
 GRANT USAGE ON SEQUENCE public."Backend_id_seq", public."BackendUser_id_seq",
   public."VpnDevice_id_seq" TO portal_runtime;

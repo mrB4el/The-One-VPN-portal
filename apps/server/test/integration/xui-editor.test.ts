@@ -46,6 +46,7 @@ it("activates only approved targets, verifies before rotation and persists no pl
     expect(saved.statusCode).toBe(200);
     expect(calls).toBe(3);
     const revision = saved.json().revision;
+    expect((await app.inject({...post,url:"/api/admin/xui/profiles/remove",payload:{profile:target.id,revision}})).statusCode).toBe(409);
     expect((await catalog()).json().profiles).toEqual([target.id]);
     expect((await app.inject(post)).statusCode).toBe(409);
     expect((await app.inject({...post,payload:{...payload,revision,token:"rejected"}})).statusCode).toBe(502);
@@ -204,6 +205,10 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
       expect(catalog.body).not.toContain(profile.base);
       expect(catalog.body).not.toContain(env.XUI_EDITOR_LAB_TOKEN);
       const panel = catalog.json().panels.find((p: {id:number}) => p.id === backend.id);
+      const remove = {...post,url:"/api/admin/xui/remove",payload:{id:backend.id,revision:panel.revision}};
+      expect((await app.inject({...remove,headers:{cookie}})).statusCode).toBe(403);
+      expect((await app.inject(remove)).statusCode).toBe(409);
+      expect(panel.removalBlocked).toBe("enabled");
       const change = { ...post, url: "/api/admin/xui", payload: { ...panel, enabled:false } };
       const monitor = {...post,url:"/api/admin/panels/monitor",payload:{id:backend.id}};
       const reference = await db.backend.create({data:{kind:"reference", name:"Reference fixture",
@@ -239,8 +244,26 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
       expect(await db.backend.findUniqueOrThrow({where:{id:backend.id}})).toMatchObject({name:"Remote office", enabled:false,
         capabilitiesJson:{guid, inboundId:7, group:"staff", revision:disabled.json().revision}});
       expect(await db.auditEvent.count({where:{backendId:backend.id, action:"xui.rename"}})).toBe(1);
+      expect(updated.removalBlocked).toBeNull();
+      expect((await app.inject({...remove,payload:{id:backend.id,revision:disabled.json().revision}})).statusCode).toBe(409);
+      remove.payload.revision = updated.revision;
+      const owner = await db.user.findFirstOrThrow();
+      const assignment = await db.backendUser.create({data:{backendId:backend.id,userId:owner.id}});
+      expect((await app.inject(remove)).statusCode).toBe(409);
+      await db.backendUser.delete({where:{id:assignment.id}});
+      const pair = {userId:owner.id,backendId:backend.id};
+      const job = await db.syncJob.create({data:{...pair,action:"suspend",status:"FAILED",idempotencyKey:crypto.randomUUID()}});
+      expect((await app.inject(remove)).statusCode).toBe(409);
+      await db.syncJob.delete({where:{id:job.id}});
+      const device = await db.vpnDevice.create({data:{...pair,title:"retained",protocol:"CSQTT",policy:"fixture",desiredStatus:"removed_unverified"}});
+      expect((await app.inject(remove)).statusCode).toBe(409);
+      await db.vpnDevice.delete({where:{id:device.id}});
+      expect((await app.inject(remove)).json()).toEqual({removed:true});
+      expect(await db.backend.findUnique({where:{id:backend.id}})).toBeNull();
+      expect(await db.auditEvent.count({where:{action:"xui.remove",targetId:String(backend.id)}})).toBe(1);
+      expect(calls).toBe(before);
     } finally {
-      await db.backend.delete({where:{id:backend.id}});
+      await db.backend.deleteMany({where:{id:backend.id}});
     }
     const luc = {...payload,id:"luc_test",base:"https://luc.invalid/",subBase:"https://links.invalid/awg/",
       memberBase:"https://members.invalid/",memberKey:randomBytes(20).toString("hex")};
@@ -315,6 +338,7 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
 });
 
 it("allows omitting subBase only for verified local CSQTT on LucX and blocks other protocols", async () => {
+  let pause: (() => Promise<void>) | undefined;
   const lucGuid = crypto.randomUUID();
   const stockGuid = crypto.randomUUID();
   const noCsqttGuid = crypto.randomUUID();
@@ -335,6 +359,9 @@ it("allows omitting subBase only for verified local CSQTT on LucX and blocks oth
   const calls: string[] = [];
   const app = await buildApp({ db, config, logger: pino({ level: "silent" }), xuiFetch: async url => {
     calls.push(String(url));
+    const wait = pause;
+    pause = undefined;
+    if (wait) await wait();
     const u = String(url);
     const panel = (guid: string, version: string, rows: unknown[]) => ({ success: true,
       obj: u.endsWith("/status") ? { panelGuid: guid, panelVersion: version } : rows });
@@ -369,6 +396,10 @@ it("allows omitting subBase only for verified local CSQTT on LucX and blocks oth
     expect(created.body).not.toContain(payload.base);
     const index = await app.inject({ url: "/api/admin/xui", headers });
     expect(index.json().profiles).toContain(payload.id);
+    const removal = {method:"POST" as const, url:"/api/admin/xui/profiles/remove", headers,
+      payload:{profile:payload.id, revision:created.json().revision}};
+    expect((await app.inject({...removal,headers:{cookie}})).statusCode).toBe(403);
+    expect(index.json().targets.find((r:{id:string})=>r.id===payload.id).removalRevision).toBe(removal.payload.revision);
     const restored = (await runtimeConfig(db, env)).xuiProfiles!.find(p => p.id === payload.id)!;
     expect(restored.token).toBe(payload.token);
     expect(restored.subBase).toBeUndefined();
@@ -412,8 +443,37 @@ it("allows omitting subBase only for verified local CSQTT on LucX and blocks oth
         enabled: true, baseUrl: `portal:${payload.id}:${lucGuid}`,
         capabilitiesJson: { profile: payload.id, protocol: "CSQTT", native: true, inboundId: 3 },
       });
+      expect((await app.inject(removal)).statusCode).toBe(409);
+      await db.backend.update({where,data:{enabled:false}});
+      expect((await app.inject(removal)).statusCode).toBe(409);
     } finally { await db.backend.delete({ where }); }
     expect(calls.length).toBeGreaterThan(0);
+    const before = calls.length;
+    await db.xuiToken.update({where:{id:"@"+payload.id},data:{secret:"broken"}});
+    const catalog = async () => (await app.inject({url:"/api/admin/xui",headers})).json().targets.find((r:{id:string})=>r.id===payload.id);
+    expect(await catalog()).toMatchObject({unavailable:true,removalRevision:removal.payload.revision});
+    expect((await app.inject({...removal,payload:{...removal.payload,revision:crypto.randomUUID()}})).statusCode).toBe(409);
+    expect((await app.inject(removal)).json()).toEqual({removed:true});
+    expect(await catalog()).toBeUndefined();
+    expect(calls.length).toBe(before);
+    expect(await db.auditEvent.count({where:{action:"xui.profile.remove",targetId:payload.id}})).toBeGreaterThan(0);
+    expect((await create(payload)).statusCode).toBe(201);
+    expect((await app.inject(removal)).statusCode).toBe(409);
+    const fresh = await catalog();
+    expect(fresh.editable).toBe(true);
+    // Removal between discovery and the transaction must fence the old assignment.
+    let release!: () => void, entered!: () => void;
+    const waiting = new Promise<void>(resolve => { entered = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    pause = async () => { entered(); await gate; };
+    const pending = activate({...base,protocol:"CSQTT",inboundId:3,native:true}).then(r => r.statusCode);
+    await waiting;
+    try {
+      const res = await app.inject({...removal,payload:{profile:payload.id,revision:fresh.removalRevision}});
+      expect(res.statusCode).toBe(200);
+    } finally { release(); }
+    expect(await pending).toBe(409);
+    expect(await db.backend.count({where:{credentialsRef:`xui:${payload.id}`}})).toBe(0);
   } finally {
     await db.xuiToken.deleteMany({ where: { id: { in: ["@" + "luc_nosub", "luc_nosub"] } } });
     await app.close();

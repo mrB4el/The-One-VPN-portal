@@ -14,6 +14,34 @@ function binding(config: AppConfig, target: Profile, revision: string) {
   return { key, aad };
 }
 
+// Runtime has no DELETE grant. Erase both ciphertexts and retain only reusable ID slots.
+const retired = "!removed";
+function configured(config: AppConfig, id: string) {
+  return config.xuiTargets?.some(p => p.id === id) || config.xuiProfiles?.some(p => !p.managedToken && p.id === id);
+}
+
+export async function removeProfile(db: PrismaClient, config: AppConfig, id: string, revision: string, actor: number) {
+  const conflict = () => new ApiError("CONFLICT", "Profile changed or in use", 409);
+  if (!config.xuiPortal || configured(config, id)) throw conflict();
+  await db.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`xui-token:${id}`}))`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('xui-profile-create'))`;
+    const ref = `xui:${id}`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${ref}))`;
+    const where = { id: { in: ["@" + id, id] } };
+    const rows = await tx.xuiToken.findMany({where});
+    const profile = rows.find(row => row.id === "@" + id);
+    const token = rows.find(row => row.id === id);
+    if (!profile || profile.secret === retired || (token ?? profile).revision !== revision ||
+        await tx.backend.count({where:{credentialsRef:ref}})) throw conflict();
+    await tx.xuiToken.updateMany({where, data:{secret:retired, revision:randomUUID()}});
+    await recordAudit(tx, {actorType:"admin", actorId:String(actor), action:"xui.profile.remove",
+      targetType:"profile", targetId:id, success:true, metadata:{revision}});
+  });
+  await refreshTokens(db, config).catch(() => null);
+  return {removed:true};
+}
+
 // Serialize reads per process so a delayed refresh never reinstalls an older token.
 const pending = new WeakMap<AppConfig, Promise<void>>();
 export async function refreshTokens(db: PrismaClient, config: AppConfig) {
@@ -21,7 +49,7 @@ export async function refreshTokens(db: PrismaClient, config: AppConfig) {
   const read = async () => {
     const targets = [...(config.xuiTargets ?? [])];
     const rows = await db.xuiToken.findMany({
-      where: config.xuiPortal ? {} : { id: { in: targets.map(p => p.id) } }, orderBy: { id: "asc" },
+      where: { secret:{not:retired}, ...(config.xuiPortal ? {} : { id: { in: targets.map(p => p.id) } }) }, orderBy: { id: "asc" },
     });
     const profiles = config.xuiProfiles ??= [];
     const next = profiles.filter(p => !p.managedToken);
@@ -54,7 +82,12 @@ export async function refreshTokens(db: PrismaClient, config: AppConfig) {
       return { id: target.id, revision: row.revision };
     });
     profiles.splice(0, profiles.length, ...next);
-    return [...catalog, ...unavailable];
+    return [...catalog, ...unavailable].map(entry => {
+      const profile = rows.find(r => r.id === "@" + entry.id);
+      if (!profile || configured(config, entry.id)) return entry;
+      const token = rows.find(r => r.id === entry.id);
+      return {...entry, removalRevision:(token ?? profile).revision};
+    });
   };
   const result = (pending.get(config) ?? Promise.resolve()).then(read).catch(error => {
     // Never serve a previous managed credential when the current snapshot is unverifiable.
@@ -80,7 +113,7 @@ export async function saveToken(db: PrismaClient, config: AppConfig, target: Pro
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`xui-token:${id}`}))`;
     if (target.portal && previous === null) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('xui-profile-create'))`;
-      const stored = await tx.xuiToken.findMany({where:{id:{startsWith:"@"}}});
+      const stored = await tx.xuiToken.findMany({where:{id:{startsWith:"@"},secret:{not:retired}}});
       const known = [...(config.xuiTargets ?? []), ...(config.xuiProfiles ?? []).filter(p=>!p.managedToken)];
       for (const record of stored) {
         try { known.push(decodeProfile(config.subscriptionKeyHex!,record)); }
@@ -89,12 +122,17 @@ export async function saveToken(db: PrismaClient, config: AppConfig, target: Pro
       if (known.length >= 64 || known.some(p=>overlaps(p,target)) ||
           await tx.backend.count({where:{credentialsRef:`xui:${id}`}}))
         throw new ApiError("CONFLICT", "Profile already registered", 409);
-      await tx.xuiToken.create({data:encodeProfile(config.subscriptionKeyHex!, target, randomUUID())});
+      const encoded = encodeProfile(config.subscriptionKeyHex!, target, randomUUID());
+      try { decodeProfile(config.subscriptionKeyHex!, encoded); }
+      catch { throw new ApiError("INVALID_REQUEST", "Invalid panel settings", 400); }
+      if (await tx.xuiToken.count({where:{id:encoded.id,secret:retired}})) {
+        await tx.xuiToken.update({where:{id:encoded.id},data:{revision:encoded.revision,secret:encoded.secret}});
+      } else await tx.xuiToken.create({data:encoded});
       await recordAudit(tx, {actorType:"admin", actorId:String(actor), action:"xui.profile.create",
         targetType:"profile",targetId:id,success:true});
     }
-    const row = await tx.xuiToken.findUnique({ where: { id }, select: { revision: true } });
-    if ((row?.revision ?? null) !== previous) throw new ApiError("CONFLICT", "Profile changed", 409);
+    const row = await tx.xuiToken.findUnique({ where: { id }, select: { revision: true, secret:true } });
+    if ((row && row.secret !== retired ? row.revision : null) !== previous) throw new ApiError("CONFLICT", "Profile changed", 409);
     if (services) {
       if (!row || !target.portal) throw new ApiError("CONFLICT","Profile changed",409);
       const stored = await tx.xuiToken.findUniqueOrThrow({where:{id:"@"+id}});
@@ -109,7 +147,7 @@ export async function saveToken(db: PrismaClient, config: AppConfig, target: Pro
     if (row) await tx.xuiToken.update({ where: { id }, data: { revision, secret } });
     else await tx.xuiToken.create({ data: { id, revision, secret } });
     await recordAudit(tx, { actorType: "admin", actorId: String(actor), action: services ? "xui.profile.services" : "xui.token",
-      targetType: "profile", targetId: id, success: true, metadata: { revision, rotated: !!row } });
+      targetType: "profile", targetId: id, success: true, metadata: { revision, rotated: previous !== null } });
   });
   // The write and audit are durable. Never encourage another rotation on a read outage.
   const catalog = await refreshTokens(db, config).catch(() => null);

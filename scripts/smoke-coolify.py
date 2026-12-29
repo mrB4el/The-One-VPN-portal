@@ -128,6 +128,10 @@ await db.backendUser.update({where:{id:a.id},data:{confirmedStatus:'enabled',las
 await db.vpnDevice.update({where:{id:d.id},data:{confirmedStatus:'enabled',backendResourceId:'fixture',desiredStatus:'enabled',policy:'test',subscriptionCiphertext:'fixture'}});
 await db.vpnDevice.update({where:{id:d.id},data:{confirmedStatus:'disabled'}});
 await db.vpnDevice.delete({where:{id:d.id}});
+const rev = crypto.randomUUID();
+const unused = await db.backend.create({data:{kind:'3xui',name:'unused',baseUrl:'https://panel.invalid',credentialsRef:'xui:test',enabled:false,capabilitiesJson:{profile:'test',revision:rev}}});
+const [gone] = await db.$queryRaw`SELECT public.remove_unused_xui(${unused.id}::integer,${rev}::uuid) AS ok`;
+if (!gone.ok || await db.backend.findUnique({where:{id:unused.id}})) throw Error('unused panel not deleted');
 const [rights] = await db.$queryRaw`SELECT
   has_table_privilege(current_user, '"XuiToken"','DELETE') OR
   has_column_privilege(current_user, '"XuiToken"','id','UPDATE') OR
@@ -168,6 +172,7 @@ await db.$disconnect();
     check_health()
     assert dc('exec','-T','postgres','psql','-U','portal','-Atc',
               """SELECT has_any_column_privilege('portal_runtime','"Backend"','INSERT') OR
+                 has_function_privilege('portal_runtime','public.remove_unused_xui(integer,uuid)','EXECUTE') OR
                  has_any_column_privilege('portal_runtime','"XuiToken"','SELECT,INSERT,UPDATE')""") == 'f'
     print('Redeploy without XUI: baseline permissions restored')
 finally:

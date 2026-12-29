@@ -12,6 +12,10 @@ const click = async (label: string) => {
   const button = [...host.querySelectorAll('button')].find(b => b.textContent === label)!;
   await act(async () => button.click());
 };
+const setInput = (input: HTMLInputElement, value: string) => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+};
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.spyOn(navigator,'language','get').mockReturnValue('ru');
@@ -776,6 +780,302 @@ it("registers a CSQTT-only LucX profile without a subscription base", async () =
   for (const [name,value] of Object.entries(data)) (form.elements.namedItem(name) as HTMLInputElement).value=value;
   await act(async () => form.requestSubmit());
   expect(writes).toEqual([data]);
+});
+
+it("confirms profile removal locally in Russian, cancels without writing, and hides removal for static or in-use profiles", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("ru");
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/admin/panels")) return Response.json({panels: []});
+    if (url.endsWith("/xui") && init.method === "POST") writes.push(JSON.parse(String(init.body)));
+    return Response.json(url.endsWith("/xui")
+      ? { panels: [{ id: 1, name: "Lab", enabled: true, limit: 1, profile: "used", inboundId: 1, revision: "rev" }],
+          profiles: ["office"], groups: [],
+          targets: [
+            { id: "office", revision: "r0" },
+            { id: "gone", revision: null, unavailable: true, removalRevision: "rem-gone" },
+            { id: "used", revision: "r1", editable: true, removalRevision: "rem-used" },
+            { id: "readonly", revision: "r2", readOnly: true, removalRevision: "rem-ro" },
+            { id: "assigned", revision: "r3", assigned: true, removalRevision: "rem-assigned" },
+          ] }
+      : { panels: [], users: [], total: 0 });
+  });
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+    <AdminPage manage onSignOut={async () => {}} /></Shell>));
+  await click("VPN-панели");
+  const rows = [...host.querySelectorAll(".panel-target")];
+  const row = (id: string) => rows.find(row => row.querySelector("strong")?.textContent === id)!;
+  for (const id of ["office", "used", "readonly", "assigned"])
+    expect([...row(id).querySelectorAll("button")].some(b => b.textContent === "Удалить профиль")).toBe(false);
+  await act(async () => [...row("gone").querySelectorAll("button")]
+    .find(b => b.textContent === "Удалить профиль")!.click());
+  expect(row("gone").textContent).toContain("gone");
+  expect(row("gone").textContent).toContain("локальная");
+  expect(row("gone").textContent).toContain("не отзывается");
+  await act(async () => [...row("gone").querySelectorAll("button")]
+    .find(b => b.textContent === "Отмена")!.click());
+  expect(row("gone").textContent).not.toContain("не отзывается");
+  expect(writes).toEqual([]);
+});
+
+it("removes an unavailable local profile after confirmation and resets a stale form", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  let removed = false;
+  let reads = 0;
+  let release!: () => void;
+  const pending = new Promise<void>(r => { release = r; });
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/admin/panels")) return Response.json({panels: []});
+    if (url.endsWith("/xui/profiles/remove")) {
+      writes.push(JSON.parse(String(init.body)));
+      await pending;
+      removed = true;
+      return Response.json({removed: true});
+    }
+    if (url.endsWith("/xui")) {
+      reads++;
+      return Response.json(removed
+        ? { panels: [], profiles: ["office"], groups: [],
+            targets: [{ id: "office", revision: "r1" }] }
+        : { panels: [], profiles: ["office", "broken"], groups: [],
+            targets: [{ id: "office", revision: "r1" },
+              { id: "broken", revision: "r3", unavailable: true, removalRevision: "rem-3" }] });
+    }
+    return Response.json({ panels: [], users: [], total: 0 });
+  });
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+    <AdminPage manage onSignOut={async () => {}} /></Shell>));
+  await click("VPN panels");
+  await click("New connection");
+  const select = host.querySelector<HTMLSelectElement>(".panel-connection-form select")!;
+  await act(async () => { select.value = "broken"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  const target = [...host.querySelectorAll(".panel-target")]
+    .find(t => t.querySelector("strong")?.textContent === "broken")!;
+  await act(async () => [...target.querySelectorAll("button")]
+    .find(b => b.textContent === "Remove profile")!.click());
+  expect(target.textContent).toContain("broken");
+  expect(target.textContent).toContain("local");
+  expect(target.textContent).toContain("not revoked");
+  const confirm = [...target.querySelectorAll("button")]
+    .find(b => b.textContent === "Confirm removal")!;
+  const cancel = [...target.querySelectorAll("button")].find(b => b.textContent === "Cancel")!;
+  await act(async () => confirm.click());
+  expect(writes).toEqual([{ profile: "broken", revision: "rem-3" }]);
+  expect(confirm.disabled).toBe(true);
+  expect(cancel.disabled).toBe(true);
+  await act(async () => { release(); await new Promise(r => setTimeout(r, 0)); });
+  expect(removed).toBe(true);
+  expect(reads).toBeGreaterThan(1);
+  expect([...host.querySelectorAll(".panel-target")]
+    .some(t => t.querySelector("strong")?.textContent === "broken")).toBe(false);
+  expect(host.querySelector(".panel-connection-form")).toBeNull();
+  await click("New connection");
+  const reset = host.querySelector<HTMLSelectElement>(".panel-connection-form select")!;
+  expect(reset.value).toBe("office");
+  expect([...reset.options].map(o => o.textContent)).not.toContain("broken");
+  expect(host.textContent).not.toContain("Profile unavailable");
+});
+
+it("keeps the removal confirmation and shows a safe error when the server rejects it", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/admin/panels")) return Response.json({panels: []});
+    if (url.endsWith("/xui/profiles/remove")) {
+      writes.push(JSON.parse(String(init.body)));
+      return Response.json({error: {code: "CONFLICT", message: "Stale secret detail", retryable: false, requestId: "req-1"}}, {status: 409});
+    }
+    return Response.json(url.endsWith("/xui")
+      ? { panels: [], profiles: ["office"], groups: [],
+          targets: [{ id: "portal", revision: "r2", editable: true, removalRevision: "rem-2" }] }
+      : { panels: [], users: [], total: 0 });
+  });
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+    <AdminPage manage onSignOut={async () => {}} /></Shell>));
+  await click("VPN panels");
+  const target = host.querySelector(".panel-target")!;
+  await act(async () => [...target.querySelectorAll("button")]
+    .find(b => b.textContent === "Remove profile")!.click());
+  await act(async () => [...target.querySelectorAll("button")]
+    .find(b => b.textContent === "Confirm removal")!.click());
+  expect(writes).toEqual([{ profile: "portal", revision: "rem-2" }]);
+  expect(host.textContent).toContain("Data has changed. Refresh the page.");
+  expect(host.textContent).not.toContain("Stale secret detail");
+  expect(target.textContent).toContain("not revoked");
+  expect([...target.querySelectorAll("button")]
+    .find(b => b.textContent === "Confirm removal")!.disabled).toBe(false);
+});
+
+it("shows connection removal only for disabled panels with an explicit null blocker and localizes blocked reasons", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  const group = { provider: "default", group: "vpn-users" };
+  const panel = (id: number, name: string, enabled: boolean, removalBlocked?: "enabled" | "devices" | "jobs" | "assignments" | null) => ({
+    id, name, enabled, revision: `rev-${id}`, profile: "office", inboundId: 1, limit: 1, ...group,
+    ...(removalBlocked === undefined ? {} : { removalBlocked }),
+  });
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url.endsWith("/admin/panels")) return Response.json({ panels: [] });
+    return Response.json(url.endsWith("/xui")
+      ? { panels: [
+          panel(1, "Ready", false, null),
+          panel(2, "Enabled", true, null),
+          panel(3, "Devices", false, "devices"),
+          panel(4, "Jobs", false, "jobs"),
+          panel(5, "Assigned", false, "assignments"),
+          panel(6, "Legacy", false),
+        ], profiles: ["office"], groups: [group] }
+      : { panels: [], users: [], total: 0 });
+  });
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+    <AdminPage manage onSignOut={async () => {}} /></Shell>));
+  await click("VPN panels");
+  const card = (name: string) => [...host.querySelectorAll(".panel-card")]
+    .find(c => c.querySelector("strong")?.textContent === name)!;
+  const buttons = (name: string) => [...card(name).querySelectorAll("button")].map(b => b.textContent);
+  expect(buttons("Ready")).toContain("Delete connection");
+  expect(buttons("Enabled")).not.toContain("Delete connection");
+  expect(card("Enabled").textContent).toContain("Disable the connection before deleting it.");
+  expect(buttons("Devices")).not.toContain("Delete connection");
+  expect(card("Devices").textContent).toContain("Remove assigned devices before deleting the connection.");
+  expect(buttons("Jobs")).not.toContain("Delete connection");
+  expect(card("Jobs").textContent).toContain("pending jobs");
+  expect(buttons("Assigned")).not.toContain("Delete connection");
+  expect(card("Assigned").textContent).toContain("Reassign users before deleting the connection.");
+  expect(buttons("Legacy")).not.toContain("Delete connection");
+  expect(card("Legacy").textContent).not.toContain("before deleting");
+});
+
+it("confirms connection deletion by name in Russian and cancels without writing", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("ru");
+  const group = { provider: "default", group: "vpn-users" };
+  const base = { profile: "office", inboundId: 1, limit: 1, ...group };
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/admin/panels")) return Response.json({ panels: [] });
+    if (url.endsWith("/xui") && init.method === "POST") writes.push(JSON.parse(String(init.body)));
+    return Response.json(url.endsWith("/xui")
+      ? { panels: [
+          { id: 1, name: "Lab", enabled: false, revision: "rev-1", removalBlocked: null, ...base },
+          { id: 2, name: "Busy", enabled: false, revision: "rev-2", removalBlocked: "devices", ...base },
+        ], profiles: ["office"], groups: [group] }
+      : { panels: [], users: [], total: 0 });
+  });
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+    <AdminPage manage onSignOut={async () => {}} /></Shell>));
+  await click("VPN-панели");
+  const card = (name: string) => [...host.querySelectorAll(".panel-card")]
+    .find(c => c.querySelector("strong")?.textContent === name)!;
+  expect(card("Busy").textContent).toContain("Снимите устройства с подключения перед удалением.");
+  const lab = card("Lab");
+  await act(async () => [...lab.querySelectorAll("button")]
+    .find(b => b.textContent === "Удалить подключение")!.click());
+  expect(lab.textContent).toContain("Профиль сервера и внешняя панель останутся");
+  expect(lab.textContent).toContain("Локально удаляется только подключение");
+  const input = lab.querySelector<HTMLInputElement>("input")!;
+  const submit = [...lab.querySelectorAll("button")]
+    .find(b => b.textContent === "Удалить подключение") as HTMLButtonElement;
+  expect(submit.disabled).toBe(true);
+  await act(async () => setInput(input, "Wrong"));
+  expect(submit.disabled).toBe(true);
+  await act(async () => setInput(input, "Lab"));
+  expect(submit.disabled).toBe(false);
+  await act(async () => [...lab.querySelectorAll("button")]
+    .find(b => b.textContent === "Отмена")!.click());
+  expect(lab.querySelector("input")).toBeNull();
+  expect([...lab.querySelectorAll("button")]
+    .some(b => b.textContent === "Удалить подключение")).toBe(true);
+  expect(writes).toEqual([]);
+});
+
+it("deletes a connection by name after confirmation, stays busy and refreshes the catalog and list", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  const group = { provider: "default", group: "vpn-users" };
+  const base = { profile: "office", inboundId: 1, limit: 1, ...group };
+  const lab = { id: 1, name: "Lab", enabled: false, revision: "rev-1", removalBlocked: null, ...base };
+  const keep = { id: 2, name: "Keep", enabled: false, revision: "rev-2", removalBlocked: null, ...base };
+  let removed = false;
+  let catalogReads = 0;
+  let panelReads = 0;
+  let release!: () => void;
+  const pending = new Promise<void>(r => { release = r; });
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/admin/panels")) {
+      panelReads++;
+      return Response.json({ panels: removed ? [] : [{ id: 1, name: "Lab", kind: "3xui", enabled: false, assignments: 0, queued: 0, issues: 0 }] });
+    }
+    if (url.endsWith("/xui/remove")) {
+      writes.push(JSON.parse(String(init.body)));
+      await pending;
+      removed = true;
+      return Response.json({ removed: true });
+    }
+    if (url.endsWith("/xui")) {
+      catalogReads++;
+      return Response.json({ panels: removed ? [keep] : [lab, keep], profiles: ["office"], groups: [group] });
+    }
+    return Response.json({ panels: [], users: [], total: 0 });
+  });
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+    <AdminPage manage onSignOut={async () => {}} /></Shell>));
+  await click("VPN panels");
+  const beforePanels = panelReads;
+  const beforeCatalog = catalogReads;
+  const card = (name: string) => [...host.querySelectorAll(".panel-card")]
+    .find(c => c.querySelector("strong")?.textContent === name)!;
+  const labCard = card("Lab");
+  await act(async () => [...labCard.querySelectorAll("button")]
+    .find(b => b.textContent === "Delete connection")!.click());
+  const input = labCard.querySelector<HTMLInputElement>("input")!;
+  expect(labCard.textContent).toContain("removed locally");
+  expect(labCard.textContent).toContain("server profile");
+  expect(labCard.textContent).toContain("external panel remain");
+  await act(async () => setInput(input, "Lab"));
+  const form = input.form!;
+  await act(async () => form.requestSubmit());
+  expect(writes).toEqual([{ id: 1, revision: "rev-1" }]);
+  expect(input.disabled).toBe(true);
+  expect([...form.querySelectorAll("button")].every(b => b.disabled)).toBe(true);
+  await act(async () => { release(); await new Promise(r => setTimeout(r, 0)); });
+  expect(removed).toBe(true);
+  expect(panelReads).toBeGreaterThan(beforePanels);
+  expect(catalogReads).toBeGreaterThan(beforeCatalog);
+  expect([...host.querySelectorAll(".panel-card")].some(c => c.querySelector("strong")?.textContent === "Lab")).toBe(false);
+  expect(card("Keep").textContent).toContain("Keep");
+  expect(host.textContent).not.toContain("removed locally");
+});
+
+it("keeps the connection deletion form open and shows a safe error when rejected", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  const group = { provider: "default", group: "vpn-users" };
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/admin/panels")) return Response.json({ panels: [] });
+    if (url.endsWith("/xui/remove")) {
+      writes.push(JSON.parse(String(init.body)));
+      return Response.json({ error: { code: "CONFLICT", message: "Secret internal detail", retryable: false, requestId: "req-2" } }, { status: 409 });
+    }
+    return Response.json(url.endsWith("/xui")
+      ? { panels: [{ id: 3, name: "Portal", enabled: false, revision: "rev-3", removalBlocked: null,
+          profile: "office", inboundId: 1, limit: 1, ...group }], profiles: ["office"], groups: [group] }
+      : { panels: [], users: [], total: 0 });
+  });
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+    <AdminPage manage onSignOut={async () => {}} /></Shell>));
+  await click("VPN panels");
+  const card = host.querySelector(".panel-card")!;
+  await act(async () => [...card.querySelectorAll("button")]
+    .find(b => b.textContent === "Delete connection")!.click());
+  const input = card.querySelector<HTMLInputElement>("input")!;
+  await act(async () => setInput(input, "Portal"));
+  await act(async () => input.form!.requestSubmit());
+  expect(writes).toEqual([{ id: 3, revision: "rev-3" }]);
+  expect(host.textContent).toContain("Data has changed. Refresh the page.");
+  expect(host.textContent).not.toContain("Secret internal detail");
+  expect(card.querySelector("input")).not.toBeNull();
+  expect(input.disabled).toBe(false);
+  expect([...card.querySelectorAll("button")].every(b => !b.disabled)).toBe(true);
 });
 
 it("requires a deliberate replacement when the saved inbound disappeared", async () => {

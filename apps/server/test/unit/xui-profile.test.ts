@@ -26,7 +26,7 @@ it("allows omitting subBase for later CSQTT-only LucX verification while keeping
   const parsed = registration.safeParse(omitted);
   expect(parsed.success).toBe(true);
   expect(parsed.success && parsed.data.subBase).toBeUndefined();
-  for (const bad of ["", "http://sub.example.org/", "https://user@sub.example.org/", "https://sub.example.org/?q=1"]) {
+  for (const bad of ["", "https://sub.example.org/", "http://sub.example.org/", "https://user@sub.example.org/", "https://sub.example.org/?q=1"]) {
     expect(registration.safeParse({...omitted, subBase: bad}).success).toBe(false);
   }
   expect(registration.safeParse({...omitted, base:"https://panel.example.org/panel/"}).success).toBe(false);

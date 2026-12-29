@@ -96,5 +96,15 @@
   "x_sectionAccess": "Access and limit",
   "x_serverProfiles": "Server profiles",
   "x_staticProfile": "Static profile · read-only",
-  "x_profileActions": "Profile actions"
+  "x_profileActions": "Profile actions",
+  "x_removeProfile": "Remove profile",
+  "x_removeProfileConfirm": "Remove profile {{id}}? Only the local portal record is deleted; the token on the panel is not revoked.",
+  "x_removeConfirm": "Confirm removal",
+  "x_removeConnection": "Delete connection",
+  "x_removeConnectionConfirm": "Delete connection \"{{name}}\"? Only the portal connection is removed locally. The server profile and the external panel remain; connected VPN clients are not disconnected.",
+  "x_removeConnectionName": "Type \"{{name}}\" to confirm",
+  "x_removeBlocked_enabled": "Disable the connection before deleting it.",
+  "x_removeBlocked_devices": "Remove assigned devices before deleting the connection.",
+  "x_removeBlocked_jobs": "Wait for pending jobs on this connection to complete.",
+  "x_removeBlocked_assignments": "Reassign users before deleting the connection."
 }

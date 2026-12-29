@@ -523,6 +523,9 @@
   font-size: .86rem;
 }
 .panel-editor .panel-rename input { width: 100%; }
+.panel-editor .panel-remove { flex-wrap: wrap; }
+.panel-editor .panel-remove-warning { flex: 1 1 100%; margin: 0; }
+.panel-remove-reason { font-size: .86rem; }
 @media (max-width: 540px) {
   .panel-group-head { align-items: stretch; }
   .panel-group-head > .btn { width: 100%; }

@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-29
+
+- Permanently remove disabled 3X-UI/LucX connections with no assignments, devices or jobs. Apply the new database migration and refreshed grants. The upstream server and its portal profile are unchanged.
+
+- Allow admins to remove unused portal-managed profiles even when unreadable. Clear local credentials only; never revoke upstream keys or remove assigned profiles. Reject root-only subscription URLs before persistence.
+
 ## [1.14.1] - 2026-12-28
 
 - Fix disabling a 3X-UI panel that has multiple access groups. Array-valued `accessGroups` is compared by normalized group contents instead of object identity. No schema change.

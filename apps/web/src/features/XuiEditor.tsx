@@ -25,8 +25,9 @@ type Panel = Group & {
   enabled: boolean;
   id?: number;
   revision?: string;
+  removalBlocked?: "enabled" | "devices" | "jobs" | "assignments" | null;
 };
-type Target = { id: string; revision: string | null; editable?: boolean; unavailable?: boolean; readOnly?: boolean };
+type Target = { id: string; revision: string | null; editable?: boolean; unavailable?: boolean; readOnly?: boolean; assigned?: boolean; removalRevision?: string };
 type Catalog = { canRegister?: boolean; panels: Panel[]; profiles: string[]; groups: Group[]; targets?: Target[] };
 const endpoint = "/api/admin/xui";
 const load = () => request(endpoint) as Promise<Catalog>;
@@ -46,14 +47,18 @@ export function XuiEditor({ refresh }: { refresh: () => void }) {
   return <Editor catalog={data} refresh={refresh} created={created} onRegistered={id => {
     select(id);
     reload(n => n + 1);
+  }} onRemoved={id => {
+    if (id === created) select("");
+    reload(n => n + 1);
   }} />;
 }
 function Editor({
   catalog: { panels, profiles, groups, targets = [], canRegister },
-  refresh, created, onRegistered,
+  refresh, created, onRegistered, onRemoved,
 }: {
   created: string;
   onRegistered: (id: string) => void;
+  onRemoved: (id: string) => void;
   catalog: Catalog;
   refresh: () => void;
 }) {
@@ -74,10 +79,13 @@ function Editor({
   const [open, setOpen] = useState(false);
   const [formOpened, setFormOpened] = useState(0);
   const [renaming, rename] = useState<number>();
+  const [deleting, confirmDelete] = useState<number>();
+  const [confirmName, setConfirmName] = useState("");
   const [connecting, connect] = useState<string>();
   const [busy, lock] = useState(false);
   const [message, notify] = useState("");
   const [services,setServices]=useState<string>();
+  const [removal, setRemoval] = useState<{ id: string; revision: string }>();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -151,11 +159,42 @@ function Editor({
       });
     });
   }
+  const removable = (target: Target) =>
+    typeof target.removalRevision === "string" && target.removalRevision.length > 0 &&
+    !target.readOnly && !target.assigned && !panels.some(panel => panel.profile === target.id);
+  function removeProfile(id: string, revision: string) {
+    void run(async () => {
+      const result = await post("/profiles/remove", { profile: id, revision }) as { removed?: boolean };
+      if (result?.removed !== true) throw new Error();
+      setRemoval(undefined);
+      if (connecting === id) connect(undefined);
+      if (services === id) setServices(undefined);
+      onRemoved(id);
+    });
+  }
   function save(p: Panel) {
     void run(async () => {
       await post("", p);
       setOpen(false);
       restoreFocus();
+      refresh();
+    });
+  }
+  const removalBlock = (p: Panel) => {
+    if (p.removalBlocked === undefined) return undefined;
+    if (p.removalBlocked === null) return p.enabled ? "enabled" : undefined;
+    return p.removalBlocked;
+  };
+  const canRemoveConnection = (p: Panel) =>
+    p.removalBlocked === null && !p.enabled && p.id !== undefined && p.revision !== undefined;
+  function removeConnection(p: Panel) {
+    const { id, revision } = p;
+    if (id === undefined || revision === undefined) return;
+    void run(async () => {
+      const result = await post("/remove", { id, revision }) as { removed?: boolean };
+      if (result?.removed !== true) throw new Error();
+      confirmDelete(undefined);
+      setConfirmName("");
       refresh();
     });
   }
@@ -206,7 +245,10 @@ function Editor({
         </div>
         {panels.length ? (
           <div className="panel-list">
-            {panels.map((p) => (
+            {panels.map((p) => {
+              const blocked = removalBlock(p);
+              const canRemove = canRemoveConnection(p);
+              return (
               <div className="panel-card" data-enabled={p.enabled} key={p.id}>
                 <div className="panel-card-head">
                   {renaming === p.id ? (
@@ -224,11 +266,25 @@ function Editor({
                       <button className="btn primary" disabled={busy}>{t("x_saveName")}</button>
                       <button type="button" className="btn" disabled={busy} onClick={() => rename(undefined)}>{t("x_cancelName")}</button>
                     </form>
+                  ) : deleting === p.id && canRemove ? (
+                    <form className="toolbar panel-rename panel-remove" onSubmit={e => {
+                      e.preventDefault();
+                      if (busy || confirmName !== p.name) return;
+                      removeConnection(p);
+                    }}>
+                      <p className="notice panel-remove-warning">{t("x_removeConnectionConfirm", { name: p.name })}</p>
+                      <label>{t("x_removeConnectionName", { name: p.name })}
+                        <input name="confirmName" required maxLength={80} autoComplete="off" disabled={busy}
+                          value={confirmName} onChange={e => setConfirmName(e.target.value)} /></label>
+                      <button className="btn primary" disabled={busy || confirmName !== p.name}>{t("x_removeConnection")}</button>
+                      <button type="button" className="btn" disabled={busy}
+                        onClick={() => { confirmDelete(undefined); setConfirmName(""); notify(""); }}>{t("x_cancelName")}</button>
+                    </form>
                   ) : <>
                     <strong>{p.name}</strong>
                     <div className="panel-actions" role="group" aria-label={t("x_connectionActions")}>
                       {profiles.length > 0 && <button className="btn" type="button" disabled={busy}
-                        onClick={() => { notify(""); rename(p.id); }}>{t("x_rename")}</button>}
+                        onClick={() => { notify(""); confirmDelete(undefined); setConfirmName(""); rename(p.id); }}>{t("x_rename")}</button>}
                       <button className="btn" type="button"
                         disabled={busy || !profiles.length || !groups.length}
                         onClick={event => openForm({ ...p, enabled: true }, event.currentTarget)}>
@@ -243,10 +299,17 @@ function Editor({
                           {t("x_off")}
                         </button>
                       )}
+                      {canRemove && deleting !== p.id && (
+                        <button className="btn" type="button" disabled={busy}
+                          onClick={() => { notify(""); rename(undefined); setConfirmName(""); confirmDelete(p.id); }}>
+                          {t("x_removeConnection")}
+                        </button>
+                      )}
+                      {blocked && <span className="muted panel-remove-reason">{t(`x_removeBlocked_${blocked}` as const)}</span>}
                     </div>
                   </>}
                 </div>
-                {renaming !== p.id && (
+                {renaming !== p.id && deleting !== p.id && (
                   <dl className="panel-facts">
                     <div><dt>{t("x_profile")}</dt><dd>{p.profile}</dd></div>
                     <div><dt>{t("x_inbound")}</dt><dd>{p.protocol ?? "VLESS"}{p.native ? " Native" : ""} #{p.inboundId}</dd></div>
@@ -256,7 +319,7 @@ function Editor({
                   </dl>
                 )}
               </div>
-            ))}
+            );})}
           </div>
         ) : <p className="muted panel-empty">{t("x_noConnections")}</p>}
       </section>
@@ -459,7 +522,10 @@ function Editor({
         ) : null}
         {profileRows.length > 0 && (
           <div className="panel-list target-list">
-            {profileRows.map(({ id, revision, unavailable, editable, readOnly }) => (
+            {profileRows.map((row) => {
+              const { id, revision, unavailable, editable, readOnly, removalRevision } = row;
+              const canRemove = removable(row);
+              return (
               <div className="panel-target" data-editable={editable ? "true" : "false"} key={id}>
                 <div className="panel-target-head">
                   <strong>{id}</strong>
@@ -473,8 +539,23 @@ function Editor({
                         {t(revision ? "x_rotateToken" : "x_connect")}
                       </button>
                     ) : null}
+                    {canRemove && removal?.id !== id && <button type="button" className="btn" disabled={busy}
+                      onClick={() => { notify(""); setRemoval({ id, revision: removalRevision! }); }}>
+                      {t("x_removeProfile")}
+                    </button>}
                   </div>
                 </div>
+                {removal?.id === id && canRemove && (
+                  <div className="panel-inline-form" role="alertdialog" aria-label={t("x_removeProfile")}>
+                    <p>{t("x_removeProfileConfirm", { id })}</p>
+                    <div className="panel-form-foot">
+                      <button type="button" className="btn primary" disabled={busy}
+                        onClick={() => removeProfile(id, removal.revision)}>{t("x_removeConfirm")}</button>
+                      <button type="button" className="btn" disabled={busy}
+                        onClick={() => setRemoval(undefined)}>{t("x_cancelName")}</button>
+                    </div>
+                  </div>
+                )}
                 {editable && services===id && revision && !unavailable && <form className="query panel-inline-form" autoComplete="off" onSubmit={event=>{
                   event.preventDefault();
                   if(busy) return;
@@ -524,7 +605,7 @@ function Editor({
                   </form>
                 )}
               </div>
-            ))}
+            );})}
           </div>
         )}
       </section>

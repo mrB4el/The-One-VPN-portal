@@ -50,7 +50,8 @@ export const registration = z.object({
   autoMember:z.literal(true).optional(), id: settings.shape.profile,
   base: z.string().trim().max(512).transform(v => v.replace(/\/*$/, "/"))
     .refine(v => endpoint(v) && !/\/panel\/(?:api\/.*)?$/i.test(v)),
-  subBase: z.string().trim().max(1800).transform(v => v.replace(/\/*$/, "/")).refine(endpoint).optional(),
+  subBase: z.string().trim().max(1800).transform(v => v.replace(/\/*$/, "/"))
+    .refine(v => endpoint(v) && new URL(v).pathname !== "/").optional(),
   memberBase: z.string().trim().max(512).transform(v=>v.replace(/\/*$/, "/")).refine(endpoint).optional(),
   memberKey: z.string().regex(/^[!-~]{1,256}$/).optional(),
   memberCheckBase: z.string().trim().max(512).transform(v=>v.replace(/\/*$/, "/")).refine(endpoint).optional(),

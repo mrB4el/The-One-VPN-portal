@@ -1,5 +1,15 @@
 # Connecting a 3X-UI panel
 
+### Remove a connection
+
+Disable it first. Removal permanently deletes only the connection from the portal, not its profile or remote server. Any assignment, device or job (including historical records) blocks removal. Disabling does not revoke keys. Audit events remain.
+
+### Recover an unavailable profile
+
+For a verified LucX profile used only for CSQTT, leave the subscription URL blank. Otherwise supply the actual subscription directory, not just the host. A root-only subscription URL used to pass registration but fail when reloaded.
+
+Under VPN panels → Server profiles, remove an unused portal profile after confirming its ID. This clears both stored secrets locally; it does not revoke the upstream token or delete clients. Review unused tokens separately in the panel. Environment profiles and profiles referenced by any connection (including disabled) are protected. Refresh before registering the same ID again. Do not retry a write blindly after a lost response.
+
 > Русская версия: [Подключение панели 3X-UI](./connecting-xui.ru.md)
 
 How to bring a 3X-UI panel under the portal's management: panel prerequisites,

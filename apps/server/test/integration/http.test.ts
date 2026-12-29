@@ -1712,6 +1712,7 @@ it("managed xui restricts changes to ADMIN, pins network targets, and safely dis
     const list = await local.inject({ url, ...admin });
     expect(list.json().panels).toContainEqual({
       ...payload,
+      removalBlocked: "enabled",
       name: "Lab updated",
       id,
       revision: updated.json().revision,
