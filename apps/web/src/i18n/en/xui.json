@@ -19,7 +19,7 @@
   "x_protocols": "LucX: AmneziaWG 3.1 / 3.0, local VLESS and CSQTT. Configure additional endpoints in LucX services.",
   "x_profileId": "Unique profile ID",
   "x_panelBase": "Panel URL",
-  "x_linksBase": "Subscription base URL",
+  "x_linksBase": "Subscription base URL (optional for CSQTT-only LucX)",
   "x_activationPending": "Token saved. Activation not confirmed. Refresh the panel list before making further changes.",
   "x_tokenUnavailable": "Cannot read the stored token. Check the profile, keys and database backup.",
   "x_connect": "Connect profile",

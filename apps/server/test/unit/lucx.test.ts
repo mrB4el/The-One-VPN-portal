@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { XuiClient } from "../../src/providers/panels/xui.js";
 import { member, open } from "../../src/providers/panels/lucx/adapter.js";
 import { vlessIdentity } from "../../src/providers/panels/xui-identity.js";
@@ -133,6 +133,26 @@ it("confirms CSQTT Native removal through the configured panel API", async () =>
   present = false;
   await expect(client.deleteClient(target, key, identity.email)).resolves.toEqual({ removed: true });
   expect(checks).toBeGreaterThanOrEqual(2);
+});
+it("refuses VLESS, AWG and stock seeding without a subscription base before any panel call", async () => {
+  const target = { panelGuid: guid, deviceId: 5, inboundId: 1 };
+  const identity = vlessIdentity(target, key);
+  const binding = { encryptionKey, userId: 2, backendId: 3, deviceId: 5, assignmentId: 4, version: 0,
+    externalResourceId: identity.email };
+  for (const variant of [
+    { protocol: "VLESS" as const, vlessBase: "https://sub.invalid/sub/" },
+    { protocol: "AWG3.1" as const },
+    { protocol: "AWG3.0" as const },
+  ]) {
+    const send = vi.fn(async () => { throw Error("unexpected fetch"); });
+    const client = new XuiClient(base, "test", send, variant);
+    await expect(client.sealSubscription(target, key, binding, send)).rejects.toThrow("XUI_SUB_CONFIG");
+    expect(send).not.toHaveBeenCalled();
+  }
+  const send = vi.fn(async () => { throw Error("unexpected fetch"); });
+  await expect(new XuiClient(base, "test", send).sealSubscription(target, key, binding, send))
+    .rejects.toThrow("XUI_SUB_CONFIG");
+  expect(send).not.toHaveBeenCalled();
 });
 const key = "ab".repeat(32);
 const encryptionKey = "cd".repeat(32);

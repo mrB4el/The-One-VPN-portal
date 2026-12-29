@@ -60,8 +60,9 @@ export function xuiRoutes(
       const inventory=rows.map(({id,port,protocol,remark,enable,nodeId})=>{
         const kind=protocol==="awg" ? (awg31?.includes(id)?"AWG3.1":awg30?.includes(id)?"AWG3.0":undefined) :
           protocol==="vless" ? "VLESS" : protocol==="csqtt" ? "CSQTT" : undefined;
+        const needsBase=(kind==="VLESS" || kind==="AWG3.1" || kind==="AWG3.0") && !p.subBase;
         const reason=!enable ? "disabled" : nodeId!==null ? "remote" : !port || !kind ? "unsupported" :
-          kind==="VLESS" && !p.vlessBase ? "subscription" : undefined;
+          needsBase || (kind==="VLESS" && !p.vlessBase) ? "subscription" : undefined;
         const native=kind==="CSQTT" && !reason && !p.memberBase && !p.autoMember;
         return {id,port,protocol:kind ?? protocol,remark,reason,...(native?{native:true as const}:{})};
       });
@@ -103,7 +104,9 @@ export function xuiRoutes(
     const guid = await new XuiClient(base, token, xuiFetch ?? publicFetch).discoverGuid();
     const target: Profile = {id, base, subBase, guid, key:randomBytes(32).toString("hex"),
       managedToken:true, portal:true, token, memberBase, memberKey, memberCheckBase, memberCheckKey, autoMember};
-    await probe(target);
+    const probed=await probe(target);
+    if (!subBase && (!isRelease(probed.version) ||
+        !probed.inbounds.some(r=>"protocol" in r && r.protocol==="CSQTT"))) throw invalid();
     const saved = await saveToken(db,config,target,token,null,req.user!.id);
     return reply.code(201).send({id,...saved});
   });
@@ -184,20 +187,21 @@ export function xuiRoutes(
     const selectedGroups = policyGroups(policy);
     if (new Set(selectedGroups.map(group => `${group.provider}\0${group.group}`)).size !== selectedGroups.length)
       throw invalid();
-    if (
-      enabled &&
-      (!p ||
-        !selectedGroups.length ||
-        selectedGroups.some(selected => !(
-          selected.provider === allPanelGroup.provider &&
-          selected.group === allPanelGroup.group
-        ) && !groups.some(
-          (g) => g.group === selected.group && g.provider === selected.provider,
-        )) ||
-        !(await probe(p)).inbounds.some((r) => r.id === policy.inboundId && ("protocol" in r ? r.protocol : undefined)===policy.protocol &&
-          ("native" in r ? r.native : undefined)===policy.native))
-    )
-      throw invalid();
+    if (enabled) {
+      if (!p || !selectedGroups.length ||
+          selectedGroups.some(selected => !(
+            selected.provider === allPanelGroup.provider &&
+            selected.group === allPanelGroup.group
+          ) && !groups.some(
+            (g) => g.group === selected.group && g.provider === selected.provider,
+          ))) throw invalid();
+      const probed = await probe(p);
+      if (!p.subBase && (policy.protocol !== "CSQTT" || !isRelease(probed.version) ||
+          !probed.inbounds.some(r => "protocol" in r && r.protocol === "CSQTT"))) throw invalid();
+      if (!probed.inbounds.some((r) => r.id === policy.inboundId &&
+          ("protocol" in r ? r.protocol : undefined)===policy.protocol &&
+          ("native" in r ? r.native : undefined)===policy.native)) throw invalid();
+    }
     return db
       .$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM "Backend" WHERE kind='3xui' ORDER BY id FOR UPDATE`;

@@ -21,6 +21,17 @@ it("requires separate public HTTPS bases and rejects panel API paths", () => {
   expect(registration.safeParse({...data,subBase:"http://sub.example.org/"}).success).toBe(false);
 });
 
+it("allows omitting subBase for later CSQTT-only LucX verification while keeping explicit bases strict", () => {
+  const omitted = {id:"office",base:"https://panel.example.org/prefix",token:"test"};
+  const parsed = registration.safeParse(omitted);
+  expect(parsed.success).toBe(true);
+  expect(parsed.success && parsed.data.subBase).toBeUndefined();
+  for (const bad of ["", "http://sub.example.org/", "https://user@sub.example.org/", "https://sub.example.org/?q=1"]) {
+    expect(registration.safeParse({...omitted, subBase: bad}).success).toBe(false);
+  }
+  expect(registration.safeParse({...omitted, base:"https://panel.example.org/panel/"}).success).toBe(false);
+});
+
 it("requires explicit portal-only setup and a key without static profiles", () => {
   expect(configurePanels({},"a".repeat(64)).xuiPortal).toBe(false);
   expect(configurePanels({XUI_PORTAL_PROFILES:"true"}).xuiPortal).toBe(false);

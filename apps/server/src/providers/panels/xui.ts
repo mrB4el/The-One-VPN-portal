@@ -264,8 +264,11 @@ export class XuiClient {
     const target = { ...input };
     const binding = { ...options };
     const client = vlessIdentity(target, key);
-    if (!await this.inspectClient(target, client)) throw failure("XUI_UNCONFIRMED");
     if (binding.encryptionKey?.toLowerCase() === key) throw new ApiError("INVALID_REQUEST", "XUI_SUB_CONFIG", 400);
+    if (this.variant.protocol !== "CSQTT" && !binding.base) {
+      throw new ApiError("INVALID_REQUEST", "XUI_SUB_CONFIG", 400);
+    }
+    if (!await this.inspectClient(target, client)) throw failure("XUI_UNCONFIRMED");
     if (this.variant.protocol) {
       const p=this.variant.protocol;
       if (binding.externalResourceId!==client.email || binding.deviceId!==target.deviceId) throw failure("XUI_CONFLICT");
@@ -281,7 +284,7 @@ export class XuiClient {
         ? await lucx.nativeLink(()=>this.request(`inbounds/${target.inboundId}/links`),
             ()=>this.request(`clients/links/${client.email}`))
         : await this.checkMember(target.panelGuid,target.inboundId,client.email)) :
-        await lucx.awg(fetchLink,binding.base,client.subId,target.inboundId,before.privateKey,p);
+        await lucx.awg(fetchLink,binding.base!,client.subId,target.inboundId,before.privateKey,p);
       const after=await this.lucxState(target,client);
       if (!value || !after?.enable || after.privateKey!==before.privateKey) throw failure("XUI_SUB_UNVERIFIED",true);
       return lucx.seal(binding.encryptionKey,binding,p,value);

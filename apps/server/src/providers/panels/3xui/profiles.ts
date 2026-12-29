@@ -50,7 +50,7 @@ export const registration = z.object({
   autoMember:z.literal(true).optional(), id: settings.shape.profile,
   base: z.string().trim().max(512).transform(v => v.replace(/\/*$/, "/"))
     .refine(v => endpoint(v) && !/\/panel\/(?:api\/.*)?$/i.test(v)),
-  subBase: z.string().trim().max(1800).transform(v => v.replace(/\/*$/, "/")).refine(endpoint),
+  subBase: z.string().trim().max(1800).transform(v => v.replace(/\/*$/, "/")).refine(endpoint).optional(),
   memberBase: z.string().trim().max(512).transform(v=>v.replace(/\/*$/, "/")).refine(endpoint).optional(),
   memberKey: z.string().regex(/^[!-~]{1,256}$/).optional(),
   memberCheckBase: z.string().trim().max(512).transform(v=>v.replace(/\/*$/, "/")).refine(endpoint).optional(),
@@ -79,7 +79,7 @@ export function decodeProfile(master: string, row: XuiToken): Profile {
   const {guid,base,subBase,key,autoMember,vlessBase,memberBase,memberKey,memberCheckBase,memberCheckKey} = JSON.parse(Buffer.concat([cipher.update(data.subarray(28)),cipher.final()]).toString());
   const [target] = loadProfiles({ XUI_PROFILES: JSON.stringify([{id,guid,base,subBase,managedToken:true}]),
     [`XUI_${id.toUpperCase()}_KEY`]: key }, master);
-  if (!target || !endpoint(base) || !endpoint(subBase)) throw Error("Invalid target");
+  if (!target || !endpoint(base) || (subBase !== undefined && !endpoint(subBase))) throw Error("Invalid target");
   if ((autoMember!==undefined && (autoMember!==true || memberBase)) || !!memberBase!==!!memberKey || (memberBase && !endpoint(memberBase))) throw Error("Invalid target");
   if (vlessBase!==undefined && (typeof vlessBase!=="string" || !endpoint(vlessBase))) throw Error("Invalid target");
   if (!!memberCheckBase !== !!memberCheckKey || (memberCheckBase && (!endpoint(memberCheckBase) || memberBase))) throw Error("Invalid target");

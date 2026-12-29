@@ -12,7 +12,7 @@ const profile = z
     id: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/),
     guid: z.string().uuid(),
     base: z.string().max(512),
-    subBase: z.string().max(1800),
+    subBase: z.string().max(1800).optional(),
     managedToken: z.boolean().optional(),
   })
   .strict();
@@ -34,17 +34,22 @@ export function loadProfiles(
     return rows.map((p) => {
       const token = env[`XUI_${p.id.toUpperCase()}_TOKEN`] ?? "";
       const key = env[`XUI_${p.id.toUpperCase()}_KEY`] ?? "";
-      const sub = new URL(p.subBase);
+      // Portal-managed profiles may omit subBase for verified CSQTT-only LucX targets.
+      // Legacy/static profiles and all stored profiles with a base remain validated unchanged.
+      if (!p.managedToken && p.subBase === undefined) throw Error();
+      const sub = p.subBase === undefined ? undefined : new URL(p.subBase);
       if (
         !encryptionKey ||
         !/^[a-f0-9]{64}$/.test(key) ||
         key === encryptionKey.toLowerCase() ||
-        sub.protocol !== "https:" ||
-        sub.username ||
-        sub.password ||
-        sub.href !== p.subBase ||
-        /[?#]/.test(p.subBase) ||
-        !/^\/[A-Za-z0-9_/-]*\/$/.test(sub.pathname)
+        (sub && (
+          sub.protocol !== "https:" ||
+          sub.username ||
+          sub.password ||
+          sub.href !== p.subBase ||
+          /[?#]/.test(p.subBase!) ||
+          !/^\/[A-Za-z0-9_/-]*\/$/.test(sub.pathname)
+        ))
       )
         throw Error();
       if (p.managedToken && (token || !p.base.startsWith("https://"))) throw Error();

@@ -755,6 +755,29 @@ it("registers another panel through a write-only profile form", async () => {
   expect(host.innerHTML).not.toContain(data.token);
 });
 
+it("registers a CSQTT-only LucX profile without a subscription base", async () => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue("en");
+  document.body.append(host);
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/xui/profiles")) {
+      writes.push(JSON.parse(String(init.body)));
+      return Response.json({id:"lucx",revision:"rev"});
+    }
+    return Response.json({panels:[],users:[],total:0,profiles:writes.length?["office","lucx"]:["office"],groups:[],canRegister:true});
+  });
+  await act(async () => root.render(<Shell area="admin" brand={defaultBrand} signOut={async () => {}}>
+    <AdminPage manage onSignOut={async () => {}} /></Shell>));
+  await click("VPN panels");
+  await click("Add 3X-UI profile");
+  const form = host.querySelector<HTMLInputElement>('input[name="base"]')!.form!;
+  expect((form.elements.namedItem("subBase") as HTMLInputElement).required).toBe(false);
+  const data = {id:"lucx",base:"https://lucx.mcc-soft.de/",token:"fixture-token"};
+  for (const [name,value] of Object.entries(data)) (form.elements.namedItem(name) as HTMLInputElement).value=value;
+  await act(async () => form.requestSubmit());
+  expect(writes).toEqual([data]);
+});
+
 it("requires a deliberate replacement when the saved inbound disappeared", async () => {
   vi.spyOn(navigator, "language", "get").mockReturnValue("en");
   document.body.append(host);

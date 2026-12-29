@@ -72,10 +72,13 @@ export async function runXuiRefresh(
     const externalResourceId = row?.externalResourceId;
     const devices = user.devices.filter(d=>d.backendId===backendId && d.backendResourceId===externalResourceId);
     const device = devices[0];
-    const protocol = resolvePanel(config,current)?.policy.protocol;
+    const resolved = resolvePanel(config,current);
+    const protocol = resolved?.policy.protocol;
     if (!granted || !externalResourceId || devices.length!==1 || !device || device.protocol!==(protocol ?? "VLESS") ||
         device.desiredStatus!=="enabled" || device.confirmedStatus!=="enabled")
       return finish({status:"SUPERSEDED",code:"STALE_INTENT"});
+    if (resolved && !resolved.target.subBase && (protocol ?? "VLESS") !== "CSQTT")
+      return finish({status:"FAILED",code:"XUI_SUB_CONFIG"});
     if (await tx.backendUser.count({where:{backendId,externalResourceId}})!==1)
       return finish({status:"FAILED",code:"AMBIGUOUS_RESOURCE"});
     const binding = {userId,backendId,deviceId:device.id,assignmentId,version,externalResourceId};

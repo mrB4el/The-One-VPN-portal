@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [1.14.1] - 2026-12-28
 
 - Fix disabling a 3X-UI panel that has multiple access groups. Array-valued `accessGroups` is compared by normalized group contents instead of object identity. No schema change.
+- Allow registering CSQTT-only LucX profiles without a subscription base URL. The API accepts an omitted `subBase` only for verified LucX profiles with a local CSQTT inbound; VLESS, AWG, static profiles and legacy configuration remain strict. The profile form no longer marks the field required.
 
 
 ## [1.14.0] - 2026-12-28

@@ -313,3 +313,111 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
     await db.$disconnect();
   }
 });
+
+it("allows omitting subBase only for verified local CSQTT on LucX and blocks other protocols", async () => {
+  const lucGuid = crypto.randomUUID();
+  const stockGuid = crypto.randomUUID();
+  const noCsqttGuid = crypto.randomUUID();
+  const disabledGuid = crypto.randomUUID();
+  const lucRows = [
+    { id: 1, port: 443, enable: true, protocol: "awg", settings: { awgVersion: "3.1" } },
+    { id: 2, port: 444, enable: true, protocol: "awg", settings: { awgVersion: "3" } },
+    { id: 3, port: 445, enable: true, protocol: "csqtt", settings: { password: "hidden" } },
+    { id: 4, port: 446, enable: true, protocol: "vless", remark: "office" },
+  ];
+  const env = { DATABASE_URL: testDatabaseUrl(process.env), PUBLIC_URL: "https://portal.invalid",
+    SUBSCRIPTION_KEY_HEX: randomBytes(32).toString("hex"), XUI_PORTAL_PROFILES: "true" };
+  const db = new PrismaClient({ datasourceUrl: env.DATABASE_URL });
+  const reset = () => db.portalSetup.update({ where: { id: 1 },
+    data: { passwordHash: null, settings: Prisma.DbNull, secret: null, revision: 0 } });
+  await reset();
+  const config = await runtimeConfig(db, env);
+  const calls: string[] = [];
+  const app = await buildApp({ db, config, logger: pino({ level: "silent" }), xuiFetch: async url => {
+    calls.push(String(url));
+    const u = String(url);
+    const panel = (guid: string, version: string, rows: unknown[]) => ({ success: true,
+      obj: u.endsWith("/status") ? { panelGuid: guid, panelVersion: version } : rows });
+    if (u.startsWith("https://luc.nosub.invalid/")) return Response.json(panel(lucGuid, "3.12.0-lucx.434", lucRows));
+    if (u.startsWith("https://stock.nosub.invalid/")) return Response.json(panel(stockGuid, "3.12.0", [
+      { id: 9, port: 443, enable: true, protocol: "vless" },
+    ]));
+    if (u.startsWith("https://nocsqtt.nosub.invalid/")) return Response.json(panel(noCsqttGuid, "3.12.0-lucx.434", [
+      { id: 1, port: 443, enable: true, protocol: "awg", settings: { awgVersion: "3.1" } },
+      { id: 4, port: 446, enable: true, protocol: "vless", remark: "office" },
+    ]));
+    if (u.startsWith("https://disabled.nosub.invalid/")) return Response.json(panel(disabledGuid, "3.12.0-lucx.434", [
+      { id: 3, port: 445, enable: false, protocol: "csqtt" },
+    ]));
+    throw Error("unexpected upstream call");
+  }});
+  try {
+    const password = randomBytes(24).toString("hex");
+    await setupAdmin(db, password);
+    const login = await app.inject({ method: "POST", url: "/auth/local", headers: { origin: env.PUBLIC_URL },
+      payload: { username: "admin", password } });
+    const cookie = String(login.headers["set-cookie"]).split(";")[0]!;
+    const me = await app.inject({ url: "/api/me", headers: { cookie } });
+    const headers = { cookie, "x-csrf-token": me.json().csrfToken };
+    const create = (payload: Record<string, unknown>) => app.inject({ method: "POST",
+      url: "/api/admin/xui/profiles", headers, payload });
+    const token = () => randomBytes(32).toString("hex");
+    const payload = { id: "luc_nosub", base: "https://luc.nosub.invalid/", token: token() };
+    const created = await create(payload);
+    expect(created.statusCode).toBe(201);
+    expect(created.body).not.toContain(payload.token);
+    expect(created.body).not.toContain(payload.base);
+    const index = await app.inject({ url: "/api/admin/xui", headers });
+    expect(index.json().profiles).toContain(payload.id);
+    const restored = (await runtimeConfig(db, env)).xuiProfiles!.find(p => p.id === payload.id)!;
+    expect(restored.token).toBe(payload.token);
+    expect(restored.subBase).toBeUndefined();
+    expect(restored).not.toHaveProperty("subBase");
+    const persisted = JSON.stringify(await db.xuiToken.findMany({ where: { id: { in: ["@" + payload.id, payload.id] } } }));
+    expect(persisted).not.toContain(payload.base);
+    expect(persisted).not.toContain(payload.token);
+    expect((await create(payload)).statusCode).toBe(409);
+    const probed = await app.inject({ method: "POST", url: "/api/admin/xui/probe", headers,
+      payload: { profile: payload.id } });
+    expect(probed.json().inventory).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 1, reason: "subscription" }),
+      expect.objectContaining({ id: 2, reason: "subscription" }),
+      expect.objectContaining({ id: 3, protocol: "CSQTT", native: true }),
+      expect.objectContaining({ id: 4, reason: "subscription" }),
+    ]));
+    expect(probed.json().inbounds).toEqual([{ id: 3, port: 445, protocol: "CSQTT", native: true }]);
+    for (const rejected of [
+      { id: "stock_nosub", base: "https://stock.nosub.invalid/", token: token() },
+      { id: "luc_nocsqtt", base: "https://nocsqtt.nosub.invalid/", token: token() },
+      { id: "luc_disabled", base: "https://disabled.nosub.invalid/", token: token() },
+    ]) {
+      expect((await create(rejected)).statusCode).toBe(400);
+    }
+    expect(await db.xuiToken.count({ where: { id: { in: [
+      "@stock_nosub", "stock_nosub", "@luc_nocsqtt", "luc_nocsqtt", "@luc_disabled", "luc_disabled",
+    ] } } })).toBe(0);
+    const activate = (payload: Record<string, unknown>) => app.inject({ method: "POST",
+      url: "/api/admin/xui", headers, payload });
+    const base = { profile: payload.id, name: "LucX CSQTT only", provider: "*", group: "All",
+      enabled: true, limit: 1 };
+    for (const [protocol, inboundId] of [["AWG3.1", 1], ["AWG3.0", 2], ["VLESS", 4]] as const) {
+      expect((await activate({ ...base, protocol, inboundId })).statusCode).toBe(400);
+    }
+    expect((await activate({ ...base, protocol: "CSQTT", inboundId: 3 })).statusCode).toBe(400);
+    const accepted = await activate({ ...base, protocol: "CSQTT", inboundId: 3, native: true });
+    expect(accepted.statusCode).toBe(200);
+    const where = { id: accepted.json().id };
+    try {
+      expect(await db.backend.findUniqueOrThrow({ where })).toMatchObject({
+        enabled: true, baseUrl: `portal:${payload.id}:${lucGuid}`,
+        capabilitiesJson: { profile: payload.id, protocol: "CSQTT", native: true, inboundId: 3 },
+      });
+    } finally { await db.backend.delete({ where }); }
+    expect(calls.length).toBeGreaterThan(0);
+  } finally {
+    await db.xuiToken.deleteMany({ where: { id: { in: ["@" + "luc_nosub", "luc_nosub"] } } });
+    await app.close();
+    await reset();
+    await db.$disconnect();
+  }
+});

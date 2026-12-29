@@ -92,6 +92,8 @@ export async function runXuiProvision(
         policyAllows(resolved.policy, assignedGroup, !!eligible);
       if (!valid)
         return finish({ status: "SUPERSEDED", code: "STALE_INTENT" });
+      if (!resolved.target.subBase && (resolved.policy.protocol ?? "VLESS") !== "CSQTT")
+        return finish({ status: "FAILED", code: "XUI_SUB_CONFIG" });
       if (attempts > MAX_ATTEMPTS)
         return finish({ status: "FAILED", code: "LEASE_EXHAUSTED" });
       if (!assignment.backend.enabled)

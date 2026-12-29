@@ -5,7 +5,7 @@ import type { vlessIdentity } from "./xui-identity.js";
 
 const positive = z.number().int().safe().positive();
 const options = z.object({
-  base: z.string().max(1900), encryptionKey: z.string().regex(/^[a-f0-9]{64}$/i),
+  base: z.string().max(1900).optional(), encryptionKey: z.string().regex(/^[a-f0-9]{64}$/i),
   userId: positive, backendId: positive, deviceId: positive, assignmentId: positive,
   version: z.number().int().safe().nonnegative(), externalResourceId: z.string(),
 });
@@ -17,13 +17,14 @@ export async function fetchAndSeal(
   fetchLink: typeof fetch,
 ) {
   const parsed = options.safeParse(input);
-  const url = URL.parse(input.base);
-  if (!parsed.success || !url || url.protocol !== "https:" || url.username || url.password ||
-      url.href !== input.base || !/^\/[A-Za-z0-9_/-]*\/$/.test(url.pathname) ||
-      /[?#]/.test(input.base) || input.externalResourceId !== client.email) {
+  const base = input.base;
+  const url = typeof base === "string" ? URL.parse(base) : null;
+  if (!parsed.success || !url || !base || url.protocol !== "https:" || url.username || url.password ||
+      url.href !== base || !/^\/[A-Za-z0-9_/-]*\/$/.test(url.pathname) ||
+      /[?#]/.test(base) || input.externalResourceId !== client.email) {
     throw new ApiError("INVALID_REQUEST", "XUI_SUB_CONFIG", 400);
   }
-  const link = input.base + client.subId;
+  const link = base + client.subId;
   try {
     const response = await fetchLink(link, {
       method: "GET", credentials: "omit", redirect: "manual", signal: AbortSignal.timeout(5000),

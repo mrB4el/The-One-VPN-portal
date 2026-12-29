@@ -439,8 +439,8 @@ function Editor({
               pattern="[a-z][a-z0-9_]{0,31}" placeholder="office_east" /></label>
             <label>{t("x_panelBase")}<input name="base" type="url" required disabled={busy}
               maxLength={512} placeholder="https://panel.example.org/prefix/" spellCheck={false} /></label>
-            <label>{t("x_linksBase")}<input name="subBase" type="url" required disabled={busy}
-              maxLength={1800} placeholder="https://vpn.example.org/sub/" spellCheck={false} /></label>
+            <label>{t("x_linksBase")}<input name="subBase" type="url" disabled={busy}
+                          maxLength={1800} placeholder="https://vpn.example.org/sub/" spellCheck={false} /></label>
             <label className="check-row"><input type="checkbox" name="autoMember" disabled={busy}/><span>{t("x_autoMember")}</span></label>
             <label>{t("x_memberBase")}<input name="memberBase" type="url" disabled={busy}
               maxLength={512} placeholder="https://vpn.example.org/" spellCheck={false} /></label>
