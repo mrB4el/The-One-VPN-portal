@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.18.2] - 2026-12-31
+
 - A device removal refused as unsupported by an upgraded panel is retried once the panel is supported, instead of staying stuck.
 
 ## [1.18.1] - 2026-12-31
