@@ -16,7 +16,13 @@ export interface SubscriptionContext {
   assignedGroup: Access["assignedGroup"];
   eligible: Access["eligible"];
 }
+const observation = z.object({
+  panel: z.enum(["enabled", "disabled", "missing", "unknown"]),
+  member: z.enum(["present", "absent", "unknown", "not_applicable"]),
+}).strip();
 export interface PanelModule {
+  observeDevice?(panel: Readonly<Backend>, device: {id:number; protocol:string; backendResourceId:string},
+    signal: AbortSignal): Promise<z.infer<typeof observation>>;
   // Selecting a delivery never opens a credential. Only the owner reveal calls open().
   subscription?(context: SubscriptionContext): {kind: "url" | "file"; open(): string} | undefined;
   readonly credentialsPrefix?: string;
@@ -121,6 +127,15 @@ export function createPanelModules(entries: readonly PanelModule[]) {
     },
     capabilities(panel: Backend) {
       return resolve(panel) ? { monitoring: true } : undefined;
+    },
+    async observeDevice(panel: Backend, device: {id:number; protocol:string; backendResourceId:string}) {
+      const observe = modules.get(panel.kind)?.observeDevice;
+      if (!panel.enabled || !observe) throw new ApiError("BACKEND_UNSUPPORTED", "Observation unavailable", 501);
+      try {
+        return observation.parse(await observe(panel, device, AbortSignal.timeout(10000)));
+      } catch {
+        return {panel:"unknown", member:"unknown"} as const;
+      }
     },
     async monitor(panel: Backend) {
       const provider = resolve(panel);

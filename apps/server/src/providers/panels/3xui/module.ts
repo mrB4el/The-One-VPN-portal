@@ -66,6 +66,16 @@ export function xuiModule(deps: AppDeps): PanelModule {
         };
       },
     },
+    async observeDevice(panel, device, signal) {
+      await refreshTokens(db, config);
+      const entry = resolvePanel(config, panel);
+      if (!entry || (entry.policy.protocol ?? "VLESS") !== device.protocol)
+        return {panel:"unknown", member:"unknown"};
+      const {target, policy} = entry;
+      const client = new XuiClient(target.base, target.token, xuiFetch ?? (target.portal ? publicFetch : fetch), lucx.mode(policy,target));
+      return client.observeDevice({panelGuid:target.guid, inboundId:policy.inboundId, deviceId:device.id},
+        target.key, device.backendResourceId, signal);
+    },
     monitor: {
       supports: panel => Boolean(resolvePanel(config, panel)),
       async read(panel) {

@@ -23,6 +23,7 @@ import { useUI } from "../ui";
 import { SecurityEditor } from "../features/SecurityEditor";
 import { IdpEditor } from "../features/IdpEditor";
 import { AssignPanel } from "../features/AssignPanel";
+import { DeviceCheck } from "../features/DeviceCheck";
 import { BrandEditor } from "../features/BrandEditor";
 import {
   LayoutDashboard,
@@ -726,6 +727,7 @@ function Detail({
               "title",
               "desired",
               "confirmed",
+              ...(manage ? ["check"] : []),
             ]}
             rows={u.devices.map((d) => [
               d.backendId,
@@ -734,6 +736,7 @@ function Detail({
               d.title,
               d.desiredStatus,
               d.confirmedStatus,
+              ...(manage ? [d.issued ? <DeviceCheck key={d.id} deviceId={d.id} backendId={d.backendId} /> : "—"] : []),
             ])}
           />
           <h3>{t("adm_recent")}</h3>

@@ -158,6 +158,26 @@ async function fixture(slot: string) {
   };
 }
 
+it("compares an issued device with the panel only on explicit admin request, without repair or secrets", async () => {
+  const f = await fixture(`observe_${randomUUID().slice(0,8)}`);
+  try {
+    const deviceId = await f.reserve();
+    expect(await runManagedOnce(db,f.config,f.backend.id,f.send)).toBe("DONE");
+    const payload = {deviceId, backendId:f.backend.id};
+    const check = (headers = f.headers) => f.app.inject({method:"POST",url:"/api/admin/panels/observe-device",cookies:f.cookies,headers,payload});
+    expect((await check()).statusCode).toBe(403);
+    await db.user.update({where:{id:f.user.id},data:{role:"ADMIN"}});
+    expect((await check({"x-csrf-token":"wrong"})).statusCode).toBe(403);
+    const before = await db.vpnDevice.findUniqueOrThrow({where:{id:deviceId}});
+    expect((await check()).json()).toEqual({...payload,desired:"enabled",panel:"enabled",member:"not_applicable"});
+    f.clients.splice(0);
+    expect((await check()).json()).toEqual({...payload,desired:"enabled",panel:"missing",member:"not_applicable"});
+    expect(await db.vpnDevice.findUnique({where:{id:deviceId}})).toEqual(before);
+    expect(f.writes()).toBe(1);
+    expect(f.bulkDel).toHaveLength(0);
+  } finally { await f.app.close(); }
+});
+
 it("does not dispatch clients/add after losing the lease during panel inspection", async () => {
   const f = await fixture(`expired_${randomUUID().slice(0,8)}`);
   try {

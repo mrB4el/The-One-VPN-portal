@@ -100,6 +100,31 @@ export async function adminRoutes(
     })) };
   });
 
+  // One explicit observation, never a repair or proof of session termination.
+  app.post("/api/admin/panels/observe-device", {
+    preHandler: [sessionGuard, makeRoleGuard(["ADMIN"]), csrfGuard],
+    config: { rateLimit: { max: config.rateLimitStrictMax } },
+  }, async req => {
+    const id = z.number().int().positive().max(2147483647);
+    const parsed = z.object({ deviceId:id, backendId:id }).strict().safeParse(req.body);
+    if (!parsed.success) throw new ApiError("INVALID_REQUEST", "Invalid device", 400);
+    const {deviceId, backendId} = parsed.data;
+    const snapshot = () => db.vpnDevice.findUnique({where:{id:deviceId}, select:{
+      id:true, backendId:true, backend:true, backendResourceId:true, protocol:true,
+      desiredStatus:true, policy:true, updatedAt:true,
+    }});
+    const row = await snapshot();
+    if (!row || row.backendId !== backendId || !row.backendResourceId ||
+        !modules.devicePolicy(row.backend)?.ownsIssued(deviceId,row.policy))
+      throw new ApiError("CONFLICT", "Device unavailable", 409);
+    const observed = await modules.observeDevice(row.backend, {
+      id:deviceId, protocol:row.protocol, backendResourceId:row.backendResourceId,
+    });
+    if (JSON.stringify(await snapshot()) !== JSON.stringify(row))
+      throw new ApiError("CONFLICT", "Device changed", 409);
+    return {deviceId, backendId, desired:row.desiredStatus, ...observed};
+  });
+
   app.post("/api/admin/panels/monitor", {
     preHandler: [sessionGuard, makeRoleGuard(["ADMIN"]), csrfGuard],
     config: { rateLimit: { max: config.rateLimitStrictMax } },
@@ -243,6 +268,8 @@ export async function adminRoutes(
         lastError: b.lastError,
       })),
       devices: user.devices.map((d) => ({
+        id: d.id,
+        issued: !!d.backendResourceId,
         backendId: d.backendId,
         protocol: d.protocol,
         policy: d.policy,

@@ -1,4 +1,13 @@
 {
+  "adm_check": "Check",
+  "chk_button": "Check on panel",
+  "chk_panel_enabled": "Panel: enabled",
+  "chk_panel_disabled": "Panel: disabled",
+  "chk_panel_missing": "Panel: key missing",
+  "chk_panel_unknown": "Panel: could not check",
+  "chk_member_present": "CSQTT: member present",
+  "chk_member_absent": "CSQTT: member absent",
+  "chk_member_unknown": "CSQTT: membership not checked",
   "c_restoreAssignment": "Reassignment clears previous device records for this panel. Old keys will not be restored. The employee must add a new device.",
   "c_assignPanel": "Assign panel",
   "adm_requested": "Assignment requested",

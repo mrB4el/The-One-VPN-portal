@@ -1,4 +1,13 @@
 {
+  "adm_check": "Сверка",
+  "chk_button": "Проверить на панели",
+  "chk_panel_enabled": "Панель: включён",
+  "chk_panel_disabled": "Панель: выключен",
+  "chk_panel_missing": "Панель: ключ отсутствует",
+  "chk_panel_unknown": "Панель: не удалось проверить",
+  "chk_member_present": "CSQTT: участник есть",
+  "chk_member_absent": "CSQTT: участника нет",
+  "chk_member_unknown": "CSQTT: участие не проверено",
   "c_restoreAssignment": "Повторное назначение удалит старые записи устройств этой панели. Старые ключи не восстановятся. Сотруднику нужно добавить устройство заново.",
   "c_assignPanel": "Назначить панель",
   "adm_requested": "Заявка на назначение создана",

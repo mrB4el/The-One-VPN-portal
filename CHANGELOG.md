@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Administrators can compare one issued device with its VPN panel on demand. The check is read-only and does not prove revocation.
+
 ## [1.16.0] - 2026-12-31
 
 - Recheck access after confirmed primary Authentik group loss when complete direct membership is available. Repair missing local suspension jobs without replaying failed writes.

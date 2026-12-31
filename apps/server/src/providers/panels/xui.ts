@@ -313,6 +313,29 @@ export class XuiClient {
     return { panelEnabled: enable };
   }
 
+  // Read-only reconciliation. Failures collapse to "unknown"; errors may carry remote details.
+  // Member presence is independent of panel state and is never evidence of revocation.
+  async observeDevice(input: VlessAssignment, key: string, externalId: string, signal?: AbortSignal): Promise<{
+    panel: "enabled" | "disabled" | "missing" | "unknown";
+    member: "present" | "absent" | "unknown" | "not_applicable";
+  }> {
+    const csqtt = this.variant.protocol === "CSQTT";
+    const unobserved = { panel: "unknown", member: csqtt ? "unknown" : "not_applicable" } as const;
+    try {
+      const target = { ...input };
+      const client = vlessIdentity(target, key);
+      if (externalId !== client.email) return unobserved;
+      const enabled = await this.readClientState(target, client, signal);
+      const panel = enabled === undefined ? "missing" : enabled ? "enabled" : "disabled";
+      if (!csqtt) return { panel, member: "not_applicable" };
+      const member = await this.memberPresent(target.panelGuid, target.inboundId, client.email, signal)
+        .then(present => present ? "present" as const : "absent" as const, () => "unknown" as const);
+      return signal?.aborted ? unobserved : { panel, member };
+    } catch {
+      return unobserved;
+    }
+  }
+
   // Historical remove requests: inspect ownership only, never issue a second delete.
   async nativeClientAbsent(input: VlessAssignment, key: string, externalId: string, signal?: AbortSignal) {
     if (this.variant.protocol !== "CSQTT" || !this.variant.native) return false;

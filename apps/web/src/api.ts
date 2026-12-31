@@ -160,6 +160,8 @@ export interface BackendUserView {
 }
 
 export interface DeviceView {
+  id: number;
+  issued: boolean;
   backendId: number;
   protocol: string;
   policy: string;
