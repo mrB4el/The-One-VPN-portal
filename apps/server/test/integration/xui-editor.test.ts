@@ -202,6 +202,9 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
     try {
       const catalog = await app.inject({url:"/api/admin/xui", headers});
       expect(catalog.body).not.toContain(guid);
+      const live = {...post,url:"/api/admin/xui/retire",payload:{id:backend.id,revision:policy.revision}};
+      expect((await app.inject({...live,headers:{cookie}})).statusCode).toBe(403);
+      expect((await app.inject(live)).statusCode).toBe(409);
       expect(catalog.body).not.toContain(profile.base);
       expect(catalog.body).not.toContain(env.XUI_EDITOR_LAB_TOKEN);
       const panel = catalog.json().panels.find((p: {id:number}) => p.id === backend.id);

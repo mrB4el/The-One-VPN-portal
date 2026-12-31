@@ -6,6 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Used VPN connections can be archived: history is kept, and keys without revocation evidence require explicit acceptance. Includes a database migration.
 - Administrators can compare one issued device with its VPN panel on demand. The check is read-only and does not prove revocation.
 
 ## [1.16.0] - 2026-12-31

@@ -126,6 +126,7 @@ model Backend {
   capabilitiesJson Json     @default("{}")
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
+  retiredAt        DateTime?
 
   backendUsers BackendUser[]
   devices      VpnDevice[]

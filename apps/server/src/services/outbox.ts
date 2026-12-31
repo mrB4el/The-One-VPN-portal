@@ -11,7 +11,7 @@ import type { Prisma } from "@prisma/client";
  */
 export async function enqueueSuspensions(tx: Prisma.TransactionClient, userId: number) {
   const assignments = await tx.backendUser.findMany({
-    where: { userId },
+    where: { userId, backend: { retiredAt: null } },
     orderBy: { id: "asc" },
     include: { backend: { select: { kind: true } } },
   });

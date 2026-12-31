@@ -84,7 +84,7 @@ export function xuiRoutes(
   }
   app.get("/api/admin/xui", { preHandler }, async () => {
     const rows = await db.backend.findMany({
-      where: { kind: "3xui" },
+      where: { kind: "3xui", retiredAt: null },
       include: { _count: {select: {backendUsers:true, devices:true, jobs:true}} },
       orderBy: { id: "asc" },
     });
@@ -189,6 +189,23 @@ export function xuiRoutes(
       return {removed:true};
     });
   });
+  // History stays. Keys without revocation evidence are reported, never called revoked.
+  const retire = removePanel.extend({acceptUnverified:z.boolean().default(false)});
+  app.post("/api/admin/xui/retire", write, async req => {
+    const parsed = retire.safeParse(req.body);
+    if (!parsed.success) throw invalid();
+    const {id, revision, acceptUnverified} = parsed.data;
+    return db.$transaction(async tx => {
+      const [result] = await tx.$queryRaw<{unverified:number}[]>`
+        SELECT public.retire_xui_panel(${id}::integer, ${revision}::uuid, ${acceptUnverified}::boolean) AS unverified`;
+      const unverified = result?.unverified ?? -1;
+      if (unverified < 0) throw conflict();
+      if (unverified > 0 && !acceptUnverified) return {retired:false, unverified};
+      await recordAudit(tx, {actorType:"admin", actorId:String(req.user!.id), action:"xui.retire", backendId:id,
+        targetType:"backend", targetId:String(id), success:true, metadata:{revision, unverified}});
+      return {retired:true, unverified};
+    });
+  });
   // A display-only change must never re-enable a panel or contact its upstream.
   const rename = z.object({ id: positiveId, revision: z.string().uuid(), name: input.shape.name }).strict();
   app.post("/api/admin/xui/rename", write, async (req) => {
@@ -199,7 +216,7 @@ export function xuiRoutes(
       await tx.$queryRaw`SELECT id FROM "Backend" WHERE id=${id} AND kind='3xui' FOR UPDATE`;
       const row = await tx.backend.findUnique({ where: { id } });
       const current = managed.safeParse(row?.capabilitiesJson).data;
-      if (row?.kind !== "3xui" || !current || (current.editorRevision ?? current.revision) !== revision) throw conflict();
+      if (row?.kind !== "3xui" || row.retiredAt || !current || (current.editorRevision ?? current.revision) !== revision) throw conflict();
       const next = randomUUID();
       await tx.backend.update({ where: { id }, data: { name, capabilitiesJson: { ...current, editorRevision: next } } });
       await recordAudit(tx, { actorType: "admin", actorId: String(req.user!.id), action: "xui.rename",
@@ -241,7 +258,7 @@ export function xuiRoutes(
         const old = id ? await tx.backend.findUnique({ where: { id } }) : null;
         const prior = managed.safeParse(old?.capabilitiesJson).data;
         if (prior && !prior.native && policy.native) throw invalid();
-        if (id && (!old || old.kind !== "3xui" || (prior?.editorRevision ?? prior?.revision) !== revision))
+        if (id && (!old || old.kind !== "3xui" || old.retiredAt || (prior?.editorRevision ?? prior?.revision) !== revision))
           throw conflict();
         if (
           !enabled &&

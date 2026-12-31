@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiClientError, request } from "../api";
 import { useUI } from "../ui";
 import { useResource } from "./useResource";
+import { RetirePanel } from "./RetirePanel";
 
 function profileFields(form:HTMLFormElement) {
   const fields:Record<string,FormDataEntryValue|boolean>=Object.fromEntries([...new FormData(form)].filter(([,v])=>v!==""));
@@ -304,6 +305,9 @@ function Editor({
                           onClick={() => { notify(""); rename(undefined); setConfirmName(""); confirmDelete(p.id); }}>
                           {t("x_removeConnection")}
                         </button>
+                      )}
+                      {blocked && !p.enabled && p.id !== undefined && p.revision !== undefined && (
+                        <RetirePanel id={p.id} revision={p.revision} name={p.name} onDone={refresh} />
                       )}
                       {blocked && <span className="muted panel-remove-reason">{t(`x_removeBlocked_${blocked}` as const)}</span>}
                     </div>

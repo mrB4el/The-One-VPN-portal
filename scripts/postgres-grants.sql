@@ -21,6 +21,7 @@ GRANT USAGE ON SEQUENCE public."User_id_seq", public."Group_id_seq",
 REVOKE ALL ON SEQUENCE public."Backend_id_seq", public."BackendUser_id_seq",
   public."VpnDevice_id_seq" FROM portal_runtime;
 REVOKE EXECUTE ON FUNCTION public.remove_unused_xui(integer, uuid) FROM PUBLIC, portal_runtime;
+REVOKE EXECUTE ON FUNCTION public.retire_xui_panel(integer, uuid, boolean) FROM PUBLIC, portal_runtime;
 REVOKE ALL ON public."XuiToken" FROM PUBLIC, portal_runtime;
 REVOKE ALL ON public."PortalSetup" FROM PUBLIC, portal_runtime;
 GRANT SELECT, UPDATE ("passwordHash", revision, settings, secret) ON public."PortalSetup" TO portal_runtime;

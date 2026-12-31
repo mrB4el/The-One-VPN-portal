@@ -88,7 +88,7 @@ export async function adminRoutes(
 
   app.get("/api/admin/panels", readOpts, async () => {
     const [panels, counts] = await db.$transaction([
-      db.backend.findMany({ orderBy: { id: "asc" }, include: {
+      db.backend.findMany({ where: { retiredAt: null }, orderBy: { id: "asc" }, include: {
         _count: { select: { backendUsers: true, jobs: { where: { status: { in: ["PENDING", "RUNNING"] } } } } },
       } }),
       db.syncJob.groupBy({ by: ["backendId"], orderBy: { backendId: "asc" }, where: { status: { in: ["FAILED", "UNSUPPORTED"] } }, _count: true }),
