@@ -297,6 +297,10 @@ docker compose up -d --build
 
 ## 7. Change log
 
+### 2026-12-31 — 1.20.1 partial bulk retry
+- `retry-failed` returns `queued`, `skipped`, `failed`, `skippedIds`, `failedIds`; UI lists them. 200/201 boundary and injected database failure covered.
+- Job history indexes not added: on 500k uniformly distributed synthetic rows the existing ones served panel/user/issue pages in at most 1.3 ms. Rare or old panel distributions were not measured.
+
 ### 2026-12-31 — 1.20.0 global queue console
 - All-panel issue and delay counters, scoped filters, ID cursor and per-panel drill-down. Admin-only retry stays attempt-bound and limited to visible rows. No migrations. Server 480 and web 96 tests passed; typecheck/build passed.
 

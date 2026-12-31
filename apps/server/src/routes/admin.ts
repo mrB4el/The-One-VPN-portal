@@ -353,16 +353,22 @@ export async function adminRoutes(
     if (!batch.success || new Set(batch.data.jobs.map(j=>j.id)).size !== batch.data.jobs.length)
       throw new ApiError("INVALID_REQUEST","Invalid retry selection",400);
     let queued = 0;
-    // Independent transactions: a stale selection must not roll back its siblings.
+    const skippedIds: number[] = [], failedIds: number[] = [];
+    // Independent transactions: one job must not roll back or hide its siblings.
     for (const {id,attempts} of batch.data.jobs) {
       try {
         await db.$transaction(tx=>retryJob(tx,config,modules,id,req.user!.id,attempts));
         queued++;
       } catch (e) {
-        if (!(e instanceof ApiError && [404,409].includes(e.httpStatus))) throw e;
+        if (e instanceof ApiError && [404,409].includes(e.httpStatus)) skippedIds.push(id);
+        else {
+          // The class only: database messages may carry values.
+          req.log.error({jobId:id, errorName:e instanceof Error ? e.name : "unknown"}, "job retry failed");
+          failedIds.push(id);
+        }
       }
     }
-    return {queued,skipped:batch.data.jobs.length-queued};
+    return {queued,skipped:skippedIds.length,failed:failedIds.length,skippedIds,failedIds};
   });
 
   app.post("/api/admin/jobs/:id/retry", {

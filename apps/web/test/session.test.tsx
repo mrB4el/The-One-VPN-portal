@@ -120,6 +120,18 @@ it('queue console opens overdue work and clears confirmations on navigation', as
   expect(query().toString()).toBe('limit=50');
 });
 
+it('queue console names the jobs a bulk retry did not queue', async()=>{
+  const jobs=[1,2,3].map(id=>({id,userId:2,backendId:3,status:'FAILED',action:'suspend',attempts:5,maxAttempts:5,retryCandidate:true}));
+  vi.stubGlobal('fetch',async(_url:string,init?:RequestInit)=>Response.json(init?.method==='POST'
+    ? {queued:1,skipped:1,failed:1,skippedIds:[2],failedIds:[3]} : {jobs,panels:[],events:[]}));
+  await act(async()=>root.render(<AdminPage manage onSignOut={async()=>{}}/>));
+  await click('Задачи');
+  await click('Повторить неудачные');
+  await click('Подтвердить');
+  expect(host.textContent).toContain('Пропущено: 1 (#2)');
+  expect(host.textContent).toContain('Сбой при постановке: 1 (#3)');
+});
+
 it('queue console opens a panel issue list without leaking filters between tabs',async()=>{
   const urls:URL[]=[];
   vi.stubGlobal('fetch',async(url:string)=>{

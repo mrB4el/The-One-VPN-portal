@@ -1472,6 +1472,20 @@ it.each(["normal","admin","auto","auth401","auth403","upgrade","race","refused"]
         const oc={[config.cookieName]:(await seedUser("bulk-op","OPERATOR")).sessionId};
         const token=(await local.inject({url:"/api/me",cookies:oc})).json().csrfToken;
         expect((await local.inject({...req,cookies:oc,headers:{"x-csrf-token":token}})).statusCode).toBe(403);
+        // An unexpected database failure on one item must not hide what happened to the others.
+        await db.$executeRawUnsafe(`CREATE FUNCTION fail_retry() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'private detail'; END $$ LANGUAGE plpgsql`);
+        await db.$executeRawUnsafe(`CREATE TRIGGER fail_retry BEFORE UPDATE ON "SyncJob" FOR EACH ROW WHEN (OLD.id = ${job.id}) EXECUTE FUNCTION fail_retry()`);
+        try {
+          const partial = await local.inject({...req,...auth,payload:{jobs:[{id:job.id,attempts:job.attempts},{id:2147483647,attempts:1}]}});
+          expect(partial.json()).toEqual({queued:0,skipped:1,failed:1,skippedIds:[2147483647],failedIds:[job.id]});
+          expect(partial.body).not.toContain("private detail");
+        } finally {
+          await db.$executeRawUnsafe(`DROP TRIGGER fail_retry ON "SyncJob"`);
+          await db.$executeRawUnsafe(`DROP FUNCTION fail_retry()`);
+        }
+        const many = (length:number) => ({...req,...auth,payload:{jobs:Array.from({length},(_,i)=>({id:2147480000+i,attempts:1}))}});
+        expect((await local.inject(many(200))).json()).toMatchObject({queued:0,skipped:200,failed:0});
+        expect((await local.inject(many(201))).statusCode).toBe(400);
         const both=await Promise.all([1,2].map(()=>local.inject({...req,...auth})));
         expect(both.map(v=>v.json().queued).sort()).toEqual([0,1]);
         const single = () => local.inject({url:`/api/admin/jobs/${job.id}/retry`,method:"POST",...auth});

@@ -105,6 +105,7 @@
   "adm_retryFailedPanels": "Affected panels: {{panels}}",
   "adm_retryFailedScope": "Only visible eligible failed jobs from the list will be retried. A retry does not restore access or confirm revocation.",
   "adm_retryFailedResult": "Queued: {{queued}}. Skipped: {{skipped}}",
+  "adm_retryFailedError": "Failed to queue: {{count}} ({{ids}}). Check these jobs and retry.",
   "adm_retryFailedChanged": "The job list changed. Review the jobs and try again.",
   "adm_PENDING": "Pending",
   "adm_RUNNING": "Running",

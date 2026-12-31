@@ -826,7 +826,7 @@ function Jobs({ revision, manage, busy, lock, refresh, initial }: {
   const [pending, review] = useState<SyncJobRow>();
   const [created, report] = useState<number>();
   const [bulk, setBulk] = useState<{ id: number; attempts: number; backendId: number }[]>();
-  const [bulkResult, reportBulk] = useState<{ queued: number; skipped: number }>();
+  const [bulkResult, reportBulk] = useState<{ queued: number; skipped: number; failed?: number; skippedIds?: number[]; failedIds?: number[] }>();
   const [failureText, fail] = useState<string>();
   React.useEffect(() => { review(undefined); setBulk(undefined); }, [revision]);
   const isRetryable = (j: SyncJobRow) =>
@@ -891,10 +891,10 @@ function Jobs({ revision, manage, busy, lock, refresh, initial }: {
       const result = await request("/api/admin/jobs/retry-failed", {
         method: "POST",
         body: JSON.stringify({ jobs: snapshot.map(({ id, attempts }) => ({ id, attempts })) }),
-      }, true) as { queued: number; skipped: number };
+      }, true) as NonNullable<typeof bulkResult>;
       if (!result || !Number.isSafeInteger(result.queued) || result.queued < 0 ||
           !Number.isSafeInteger(result.skipped) || result.skipped < 0) throw new Error();
-      reportBulk({ queued: result.queued, skipped: result.skipped });
+      reportBulk(result);
     } catch (e) {
       fail(error(e));
     } finally {
@@ -946,6 +946,9 @@ function Jobs({ revision, manage, busy, lock, refresh, initial }: {
       {bulkResult && (
         <p role="status">
           {t("adm_retryFailedResult", { queued: bulkResult.queued, skipped: bulkResult.skipped })}
+          {!!bulkResult.skippedIds?.length && ` (${bulkResult.skippedIds.map(id=>`#${id}`).join(", ")})`}
+          {!!bulkResult.failed && ` ${t("adm_retryFailedError", { count: bulkResult.failed,
+            ids: (bulkResult.failedIds ?? []).map(id=>`#${id}`).join(", ") })}`}
         </p>
       )}
       {failureText && <p role="alert">{failureText} {t("c_verifyHold")}</p>}

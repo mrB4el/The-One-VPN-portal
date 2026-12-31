@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.20.1] - 2026-12-31
+
+- Bulk retry no longer aborts with a generic error when one job fails: the rest are processed, and skipped and failed job IDs are shown.
+
 ## [1.20.0] - 2026-12-31
 
 - Global queue console: open pending, running, delayed or failed/unsupported jobs across all panels. Inspect a panel's failures directly from Overview.
