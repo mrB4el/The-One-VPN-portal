@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Backend, PrismaClient, Prisma, SyncJob } from "@prisma/client";
 import { recordAudit } from "../services/audit.js";
-import { removalIntent as payloadSchema, removalBinding, requeueRemoval, recoveryLimit } from "../services/retry-removal.js";
+import { removalIntent as payloadSchema, removalBinding, requeueRemoval, recoveryLimit, currentRemovals } from "../services/retry-removal.js";
 import type { AppConfig } from "../config.js";
 import { ApiError } from "../errors.js";
 import { XuiClient } from "../providers/panels/xui.js";
@@ -115,7 +115,11 @@ export async function runXuiRemoval(
     if (due) {
       const reserved = await db.syncJob.updateMany({where:{id:due.id,status:due.status,attempts:due.attempts,
         availableAt:due.availableAt},data:{availableAt:new Date(Date.now() + RECOVERY_DELAY_MS)}});
-      if (reserved.count) {
+      // Skip obsolete targets before panel I/O. Requeue still checks under locks.
+      const current = reserved.count && await currentRemovals(db, [{...due,backend}], () => ({
+        revision: entry.policy.revision, protocol: entry.policy.protocol ?? "VLESS",
+      }));
+      if (current && current.get(due.id)) {
         const probe = new XuiClient(entry.target.base,entry.target.token,fetchImpl,mode(entry.policy,entry.target));
         if (await bounded(signal=>probe.discoverGuid(signal)).catch(()=>null) === entry.policy.guid) {
           const queued = await db.$transaction(tx=>requeueRemoval(tx,due,panel=>{

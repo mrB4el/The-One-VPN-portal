@@ -5,7 +5,8 @@
 > snapshot at the top accurate; move finished items from *Open issues* into *Done*.
 
 - **Last updated:** 2026-12-31
-- **Current release:** 1.18.2 (`74c84a3`, tag `v1.18.2`), live 2026-12-31: CI 52962472212 / 52963205561 green, `pgfresh115` S3 backup 12:26 UTC, no migration. Web/API/Postgres healthy, Worker running without healthcheck. Verified footer, healthz, providers and CORS. Owner confirmed removal and successful new issuance after rollout.
+- **Current release:** 1.19.0 (`977a559`), live 2026-12-31. CI 52977661143 / 52978269517, S3 backup 14:09 UTC. Health, SPA, providers and CORS verified.
+- **Previous release:** 1.18.2 (`74c84a3`, tag `v1.18.2`), live 2026-12-31: CI 52962472212 / 52963205561 green, `pgfresh115` S3 backup 12:26 UTC, no migration. Web/API/Postgres healthy, Worker running without healthcheck. Verified footer, healthz, providers and CORS. Owner confirmed removal and successful new issuance after rollout.
 - **Previous release:** 1.18.1 (`71ccc33`), LucX .435 support, deployed 2026-12-31.
 - **Previous release:** 1.18.0 (`e3962fa`, tag `v1.18.0`), live 2026-12-31: CI 52937944207 and 52938683490 green, `pgfresh115` S3 backup 09:28 UTC, no migration, web/API/Postgres healthy.
 - **Previous release:** 1.17.0 (`2b5bb72`, tag `v1.17.0`), live 2026-12-31: branch CI 52928803078 and tag CI 52929513927 green, `pgfresh115` S3 backup 08:31 UTC, migration applied, `/healthz` 1.17.0, web/API/Postgres healthy. Authenticated UI not tested.
@@ -293,6 +294,9 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+### 2026-12-31 — 1.19.1 removal recovery
+- Reproduced stale retry hints and a redundant remote probe after assignment changes. List and worker now check current targets; transactional checks remain mandatory. Focused tests passed including concurrent admin/worker recovery and a second refusal after a successful probe. No migrations. Added logical restore verification to stack CI.
 
 ### 2026-12-31 — 1.19.0 queue recovery
 - Local: 477 server / 94 web tests, builds and typechecks passed. CI 52977001338 passed tests and smoke, but GHCR rejected db-init publication (blob unknown). Rebuild with the logical restore drill. `python scripts/smoke-restore.py` passed on two isolated PostgreSQL 16 containers: 15 migrations, damaged archive rollback, complete restore and job integrity. Production S3 restore still pending.

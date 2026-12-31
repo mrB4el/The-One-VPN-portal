@@ -1319,7 +1319,7 @@ it.each(["fresh","existing","legacy","rotate"])("Native slot release: %s", async
   } finally {await local.close()}
 });
 
-it.each(["normal","admin","auto","auth401","auth403","upgrade"])("managed xui removal deletes the client, confirms absence, and records disabled: %s", async scenario => {
+it.each(["normal","admin","auto","auth401","auth403","upgrade","race","refused"])("managed xui removal deletes the client, confirms absence, and records disabled: %s", async scenario => {
   const { config, guid, clients, bulkDel, send } = xuiDeleteLab(`removal_${scenario}`);
   const local = await buildApp({ config, db, logger: pino({ level: "silent" }), oidc: fakeOidc(), xuiFetch: send });
   try {
@@ -1344,7 +1344,7 @@ it.each(["normal","admin","auto","auth401","auth403","upgrade"])("managed xui re
       idempotencyKey:`suspend:${assignment.id}:1`,payloadJson:{assignmentId:assignment.id,version:1}}});
     await db.syncJob.create({ data: { userId, backendId, action: "suspend", idempotencyKey: `suspend:${assignment.id}:1:${device.id}`, payloadJson: { assignmentId: assignment.id, version: 1, deviceId: device.id } } });
     const { runManagedOnce } = await import("../../src/workers/managed-xui.js");
-    if (scenario === "upgrade") {
+    if (["upgrade", "race", "refused"].includes(scenario)) {
       const where = {idempotencyKey:`suspend:${assignment.id}:1:${device.id}`};
       const upgraded: typeof send = (url, init) => String(url).endsWith("server/status")
         ? Promise.resolve(Response.json({success:true,obj:{panelGuid:guid,panelVersion:"9.99.0"}})) : send(url,init);
@@ -1364,7 +1364,57 @@ it.each(["normal","admin","auto","auth401","auth403","upgrade"])("managed xui re
       expect((await retry(0)).statusCode).toBe(400);
       expect(await runManagedOnce(db,config,backendId,send)).toBe("IDLE");
       expect(bulkDel).toEqual([]);
-      await db.syncJob.update({where,data:{availableAt:new Date(0)}});
+      const due = () => db.syncJob.update({where,data:{availableAt:new Date(0)}});
+      await due();
+      if (scenario === "upgrade") {
+        // A superseded assignment must not advertise a retry or a recovery check.
+        const assignmentKey = {id:assignment.id};
+        await db.backendUser.update({where:assignmentKey,data:{version:2}});
+        expect(await listed()).toMatchObject({retryCandidate:false,recoveryCheckAt:null});
+        expect((await retry(1)).statusCode).toBe(409);
+        let probes = 0;
+        expect(await runManagedOnce(db,config,backendId,async (url, init)=>{
+          probes++;
+          return send(url,init);
+        })).toBe("IDLE");
+        expect(probes).toBe(0);
+        await db.backendUser.update({where:assignmentKey,data:{version:1}});
+        await due();
+        const original = identity.email;
+        await db.vpnDevice.update({where:{id:device.id},data:{backendResourceId:"replaced"}});
+        expect(await listed()).toMatchObject({retryCandidate:false,recoveryCheckAt:null});
+        await db.vpnDevice.update({where:{id:device.id},data:{backendResourceId:original}});
+      }
+      if (scenario === "refused") {
+        // Discovery succeeds but the version changes before the actual write.
+        let probes = 0;
+        const changed: typeof send = (url, init) =>
+          String(url).endsWith("server/status") && ++probes > 1 ? upgraded(url, init) : send(url, init);
+        expect(await runManagedOnce(db,config,backendId,changed)).toBe("UNSUPPORTED");
+        const again = await db.syncJob.findUniqueOrThrow({where});
+        expect(again.attempts).toBe(2);
+        expect(again.availableAt.getTime()).toBeGreaterThan(Date.now()+290000);
+        expect(await runManagedOnce(db,config,backendId,send)).toBe("IDLE");
+        expect(bulkDel).toEqual([]);
+        await due();
+      }
+      if (scenario === "race") {
+        // During discovery two admins confirm the same attempt, then another worker wins.
+        let winner: string | undefined;
+        const race: typeof send = async (url, init) => {
+          if (String(url).endsWith("server/status") && !winner) {
+            const responses = await Promise.all([retry(1),retry(1)]);
+            expect(responses.map(r=>r.statusCode).sort()).toEqual([200,409]);
+            winner = await runManagedOnce(db,config,backendId,send);
+          }
+          return send(url,init);
+        };
+        expect(await runManagedOnce(db,config,backendId,race)).toBe("IDLE");
+        expect(winner).toBe("DONE");
+        expect(await db.syncJob.findUniqueOrThrow({where})).toMatchObject({attempts:2,status:"DONE"});
+        expect(await db.auditEvent.count({where:{backendId,targetType:"job",targetId:String(refused.id),
+          action:{in:["admin.job.retry","worker.recovery"]}}})).toBe(1);
+      }
     } else if (scenario.startsWith("auth")) {
       const denied = async () => new Response(null,{status:Number(scenario.slice(4))});
       expect(await runManagedOnce(db,config,backendId,denied)).toBe("FAILED");
@@ -1415,8 +1465,8 @@ it.each(["normal","admin","auto","auth401","auth403","upgrade"])("managed xui re
         await db.syncJob.update({where,data:{availableAt:new Date(0)}});
       }
     }
-    expect(await runManagedOnce(db, config, backendId, send)).toBe("DONE");
-    expect(await db.syncJob.findUniqueOrThrow({where:{id:legacy.id}})).toMatchObject({status:"PENDING",attempts:0});
+    expect(await runManagedOnce(db, config, backendId, send)).toBe(scenario === "race" ? "IDLE" : "DONE");
+        expect(await db.syncJob.findUniqueOrThrow({where:{id:legacy.id}})).toMatchObject({status:"PENDING",attempts:0});
     expect(bulkDel).toEqual([{ emails: [identity.email], keepTraffic: false }]);
     expect(clients).toEqual([]);
     expect(await db.syncJob.count({ where: { userId, backendId, status: "DONE" } })).toBe(1);

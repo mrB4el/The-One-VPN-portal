@@ -1,5 +1,5 @@
-import { recoveryCheckAt } from "../services/retry-removal.js";
-import { retryCandidate, retryJob } from "../services/job-retry.js";
+import { currentRemovals } from "../services/retry-removal.js";
+import { resyncCandidate, retryJob } from "../services/job-retry.js";
 import { MAX_ATTEMPTS } from "../workers/lease.js";
 import { securityRoutes } from "./security.js";
 import { assignmentRoutes } from "./panel-assignments.js";
@@ -301,17 +301,19 @@ export async function adminRoutes(
       orderBy: { createdAt: "desc" },
       take: limit,
     });
-    const candidates = req.user?.role === "ADMIN" ? jobs.filter(job => retryCandidate(modules, job)) : [];
+    const removals = await currentRemovals(db, jobs, panel => modules.devicePolicy(panel));
+    const candidates = req.user?.role === "ADMIN" ? jobs.filter(job => resyncCandidate(modules, job)) : [];
     const latest = candidates.length ? await db.syncJob.groupBy({
       by: ["userId", "backendId"], _max: { id: true },
       where: { action: "resync", OR: candidates.map(({ userId, backendId }) => ({ userId, backendId })) },
     }) : [];
     const latestIds = new Set(latest.map(row => row._max.id));
+    const resyncIds = new Set(candidates.filter(job => latestIds.has(job.id)).map(job => job.id));
     return {
       jobs: jobs.map((j) => ({
-        recoveryCheckAt: j.action === "suspend" ? recoveryCheckAt(j, modules.devicePolicy(j.backend)) : null,
+        recoveryCheckAt: removals.get(j.id) ?? null,
         maxAttempts: Math.max(MAX_ATTEMPTS, j.attempts + (j.status === "PENDING" ? 1 : 0)),
-        retryCandidate: req.user?.role === "ADMIN" && (j.action === "suspend" || latestIds.has(j.id)) && retryCandidate(modules, j),
+        retryCandidate: req.user?.role === "ADMIN" && (removals.has(j.id) || resyncIds.has(j.id)),
         id: j.id,
         userId: j.userId,
         backendId: j.backendId,

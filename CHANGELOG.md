@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.19.1] - 2026-12-31
+
+- Hide stale removal retries and recovery times after assignment or device changes. Skip automatic panel probes for obsolete targets.
+- Gate publication on a disposable PostgreSQL restore drill. Cover competing administrators, worker recovery and a repeated panel refusal.
+
 ## [1.19.0] - 2026-12-31
 
 - Jobs distinguishes a panel recovery check from a queued retry and explains why unsupported provisioning cannot be replayed.

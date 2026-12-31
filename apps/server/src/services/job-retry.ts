@@ -8,7 +8,7 @@ import { recordAudit } from "./audit.js";
 import { subscriptionAccess } from "./subscription-access.js";
 import type { PanelModules } from "../providers/panels/modules.js";
 
-import { retryableRemoval, requeueRemoval } from "./retry-removal.js";
+import { requeueRemoval } from "./retry-removal.js";
 
 const intent = z.object({ assignmentId: z.number().int().positive(), version: z.number().int().nonnegative() }).strict();
 const conflict = () => new ApiError("CONFLICT", "Job cannot be retried", 409);
@@ -21,8 +21,7 @@ function exhaustedResync(job: SyncJob) {
     intent.safeParse(job.payloadJson).success;
 }
 
-export function retryCandidate(modules: PanelModules, job: SyncJob & {backend: Backend}) {
-  if (job.action === "suspend") return retryableRemoval(job, modules.devicePolicy(job.backend));
+export function resyncCandidate(modules: PanelModules, job: SyncJob & {backend: Backend}) {
   return exhaustedResync(job) && !!modules.resyncRetry(job.backend, job.lastError);
 }
 

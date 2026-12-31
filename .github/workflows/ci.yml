@@ -77,6 +77,8 @@ jobs:
         with:
           persist-credentials: false
       - run: docker pull postgres:16-alpine
+      - name: Verify transactional PostgreSQL restore
+        run: python3 scripts/smoke-restore.py
       - run: python3 scripts/smoke-coolify.py
 
   panel:
