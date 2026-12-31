@@ -92,3 +92,12 @@ profiles and rerunning migration to restore baseline grants. This does not revok
 Panel deletion can trigger a delayed global Xray restart (ADR-0008). The local
 `python3 scripts/smoke-coolify.py` uses disposable images and DB, tests routing,
 worker startup and runtime permissions, not a live tunnel or external IdP.
+
+### Logical restore rehearsal
+
+Run `python3 scripts/smoke-restore.py` with local Docker. It applies the migration
+SQL to isolated PostgreSQL 16, seeds synthetic records, rejects a truncated dump
+without leaving tables, then restores the complete dump to a fresh database.
+It checks user, backend, job state, sequence and idempotency. No external DB,
+S3 archive, runtime grants or encryption keys are used. This is not a test of
+the production volume backup; restore that separately in isolated staging.

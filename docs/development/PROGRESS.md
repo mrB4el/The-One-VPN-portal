@@ -295,6 +295,7 @@ docker compose up -d --build
 ## 7. Change log
 
 ### 2026-12-31 — 1.19.0 queue recovery
+- Local: 477 server / 94 web tests, builds and typechecks passed. CI 52977001338 passed tests and smoke, but GHCR rejected db-init publication (blob unknown). Rebuild with the logical restore drill. `python scripts/smoke-restore.py` passed on two isolated PostgreSQL 16 containers: 15 migrations, damaged archive rollback, complete restore and job integrity. Production S3 restore still pending.
 - Reproduced immediate retry eligibility and stale single retry acceptance. Added five-minute cooldown, recovery check timestamp, localized unsupported operation guidance, and attempt-bound UI retries. No schema change. Focused server and web regressions passed.
 
 - **2026-12-25 — Portal roles**: Full server 335/335 (28 files, disposable PostgreSQL), web 64/64 (5 files, jsdom), workspace build passed. Compose --upgrade 13/13 migrations and healthy restart. Browser and production not tested.
