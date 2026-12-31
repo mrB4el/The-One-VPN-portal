@@ -5,7 +5,9 @@
 > snapshot at the top accurate; move finished items from *Open issues* into *Done*.
 
 - **Last updated:** 2026-12-31
-- **Current release:** 1.18.0 (`e3962fa`, tag `v1.18.0`), live 2026-12-31: CI 52937944207 and 52938683490 green, `pgfresh115` S3 backup 09:28 UTC, no migration, web/API/Postgres healthy.
+- **Current release:** 1.18.2 (`74c84a3`, tag `v1.18.2`), live 2026-12-31: CI 52962472212 / 52963205561 green, `pgfresh115` S3 backup 12:26 UTC, no migration. Web/API/Postgres healthy, Worker running without healthcheck. Verified footer, healthz, providers and CORS. Unsupported device removals can retry; live job #6 not verified.
+- **Previous release:** 1.18.1 (`71ccc33`), LucX .435 support, deployed 2026-12-31.
+- **Previous release:** 1.18.0 (`e3962fa`, tag `v1.18.0`), live 2026-12-31: CI 52937944207 and 52938683490 green, `pgfresh115` S3 backup 09:28 UTC, no migration, web/API/Postgres healthy.
 - **Previous release:** 1.17.0 (`2b5bb72`, tag `v1.17.0`), live 2026-12-31: branch CI 52928803078 and tag CI 52929513927 green, `pgfresh115` S3 backup 08:31 UTC, migration applied, `/healthz` 1.17.0, web/API/Postgres healthy. Authenticated UI not tested.
 - **Previous release:** 1.16.0 (`78948e3`, tag `v1.16.0`), live 2026-12-31: branch CI 52921816372 and tag CI 52922364227 green, GitHub release published, fresh `pgfresh115` S3 backup (07:23 UTC), IMAGE_TAG 1.16.0, health/SPA/CORS/providers verified, web/API/Postgres healthy, worker running unknown. No migration. `main` not promoted (protected). Older release notes below are historical.
 - **Working tree (next):** read-only per-device reconciliation: `XuiClient.observeDevice`, ADMIN `POST /api/admin/panels/observe-device {deviceId,backendId}`, «Check on panel» button in user details. No writes, repair or revocation proof; errors collapse to `unknown`. Unreleased.
