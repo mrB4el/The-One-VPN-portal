@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-31
+
 - After a panel is added, its connection form opens with a read-only check already running.
 - Used VPN connections can be archived: history is kept, and keys without revocation evidence require explicit acceptance. Includes a database migration.
 - Administrators can compare one issued device with its VPN panel on demand. The check is read-only and does not prove revocation.
