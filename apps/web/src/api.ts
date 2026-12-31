@@ -203,6 +203,7 @@ export interface AdminUserDetail {
 
 export interface SyncJobRow {
   retryCandidate: boolean;
+  recoveryCheckAt?: string | null;
   maxAttempts: number;
   id: number;
   userId: number;

@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient, SyncJob } from "@prisma/client";
 import { recordAudit } from "../services/audit.js";
 
 export const MAX_ATTEMPTS = 5;
+export const RECOVERY_DELAY_MS = 5 * 60_000;
 type Outcome = "DONE" | "SUPERSEDED" | "FAILED" | "UNSUPPORTED" | "PENDING";
 export type Result = { status: Outcome; code?: string };
 
@@ -52,8 +53,10 @@ export async function finishJob(tx: Prisma.TransactionClient, job: SyncJob, { st
       availableAt:
         status === "PENDING"
           ? new Date(now.getTime() + 5000 * 2 ** (attempts - 1))
-          : status === "FAILED" && job.action === "suspend" && (code === "PANEL_OFFLINE" || code === "REVOKE_PENDING")
-            ? new Date(now.getTime()+300_000) : undefined,
+          : job.action === "suspend" && (
+              (status === "FAILED" && (code === "PANEL_OFFLINE" || code === "REVOKE_PENDING")) ||
+              (status === "UNSUPPORTED" && code === "BACKEND_UNSUPPORTED")
+            ) ? new Date(now.getTime() + RECOVERY_DELAY_MS) : undefined,
     },
   });
   await recordAudit(tx, {

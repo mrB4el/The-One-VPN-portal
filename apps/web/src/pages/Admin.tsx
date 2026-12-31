@@ -821,7 +821,9 @@ function Jobs({ revision, manage, busy, lock, refresh }: {
     fail(undefined);
     reportBulk(undefined);
     try {
-      const result = await request(`/api/admin/jobs/${pending.id}/retry`, {method: "POST"}, true) as {sourceId:number; jobId:number};
+      const result = await request(`/api/admin/jobs/${pending.id}/retry`, {
+        method: "POST", body: JSON.stringify({attempts:pending.attempts}),
+      }, true) as {sourceId:number; jobId:number};
       if (result?.sourceId !== pending.id || !Number.isSafeInteger(result.jobId) || result.jobId <= 0) throw new Error();
       report(result.jobId);
     } catch (e) {
@@ -950,11 +952,14 @@ function Jobs({ revision, manage, busy, lock, refresh }: {
             date(j.createdAt),
             date(j.completedAt),
             j.lastError ? t(panelJobError(j.lastError)) : "—",
-            j.status === "PENDING" && j.attempts > 0 ? date(j.availableAt) : "—",
+            j.status === "PENDING" && j.attempts > 0 ? date(j.availableAt) :
+              j.recoveryCheckAt ? t("adm_probeAfter", {time: date(j.recoveryCheckAt)}) : "—",
             manage && isRetryable(j) ?
               <button className="btn" disabled={busy || !!pending || !!bulk} onClick={() => {
                 report(undefined); reportBulk(undefined); fail(undefined); setBulk(undefined); review(j);
-              }}>{t("adm_retryJob")}</button> : "—",
+              }}>{t("adm_retryJob")}</button> :
+              manage && j.action === "provision" && (j.status === "UNSUPPORTED" || j.status === "FAILED")
+                ? <span className="muted">{t("adm_noProvisionRetry")}</span> : "—",
           ])}
         />
       )}

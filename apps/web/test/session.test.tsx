@@ -365,6 +365,35 @@ it('bulk retry locks its actions while sending and refreshes the list once',asyn
   expect(host.textContent).toContain(strings('ru').t('adm_retryFailedResult',{queued:1,skipped:0}));
 });
 
+it('explains unsupported issuance without offering to replay it', async()=>{
+  const job = {id:5, userId:2, backendId:1, action:'provision', status:'UNSUPPORTED', attempts:1,
+    maxAttempts:5, lastError:'BACKEND_UNSUPPORTED', retryCandidate:false};
+  vi.stubGlobal('fetch',async()=>Response.json({jobs:[job],users:[],total:0}));
+  await act(async()=>root.render(<AdminPage manage onSignOut={async()=>{}}/>));
+  await click('Задачи');
+  expect(host.textContent).toContain('Проверьте совместимость панели');
+  expect(host.textContent).toContain('Выдачу нельзя повторить из очереди');
+  expect(host.textContent).not.toContain('BACKEND_UNSUPPORTED');
+  expect([...host.querySelectorAll('button')].some(b=>b.textContent==='Повторить задачу')).toBe(false);
+});
+
+it('binds an unsupported removal retry to the reviewed attempt', async()=>{
+  const job = {id:6,userId:2,backendId:1,action:'suspend',status:'UNSUPPORTED',attempts:1,
+    maxAttempts:5,lastError:'BACKEND_UNSUPPORTED',retryCandidate:true,recoveryCheckAt:'2026-12-31T12:05:00Z'};
+  const writes:unknown[]=[];
+  vi.stubGlobal('fetch',async(url:string,init?:RequestInit)=>{
+    if(init?.method==='POST') {writes.push([url,init.body]);return Response.json({sourceId:6,jobId:6});}
+    return Response.json({jobs:[job],users:[],total:0});
+  });
+  await act(async()=>root.render(<AdminPage manage onSignOut={async()=>{}}/>));
+  await click('Задачи');
+  expect(host.textContent).toContain('Проверка панели не раньше');
+  await click('Повторить задачу');
+  expect(writes).toEqual([]);
+  await click('Подтвердить');
+  expect(writes).toEqual([[expect.stringContaining('/api/admin/jobs/6/retry'),JSON.stringify({attempts:1})]]);
+});
+
 it('shows localized safe job errors in Jobs and retries failed suspend jobs',async()=>{
   const codes=['PANEL_OFFLINE','REVOKE_PENDING','PANEL_REMOVED_UNVERIFIED','FAILED','PANEL_AUTH_REQUIRED'];
   const writes:string[]=[];

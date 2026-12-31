@@ -1319,7 +1319,7 @@ it.each(["fresh","existing","legacy","rotate"])("Native slot release: %s", async
   } finally {await local.close()}
 });
 
-it.each(["normal","admin","auto","auth401","auth403"])("managed xui removal deletes the client, confirms absence, and records disabled: %s", async scenario => {
+it.each(["normal","admin","auto","auth401","auth403","upgrade"])("managed xui removal deletes the client, confirms absence, and records disabled: %s", async scenario => {
   const { config, guid, clients, bulkDel, send } = xuiDeleteLab(`removal_${scenario}`);
   const local = await buildApp({ config, db, logger: pino({ level: "silent" }), oidc: fakeOidc(), xuiFetch: send });
   try {
@@ -1344,7 +1344,28 @@ it.each(["normal","admin","auto","auth401","auth403"])("managed xui removal dele
       idempotencyKey:`suspend:${assignment.id}:1`,payloadJson:{assignmentId:assignment.id,version:1}}});
     await db.syncJob.create({ data: { userId, backendId, action: "suspend", idempotencyKey: `suspend:${assignment.id}:1:${device.id}`, payloadJson: { assignmentId: assignment.id, version: 1, deviceId: device.id } } });
     const { runManagedOnce } = await import("../../src/workers/managed-xui.js");
-    if (scenario.startsWith("auth")) {
+    if (scenario === "upgrade") {
+      const where = {idempotencyKey:`suspend:${assignment.id}:1:${device.id}`};
+      const upgraded: typeof send = (url, init) => String(url).endsWith("server/status")
+        ? Promise.resolve(Response.json({success:true,obj:{panelGuid:guid,panelVersion:"9.99.0"}})) : send(url,init);
+      expect(await runManagedOnce(db,config,backendId,upgraded)).toBe("UNSUPPORTED");
+      const refused = await db.syncJob.findUniqueOrThrow({where});
+      expect(refused).toMatchObject({attempts:1,lastError:"BACKEND_UNSUPPORTED"});
+      expect(refused.availableAt.getTime()).toBeGreaterThan(Date.now()+290000);
+      const listed = async () => (await local.inject({url:"/api/admin/jobs?status=UNSUPPORTED",cookies}))
+        .json().jobs.find((j:{id:number})=>j.id===refused.id);
+      expect(await listed()).toMatchObject({retryCandidate:true,recoveryCheckAt:refused.availableAt.toISOString()});
+      await db.syncJob.update({where,data:{attempts:7}});
+      expect(await listed()).toMatchObject({retryCandidate:true,recoveryCheckAt:null});
+      await db.syncJob.update({where,data:{attempts:1}});
+      const retry = (attempts:number) => local.inject({url:`/api/admin/jobs/${refused.id}/retry`,
+        method:"POST",cookies,headers:{"x-csrf-token":csrf},payload:{attempts}});
+      expect((await retry(2)).statusCode).toBe(409);
+      expect((await retry(0)).statusCode).toBe(400);
+      expect(await runManagedOnce(db,config,backendId,send)).toBe("IDLE");
+      expect(bulkDel).toEqual([]);
+      await db.syncJob.update({where,data:{availableAt:new Date(0)}});
+    } else if (scenario.startsWith("auth")) {
       const denied = async () => new Response(null,{status:Number(scenario.slice(4))});
       expect(await runManagedOnce(db,config,backendId,denied)).toBe("FAILED");
       const job = await db.syncJob.findUniqueOrThrow({where:{idempotencyKey:`suspend:${assignment.id}:1:${device.id}`}});

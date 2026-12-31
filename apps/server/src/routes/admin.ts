@@ -1,3 +1,4 @@
+import { recoveryCheckAt } from "../services/retry-removal.js";
 import { retryCandidate, retryJob } from "../services/job-retry.js";
 import { MAX_ATTEMPTS } from "../workers/lease.js";
 import { securityRoutes } from "./security.js";
@@ -308,6 +309,7 @@ export async function adminRoutes(
     const latestIds = new Set(latest.map(row => row._max.id));
     return {
       jobs: jobs.map((j) => ({
+        recoveryCheckAt: j.action === "suspend" ? recoveryCheckAt(j, modules.devicePolicy(j.backend)) : null,
         maxAttempts: Math.max(MAX_ATTEMPTS, j.attempts + (j.status === "PENDING" ? 1 : 0)),
         retryCandidate: req.user?.role === "ADMIN" && (j.action === "suspend" || latestIds.has(j.id)) && retryCandidate(modules, j),
         id: j.id,
@@ -350,7 +352,10 @@ export async function adminRoutes(
     config: { rateLimit: { max: config.rateLimitStrictMax } },
   }, async req => {
     const id = parseId((req.params as Record<string, string>).id ?? "");
-    return db.$transaction(tx => retryJob(tx, config, modules, id, req.user!.id));
+    // Older clients submit no body. A supplied attempt must match the reviewed job.
+    const selection = z.object({attempts:z.number().int().positive().max(2147483647)}).strict().optional().safeParse(req.body);
+    if (!selection.success) throw new ApiError("INVALID_REQUEST", "Invalid retry selection", 400);
+    return db.$transaction(tx => retryJob(tx, config, modules, id, req.user!.id, selection.data?.attempts));
   });
 
   app.get("/api/admin/audit", readOpts, async (req) => {

@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { Backend, PrismaClient, Prisma, SyncJob } from "@prisma/client";
 import { recordAudit } from "../services/audit.js";
-import { removalIntent as payloadSchema, removalBinding, requeueRemoval } from "../services/retry-removal.js";
+import { removalIntent as payloadSchema, removalBinding, requeueRemoval, recoveryLimit } from "../services/retry-removal.js";
 import type { AppConfig } from "../config.js";
 import { ApiError } from "../errors.js";
 import { XuiClient } from "../providers/panels/xui.js";
 import { resolvePanel } from "../services/xui-policy.js";
 import { suspensionKey } from "../providers/panels/suspension.js";
-import { claim, lockLease, finishJob, MAX_ATTEMPTS, type Result } from "./lease.js";
+import { claim, lockLease, finishJob, MAX_ATTEMPTS, RECOVERY_DELAY_MS, type Result } from "./lease.js";
 
 import { mode } from "../providers/panels/lucx/adapter.js";
 
@@ -64,7 +64,7 @@ async function reconcileSlot(db: PrismaClient, backend: Backend, config: AppConf
   const p=payloadSchema.safeParse(job.payloadJson).data;
   const {id,userId}=job;
   const reserved=await db.syncJob.updateMany({where:{id,status:"FAILED",availableAt:job.availableAt},
-    data:{availableAt:new Date(Date.now()+300_000)}});
+    data:{availableAt:new Date(Date.now() + RECOVERY_DELAY_MS)}});
   if (!reserved.count || !p?.binding || p.operation!=="remove" || p.revision!==entry.policy.revision ||
       job.idempotencyKey!==suspensionKey(p.assignmentId,p.version,p.deviceId)) return;
   const {deviceId}=p;
@@ -109,12 +109,12 @@ export async function runXuiRemoval(
     const due = await db.syncJob.findFirst({where:{backendId:backend.id,action:"suspend",
       availableAt:{lte:new Date()},payloadJson:{path:["deviceId"],gt:0},
       OR:[{status:"FAILED",lastError:"PANEL_OFFLINE"},
-        {status:"FAILED",lastError:"REVOKE_PENDING",attempts:{gte:MAX_ATTEMPTS,lt:MAX_ATTEMPTS+2}},
-        {status:"UNSUPPORTED",lastError:"BACKEND_UNSUPPORTED",attempts:{lt:MAX_ATTEMPTS+2}}]},
+        {status:"FAILED",lastError:"REVOKE_PENDING",attempts:{gte:MAX_ATTEMPTS,lt:recoveryLimit}},
+        {status:"UNSUPPORTED",lastError:"BACKEND_UNSUPPORTED",attempts:{lt:recoveryLimit}}]},
       orderBy:[{availableAt:"asc"},{id:"asc"}]});
     if (due) {
       const reserved = await db.syncJob.updateMany({where:{id:due.id,status:due.status,attempts:due.attempts,
-        availableAt:due.availableAt},data:{availableAt:new Date(Date.now()+300_000)}});
+        availableAt:due.availableAt},data:{availableAt:new Date(Date.now() + RECOVERY_DELAY_MS)}});
       if (reserved.count) {
         const probe = new XuiClient(entry.target.base,entry.target.token,fetchImpl,mode(entry.policy,entry.target));
         if (await bounded(signal=>probe.discoverGuid(signal)).catch(()=>null) === entry.policy.guid) {

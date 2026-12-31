@@ -5,7 +5,7 @@
 > snapshot at the top accurate; move finished items from *Open issues* into *Done*.
 
 - **Last updated:** 2026-12-31
-- **Current release:** 1.18.2 (`74c84a3`, tag `v1.18.2`), live 2026-12-31: CI 52962472212 / 52963205561 green, `pgfresh115` S3 backup 12:26 UTC, no migration. Web/API/Postgres healthy, Worker running without healthcheck. Verified footer, healthz, providers and CORS. Unsupported device removals can retry; live job #6 not verified.
+- **Current release:** 1.18.2 (`74c84a3`, tag `v1.18.2`), live 2026-12-31: CI 52962472212 / 52963205561 green, `pgfresh115` S3 backup 12:26 UTC, no migration. Web/API/Postgres healthy, Worker running without healthcheck. Verified footer, healthz, providers and CORS. Owner confirmed removal and successful new issuance after rollout.
 - **Previous release:** 1.18.1 (`71ccc33`), LucX .435 support, deployed 2026-12-31.
 - **Previous release:** 1.18.0 (`e3962fa`, tag `v1.18.0`), live 2026-12-31: CI 52937944207 and 52938683490 green, `pgfresh115` S3 backup 09:28 UTC, no migration, web/API/Postgres healthy.
 - **Previous release:** 1.17.0 (`2b5bb72`, tag `v1.17.0`), live 2026-12-31: branch CI 52928803078 and tag CI 52929513927 green, `pgfresh115` S3 backup 08:31 UTC, migration applied, `/healthz` 1.17.0, web/API/Postgres healthy. Authenticated UI not tested.
@@ -293,6 +293,9 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+### 2026-12-31 — 1.19.0 queue recovery
+- Reproduced immediate retry eligibility and stale single retry acceptance. Added five-minute cooldown, recovery check timestamp, localized unsupported operation guidance, and attempt-bound UI retries. No schema change. Focused server and web regressions passed.
 
 - **2026-12-25 — Portal roles**: Full server 335/335 (28 files, disposable PostgreSQL), web 64/64 (5 files, jsdom), workspace build passed. Compose --upgrade 13/13 migrations and healthy restart. Browser and production not tested.
 

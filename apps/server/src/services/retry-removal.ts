@@ -16,6 +16,16 @@ export function removalBinding(userId:number, panel:Backend, deviceId:number, ex
     panel.credentialsRef,deviceId,externalId])).digest("hex");
 }
 
+// Shared by the worker selection and the admin queue. This is a probe window,
+// never authorization to replay a write or evidence of remote revocation.
+export const recoveryLimit = MAX_ATTEMPTS + 2;
+export function recoveryCheckAt(job: SyncJob, policy?: Policy) {
+  if (!retryableRemoval(job, policy)) return null;
+  if (job.lastError === "PANEL_OFFLINE" || (job.attempts < recoveryLimit &&
+      (job.lastError === "REVOKE_PENDING" || job.lastError === "BACKEND_UNSUPPORTED"))) return job.availableAt;
+  return null;
+}
+
 type Policy = {revision:string; protocol:string};
 export function retryableRemoval(job:SyncJob, policy?:Policy) {
   if (!policy || job.action !== "suspend" || !job.completedAt) return false;
