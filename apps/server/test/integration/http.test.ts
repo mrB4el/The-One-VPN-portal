@@ -955,8 +955,11 @@ it("xui gate exposes only operator inventory", async () => {
   const get = (sessionId: string) => app.inject({url:"/api/admin/panels",cookies:{[cfg.cookieName]:sessionId}});
   expect((await get((await seedUser("inventory-user","USER")).sessionId)).statusCode).toBe(403);
   const b = await db.backend.create({data:{name:"lab",kind:"3xui",baseUrl:"https://private.invalid",credentialsRef:"hidden"}});
+  const owner = (await seedUser("inventory-owner","USER")).userId;
+  for (const [policy, desiredStatus] of [["gone","removed_unverified"],["live","enabled"]] as const)
+    await db.vpnDevice.create({data:{userId:owner,backendId:b.id,protocol:"CSQTT",title:policy,policy,desiredStatus}});
   const res = await get((await seedUser("inventory-admin","ADMIN")).sessionId);
-  expect(res.json().panels.find((p:{id:number})=>p.id===b.id)).toEqual({id:b.id,name:"lab",kind:"3xui",enabled:true,assignments:0,queued:0,issues:0});
+  expect(res.json().panels.find((p:{id:number})=>p.id===b.id)).toEqual({id:b.id,name:"lab",kind:"3xui",enabled:true,assignments:0,queued:0,issues:0,unverified:1});
 });
 
 it("xui gate refreshes an existing subscription once and rejects a concurrent block", async () => {

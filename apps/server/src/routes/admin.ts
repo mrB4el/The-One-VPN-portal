@@ -89,14 +89,14 @@ export async function adminRoutes(
   app.get("/api/admin/panels", readOpts, async () => {
     const [panels, counts] = await db.$transaction([
       db.backend.findMany({ where: { retiredAt: null }, orderBy: { id: "asc" }, include: {
-        _count: { select: { backendUsers: true, jobs: { where: { status: { in: ["PENDING", "RUNNING"] } } } } },
+        _count: { select: { backendUsers: true, devices: { where: { desiredStatus: "removed_unverified" } }, jobs: { where: { status: { in: ["PENDING", "RUNNING"] } } } } },
       } }),
       db.syncJob.groupBy({ by: ["backendId"], orderBy: { backendId: "asc" }, where: { status: { in: ["FAILED", "UNSUPPORTED"] } }, _count: true }),
     ]);
     const issues = new Map(counts.map(row => [row.backendId, row._count]));
     return { panels: panels.map(({ _count, ...panel }) => ({
       id: panel.id, name: panel.name, kind: panel.kind, enabled: panel.enabled,
-      capabilities: modules.capabilities(panel), assignments: _count.backendUsers, queued: _count.jobs, issues: issues.get(panel.id) ?? 0,
+      capabilities: modules.capabilities(panel), assignments: _count.backendUsers, queued: _count.jobs, issues: issues.get(panel.id) ?? 0, unverified: _count.devices,
     })) };
   });
 

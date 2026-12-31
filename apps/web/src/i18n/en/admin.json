@@ -89,6 +89,7 @@
   "adm_panels": "VPN panels",
   "adm_panelKind": "Panel type",
   "adm_panelEnabled": "Enabled",
+  "adm_panelUnverified": "Revocation unverified",
   "adm_panelQueued": "Queued / running",
   "adm_panelIssues": "Failed and unsupported jobs (all time)",
   "adm_panelWarning": "3X-UI: blocking in the portal does not terminate an active tunnel. Resync only refreshes an existing subscription and never restores access.",

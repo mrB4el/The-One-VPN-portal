@@ -98,6 +98,7 @@ function Overview({ revision, go, manage }: { manage: boolean; revision: number;
               <div>
                 <strong>{p.name}</strong>
                 <small>{t("adm_assignments")}: {p.assignments} · {t("adm_panelQueued")}: {p.queued}</small>
+                {!!p.unverified && <small className="error-text">{t("adm_panelUnverified")}: {p.unverified}</small>}
                 {manage && p.enabled && p.capabilities?.monitoring && <>
                   <button className="btn" aria-expanded={selected === p.id}
                     onClick={() => select(selected === p.id ? undefined : p.id)}>
@@ -780,6 +781,7 @@ function Panels({ revision }: { revision: number }) {
           "assign",
           "panelQueued",
           "panelIssues",
+          "panelUnverified",
         ]}
         rows={data.panels.map((p) => [
           p.id,
@@ -789,6 +791,7 @@ function Panels({ revision }: { revision: number }) {
           p.assignments,
           p.queued,
           p.issues,
+          p.unverified ?? 0,
         ])}
       />
     </section>

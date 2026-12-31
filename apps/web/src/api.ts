@@ -243,7 +243,7 @@ export async function getAdminUser(id: number): Promise<AdminUserDetail> {
 export interface PanelSummary {
   capabilities?: { monitoring?: boolean };
   id: number; name: string; kind: string; enabled: boolean;
-  assignments: number; queued: number; issues: number;
+  assignments: number; queued: number; issues: number; unverified?: number;
 }
 export async function getAdminPanels() {
   return (await request("/api/admin/panels")) as { panels: PanelSummary[] };

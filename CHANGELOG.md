@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Administrators see, per panel, how many removed device keys have no revocation evidence.
+
 ## [1.17.0] - 2026-12-31
 
 - After a panel is added, its connection form opens with a read-only check already running.
