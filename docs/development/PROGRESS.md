@@ -5,7 +5,8 @@
 > snapshot at the top accurate; move finished items from *Open issues* into *Done*.
 
 - **Last updated:** 2026-12-31
-- **Current release:** 1.16.0 (`78948e3`, tag `v1.16.0`), live 2026-12-31: branch CI 52921816372 and tag CI 52922364227 green, GitHub release published, fresh `pgfresh115` S3 backup (07:23 UTC), IMAGE_TAG 1.16.0, health/SPA/CORS/providers verified, web/API/Postgres healthy, worker running unknown. No migration. `main` not promoted (protected). Older release notes below are historical.
+- **Current release:** 1.17.0 (`2b5bb72`, tag `v1.17.0`), live 2026-12-31: branch CI 52928803078 and tag CI 52929513927 green, `pgfresh115` S3 backup 08:31 UTC, migration applied, `/healthz` 1.17.0, web/API/Postgres healthy. Authenticated UI not tested.
+- **Previous release:** 1.16.0 (`78948e3`, tag `v1.16.0`), live 2026-12-31: branch CI 52921816372 and tag CI 52922364227 green, GitHub release published, fresh `pgfresh115` S3 backup (07:23 UTC), IMAGE_TAG 1.16.0, health/SPA/CORS/providers verified, web/API/Postgres healthy, worker running unknown. No migration. `main` not promoted (protected). Older release notes below are historical.
 - **Working tree (next):** read-only per-device reconciliation: `XuiClient.observeDevice`, ADMIN `POST /api/admin/panels/observe-device {deviceId,backendId}`, «Check on panel» button in user details. No writes, repair or revocation proof; errors collapse to `unknown`. Unreleased.
 - **1.17.0 — panel archiving:** migration `20261231090000_retire_xui_panel` (`Backend.retiredAt`, definer `retire_xui_panel`), `POST /api/admin/xui/retire {id,revision,acceptUnverified}`, «Archive» button. History kept; unverified keys reported and need explicit acceptance; irreversible. DeepSeek review found and we fixed a false zero and a lock-order deadlock. Server 475, web 91.
 - **Working tree:** P0 local denial reconciliation: recheck explicit denial under user lock, repair missing suspension jobs through outbox, preserve failed jobs and audit changes. Disposable PostgreSQL focused test RED (0 vs 2) → GREEN. A failed owner does not stall the sweep. Minute scheduler integrated; shutdown waits for in-flight sweep. This does not prove remote revocation.
@@ -232,6 +233,8 @@ is green (suite 7/7; full suite 69/69). The assertion was **not** weakened.
 ---
 
 ## 5. Next steps (suggested order)
+
+- [ ] **Backlog:** show a link to the project's GitHub repository (<https://github.com/mrB4el/The-One-VPN-portal>) on the portal pages, e.g. a footer visible on login, employee and admin views.
 
 C first slice is implemented locally: [UI demo](../../README.md#local-ui-demo-git-bash--wsl), employee quotas/OS guides, admin navigation, [validated config export](../web-branding.md), C3 server-side branding, [C3.2 IdP controls](../multi-oidc.md) and [C3.3 web session limits](../environment.md#web-session-limit-c33). Real IdP staging and real device issuance remain the next acceptance step. Device keys and rotation are implemented; the remaining panel limitation is the 3X-UI global-sweep revocation mode, not local key creation.
 
