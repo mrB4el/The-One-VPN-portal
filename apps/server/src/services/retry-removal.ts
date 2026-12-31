@@ -18,9 +18,12 @@ export function removalBinding(userId:number, panel:Backend, deviceId:number, ex
 
 type Policy = {revision:string; protocol:string};
 export function retryableRemoval(job:SyncJob, policy?:Policy) {
-  if (!policy || job.action !== "suspend" || job.status !== "FAILED" || !job.completedAt) return false;
+  if (!policy || job.action !== "suspend" || !job.completedAt) return false;
+  // A panel upgraded ahead of the portal refuses the call; it works again after the portal update.
+  const unsupported = job.status === "UNSUPPORTED" && job.lastError === "BACKEND_UNSUPPORTED";
+  if (!unsupported && job.status !== "FAILED") return false;
   const authDenied = job.lastError === "PANEL_AUTH_REQUIRED" && job.attempts > 0;
-  if (!authDenied && (job.attempts < MAX_ATTEMPTS ||
+  if (!unsupported && !authDenied && (job.attempts < MAX_ATTEMPTS ||
       !["PANEL_OFFLINE", "REVOKE_PENDING", "LEASE_EXHAUSTED"].includes(job.lastError ?? ""))) return false;
   const p = removalIntent.safeParse(job.payloadJson).data;
   return !!p?.binding && (!p.operation || p.revision === policy.revision) &&
@@ -48,7 +51,7 @@ export async function requeueRemoval(tx:Prisma.TransactionClient, source:SyncJob
       !device?.backendResourceId || device.userId !== userId || device.backendId !== backendId ||
       device.protocol !== policy.protocol || (p.operation && device.desiredStatus !== p.operation) ||
       removalBinding(userId,panel,p.deviceId,device.backendResourceId) !== p.binding) return;
-  const changed = await tx.syncJob.updateMany({where:{id,status:"FAILED",attempts},data:{
+  const changed = await tx.syncJob.updateMany({where:{id,status:job.status,attempts},data:{
     status:"PENDING",availableAt:new Date(),startedAt:null,completedAt:null,lastError:null,
     payloadJson:{...p,retryAttempt:attempts+1},
   }});

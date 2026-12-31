@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A device removal refused as unsupported by an upgraded panel is retried once the panel is supported, instead of staying stuck.
+
 ## [1.18.1] - 2026-12-31
 
 - Support LucX 3.13.5-lucx.435; device issuing was refused after upgrading the panel.

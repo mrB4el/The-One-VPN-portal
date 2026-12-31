@@ -810,7 +810,7 @@ function Jobs({ revision, manage, busy, lock, refresh }: {
   const [failureText, fail] = useState<string>();
   React.useEffect(() => { review(undefined); setBulk(undefined); }, [revision]);
   const isRetryable = (j: SyncJobRow) =>
-    j.status === "FAILED" && j.retryCandidate && (j.action === "resync" || j.action === "suspend");
+    (j.status === "FAILED" || j.status === "UNSUPPORTED") && j.retryCandidate && (j.action === "resync" || j.action === "suspend");
   const [status, set] = useState("");
   const load = useCallback(() => getAdminJobs(status || undefined), [status]);
   const { data, failure } = useResource(load, revision);

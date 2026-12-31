@@ -106,12 +106,14 @@ export async function runXuiRemoval(
     // Reserve a probe window without holding DB locks over network I/O. Include
     // legacy network failures. Limit ambiguous readbacks to two extra attempts
     // rather than issuing deletion requests indefinitely against a healthy panel.
-    const due = await db.syncJob.findFirst({where:{backendId:backend.id,action:"suspend",status:"FAILED",
+    const due = await db.syncJob.findFirst({where:{backendId:backend.id,action:"suspend",
       availableAt:{lte:new Date()},payloadJson:{path:["deviceId"],gt:0},
-      OR:[{lastError:"PANEL_OFFLINE"},{lastError:"REVOKE_PENDING",attempts:{gte:MAX_ATTEMPTS,lt:MAX_ATTEMPTS+2}}]},
+      OR:[{status:"FAILED",lastError:"PANEL_OFFLINE"},
+        {status:"FAILED",lastError:"REVOKE_PENDING",attempts:{gte:MAX_ATTEMPTS,lt:MAX_ATTEMPTS+2}},
+        {status:"UNSUPPORTED",lastError:"BACKEND_UNSUPPORTED",attempts:{lt:MAX_ATTEMPTS+2}}]},
       orderBy:[{availableAt:"asc"},{id:"asc"}]});
     if (due) {
-      const reserved = await db.syncJob.updateMany({where:{id:due.id,status:"FAILED",attempts:due.attempts,
+      const reserved = await db.syncJob.updateMany({where:{id:due.id,status:due.status,attempts:due.attempts,
         availableAt:due.availableAt},data:{availableAt:new Date(Date.now()+300_000)}});
       if (reserved.count) {
         const probe = new XuiClient(entry.target.base,entry.target.token,fetchImpl,mode(entry.policy,entry.target));

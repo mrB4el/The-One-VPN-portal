@@ -1574,6 +1574,11 @@ it.each(["block", "race", "rotate", "remove", "failed", "first", "denied", "offl
         expect((await db.syncJob.findUniqueOrThrow({where})).attempts).toBe(5);
       }
       expect((await local.inject({ url: `/api/me/subscriptions/${phone}/reveal`, method: "POST", ...owner })).statusCode).not.toBe(200);
+      if (scenario === "remove") {
+        // The panel was upgraded before the portal learned its version.
+        await db.syncJob.updateMany({where:{backendId,userId,action:"suspend"},data:{status:"UNSUPPORTED",
+          lastError:"BACKEND_UNSUPPORTED",completedAt:new Date(),availableAt:new Date(0)}});
+      }
       expect(await tick()).toBe("DONE");
       expect(clients.map(c => c.email)).toEqual([emails[0]]);
       if (scenario === "rotate") {
