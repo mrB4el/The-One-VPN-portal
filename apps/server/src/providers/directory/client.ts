@@ -1,7 +1,15 @@
-type Config = {kind:"authentik"; origin:string; token:string; allowedGroups?:string[]} |
+type Config = {kind:"authentik"; origin:string; token:string; allowedGroups?:string[]; roleGroups?:string[]} |
   {kind:"graph"; tenantId:string; clientId:string; clientSecret:string; allowedGroups?:string[]};
 export type Result = "ACTIVE" | "DISABLED" | "UNKNOWN";
-export interface Directory { kind: Config["kind"]; lookup(id:string):Promise<Result> }
+/** A complete membership: a `watched` name absent from `groups` is a confirmed non-membership. */
+export type Membership = {groups:string[]; watched:string[]};
+export type Inspection = {status:Result; membership?:Membership};
+export interface Directory {
+  kind: Config["kind"];
+  lookup(id:string):Promise<Result>;
+  /** Optional capability: adapters without it can only report account status. */
+  inspect?(id:string):Promise<Inspection>;
+}
 export const guid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
 
 export function objectId(kind:Directory["kind"], value:unknown) {
@@ -41,25 +49,30 @@ export function createDirectory(cfg:Config, transport = fetch):Directory {
     cached = {token:data.access_token,until:start+(data.expires_in-60)*1000};
     return cached.token;
   }
-  return {kind:cfg.kind, async lookup(raw) {
+  async function inspect(raw:string):Promise<Inspection> {
     const id = objectId(cfg.kind,raw);
-    if (!id || cooldown > Date.now()) return "UNKNOWN";
+    if (!id || cooldown > Date.now()) return {status:"UNKNOWN"};
     try {
       const token = cfg.kind === "authentik" ? cfg.token : cached && cached.until > Date.now() ? cached.token :
         await (pending ??= acquire(cfg).finally(() => { pending = undefined; }));
       const url = cfg.kind === "authentik" ? `${cfg.origin}/api/v3/core/users/${id}/` :
         `https://graph.microsoft.com/v1.0/users/${id}?$select=id,accountEnabled`;
       const data = await request(url,{headers:{Authorization:`Bearer ${token}`}});
-      if (cfg.kind === "authentik" ? data.pk !== Number(id) : objectId("graph",data.id) !== id) return "UNKNOWN";
+      if (cfg.kind === "authentik" ? data.pk !== Number(id) : objectId("graph",data.id) !== id) return {status:"UNKNOWN"};
       const active = cfg.kind === "authentik" ? data.is_active : data.accountEnabled;
-      if (active !== true) return active === false ? "DISABLED" : "UNKNOWN";
+      if (active !== true) return {status:active === false ? "DISABLED" : "UNKNOWN"};
       if (cfg.kind === "authentik" && cfg.allowedGroups) {
         const groups = data.groups_obj;
         if (!Array.isArray(groups) || groups.some(g => typeof g?.name !== "string" || !g.name.trim()) ||
             (data.groups !== undefined && (!Array.isArray(data.groups) || data.groups.length !== groups.length))) {
-          return "UNKNOWN";
+          return {status:"UNKNOWN"};
         }
-        return groups.some(g => cfg.allowedGroups!.includes(g.name)) ? "ACTIVE" : "DISABLED";
+        if (!groups.some(g => cfg.allowedGroups!.includes(g.name))) return {status:"DISABLED"};
+        // groups_obj lists direct groups only. Unless every entry is visibly a root,
+        // an absent name may still be an inherited membership.
+        const roots = groups.every(g => g.parent === null || (Array.isArray(g.parents) && !g.parents.length));
+        return roots ? {status:"ACTIVE",membership:{groups:groups.map(g => g.name as string),
+          watched:[...new Set([...cfg.allowedGroups,...cfg.roleGroups ?? []])]}} : {status:"ACTIVE"};
       }
       // Graph group membership is checked in batches of at most 20; an
       // incomplete, paged or unrelated answer never renews access.
@@ -78,9 +91,11 @@ export function createDirectory(cfg:Config, transport = fetch):Directory {
             if (requested.has(g)) matched = true;
           }
         }
-        return matched ? "ACTIVE" : "DISABLED";
+        // checkMemberGroups answers in IDs for the VPN groups only: no name snapshot.
+        return {status:matched ? "ACTIVE" : "DISABLED"};
       }
-      return "ACTIVE";
-    } catch { return "UNKNOWN"; } // Never log a token, profile or transport exception.
-  }};
+      return {status:"ACTIVE"};
+    } catch { return {status:"UNKNOWN"}; } // Never log a token, profile or transport exception.
+  }
+  return {kind:cfg.kind, inspect, lookup:async raw => (await inspect(raw)).status};
 }

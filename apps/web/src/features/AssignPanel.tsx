@@ -3,7 +3,7 @@ import { request, type ActionResponse } from "../api";
 import { useUI } from "../ui";
 import { useResource } from "./useResource";
 
-type Option = { backendId: number; revision: string; name: string; group: string };
+type Option = { backendId: number; revision: string; name: string; group: string; restoreVersion?: number };
 
 export function AssignPanel({ id, name, busy, lock, cancel, done }: {
   id: number;
@@ -26,7 +26,7 @@ export function AssignPanel({ id, name, busy, lock, cancel, done }: {
     try {
       const { backendId, revision } = chosen;
       const result = await request(path, {
-        method: "POST", body: JSON.stringify({ backendId, revision }),
+        method: "POST", body: JSON.stringify({ backendId, revision, restoreVersion: chosen.restoreVersion }),
       }, true) as ActionResponse & { backendId: number };
       if (result?.userId !== id || result.backendId !== backendId || result.jobsEnqueued !== 0)
         throw new Error();
@@ -42,6 +42,7 @@ export function AssignPanel({ id, name, busy, lock, cancel, done }: {
     {chosen ? <>
       <strong>#{id} · {name} → #{chosen.backendId} · {chosen.name} · {chosen.group}</strong>
       <p>{t("c_strictAssign")}</p>
+      {chosen.restoreVersion !== undefined && <p>{t("c_restoreAssignment")}</p>}
       {problem ? <p role="alert">{problem} {t("c_checkAssign")}</p> :
         <button className="btn primary" disabled={busy} onClick={submit}>{t("adm_confirm")}</button>}
     </> : failure ? <p role="alert">{error(failure)}</p> : !data ?

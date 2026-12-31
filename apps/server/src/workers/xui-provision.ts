@@ -50,14 +50,20 @@ export async function runXuiProvision(
     result?: Result,
     issued?: { externalResourceId: string },
     sealed?: string,
+    beforeCreate = false,
   ) {
     return db.$transaction(async (tx) => {
       if (!(await lockLease(tx, job))) return { status: "LOST" as const };
       const finish = async (r: Result) => {
         const final = await finishJob(tx, job, r);
-        if (intent && (final.status === "FAILED" || final.status === "UNSUPPORTED")) {
-          // A lost response can leave a real client. Offer verified cleanup,
-          // never local cancellation, once this job has exhausted its retries.
+        const belongs = intent &&
+          idempotencyKey === `provision:${intent.assignmentId}:${intent.version}:${intent.deviceId}`;
+        const unresolved = final.status === "FAILED" || final.status === "UNSUPPORTED" ||
+          (final.status === "SUPERSEDED" && r.code === "STALE_INTENT");
+        if (belongs && unresolved) {
+          // A lost response or panel revision change can leave a real client.
+          // Retain the persisted ownership handle so only verified removal can
+          // clean it up. Never revive deleted/moved devices or auto-retry writes.
           await tx.vpnDevice.updateMany({
             where: { id: intent.deviceId, userId, backendId, desiredStatus: "requested",
               backendResourceId: { not: null }, policy: { startsWith: "xui-slot:" } },
@@ -81,6 +87,7 @@ export async function runXuiProvision(
       const valid =
         // assignedGroup enforces current policy for both first issue and active users.
         assignment && resolved && user.role === "USER" && device &&
+        ["requested", "enabled"].includes(device.desiredStatus) &&
         assignment.id === intent.assignmentId &&
         assignment.version === intent.version &&
         assignment.desiredStatus === "enabled" &&
@@ -141,6 +148,13 @@ export async function runXuiProvision(
         return finish({ status: "FAILED", code: "BINDING_CHANGED" });
       if (!device.backendResourceId)
         await tx.vpnDevice.update({ where: { id: device.id }, data: { backendResourceId: email } });
+      if (beforeCreate) {
+        // Preflight reads can exhaust the lease. Never revive an expired attempt.
+        const renewed = await tx.$executeRaw`UPDATE "SyncJob" SET "startedAt"=clock_timestamp()
+          WHERE id=${id} AND status='RUNNING' AND attempts=${attempts}
+            AND "startedAt">clock_timestamp()-interval '60 seconds'`;
+        if (renewed !== 1) return { status: "LOST" as const };
+      }
       return { status: "READY" as const };
     });
   }
@@ -156,10 +170,19 @@ export async function runXuiProvision(
   };
   const key = entry.target.key;
 
+  class DispatchStopped extends Error {
+    constructor(readonly status: Exclude<Awaited<ReturnType<typeof checkpoint>>["status"], "READY">) {
+      super("Dispatch stopped");
+    }
+  }
   let issued: { externalResourceId: string };
   try {
-    issued = await client.ensureVless(target, key);
+    issued = await client.ensureVless(target, key, async () => {
+      const current = await checkpoint(undefined, undefined, undefined, true);
+      if (current.status !== "READY") throw new DispatchStopped(current.status);
+    });
   } catch (e) {
+    if (e instanceof DispatchStopped) return e.status;
     return (await checkpoint(mapError(e))).status;
   }
   const phase2 = await checkpoint(undefined, issued);

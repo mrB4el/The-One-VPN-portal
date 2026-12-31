@@ -253,6 +253,8 @@ export async function runXuiRemoval(
       result = retry("PANEL_OFFLINE");
     else if (e instanceof ApiError && e.code === "BACKEND_UNSUPPORTED")
       result = { status: "UNSUPPORTED", code: e.code };
+    else if (e instanceof ApiError && (e.message === "XUI_AUTH" || e.message === "XUI_SCOPE"))
+      result = {status:"FAILED",code:"PANEL_AUTH_REQUIRED"};
     else if (e instanceof ApiError && !e.retryable)
       result = { status: "FAILED", code: e.code };
     else result = retry("REVOKE_PENDING");

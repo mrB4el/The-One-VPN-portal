@@ -11,14 +11,19 @@ export async function enrollDirectories(db:PrismaClient, dirs:Directories) {
   await expireDirectoryAccess(db);
 }
 
-export async function check(db:PrismaClient, dirs:Directories, row:ExternalIdentity) {
+async function inspect(db:PrismaClient, dirs:Directories, row:ExternalIdentity) {
   const client = dirs.clients.get(row.issuer);
   const directoryObjectId = row.directoryObjectId;
   if (!client || !directoryObjectId) return;
   const started = new Date();
-  const result = await client.lookup(directoryObjectId);
-  await observeIdentity(db,{...row,directoryObjectId},result,started,dirs.ttl);
-  return result;
+  const answer = client.inspect ? await client.inspect(directoryObjectId) :
+    {status:await client.lookup(directoryObjectId)};
+  const accepted = await observeIdentity(db,{...row,directoryObjectId},answer.status,started,dirs.ttl,answer.membership);
+  return {...answer, membershipStamp: accepted && answer.status === "ACTIVE" && answer.membership ? +started : null};
+}
+
+export async function check(db:PrismaClient, dirs:Directories, row:ExternalIdentity) {
+  return (await inspect(db,dirs,row))?.status;
 }
 
 export async function directoryLogin(db:PrismaClient, claims:ClaimsView,
@@ -32,8 +37,13 @@ export async function directoryLogin(db:PrismaClient, claims:ClaimsView,
     await findOrCreateUser(db,claims,{...required,login:false});
     row = await db.externalIdentity.findUniqueOrThrow({where});
   }
-  await check(db,dirs,row);
-  return findOrCreateUser(db,claims,required);
+  const answer = await inspect(db,dirs,row);
+  const membership = answer?.membership;
+  const membershipStamp = dirs.clients.get(claims.issuer)?.kind === "authentik" ? answer?.membershipStamp ?? null : undefined;
+  // Claims may lag the directory; never restore a group it has just ruled out.
+  const groups = membership ? claims.groups.filter(name =>
+    !membership.watched.includes(name) || membership.groups.includes(name)) : claims.groups;
+  return findOrCreateUser(db,{...claims,groups},{...required,membershipStamp});
 }
 
 export async function pollDirectory(db:PrismaClient, dirs:Directories, issuer:string,

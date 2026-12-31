@@ -231,7 +231,7 @@ export class XuiClient {
     return lucx.owned(await this.request("clients/list",undefined,signal),row.id,client);
   }
 
-  async ensureVless(input: VlessAssignment, key: string) {
+  async ensureVless(input: VlessAssignment, key: string, beforeCreate?: () => Promise<void>) {
     const target = { ...input };
     const client = vlessIdentity(target, key);
     const result = { externalResourceId: client.email };
@@ -239,6 +239,7 @@ export class XuiClient {
     if (await inspect()) return result;
     if (this.variant.protocol==="CSQTT" && !this.variant.native && await this.checkMember(target.panelGuid,target.inboundId,client.email))
       throw new ApiError("CONFLICT","XUI_CONFLICT",409);
+    await beforeCreate?.();
     await this.mutateOnce("clients/add", { client, inboundIds: [target.inboundId] });
     if (!await inspect()) throw failure("XUI_UNCONFIRMED", true);
     return result;

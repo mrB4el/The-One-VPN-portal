@@ -3,6 +3,10 @@ import { runtimeConfig } from "../services/setup.js";
 import { panelWorkers } from "../providers/panels/workers.js";
 import { panelRunner } from "../workers/panels.js";
 import { runLocalXui } from "../workers/xui.js";
+import { reportStartupFailure, type StartupStage } from "../startup-error.js";
+
+// Fixed allowlisted stage, advanced as startup progresses; never echoed input.
+let startupStage: StartupStage = "config";
 
 async function main() {
   if (
@@ -12,6 +16,7 @@ async function main() {
     throw new Error();
   const db = new PrismaClient();
   const config = await runtimeConfig(db);
+  startupStage = "runtime";
   try {
     if (process.argv[2] === "--watch-managed") {
       const stop = new AbortController();
@@ -40,7 +45,10 @@ async function main() {
   }
 }
 
-main().catch(() => {
-  console.error("XUI_WORKER_FAILED");
-  process.exitCode = 1;
+main().catch((error: unknown) => {
+  // Preserves an exit status already set by the run body (e.g. 2).
+  reportStartupFailure("worker", error, startupStage, {
+    write: line => console.error(line),
+    exit: code => { process.exitCode = code; },
+  }, process.exitCode);
 });

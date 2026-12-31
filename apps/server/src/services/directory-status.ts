@@ -1,6 +1,7 @@
 import type { DirectoryStatus, ExternalIdentity, Prisma, PrismaClient } from "@prisma/client";
 import { enqueueSuspensions } from "./outbox.js";
 import { recordAudit } from "./audit.js";
+import type { Membership } from "../providers/directory/client.js";
 
 type Key = Pick<ExternalIdentity, "issuer" | "subject">;
 type Snapshot = Pick<ExternalIdentity, "directoryStatus" | "validUntil" | "checkedAt"> & {detachedAt?: Date | null};
@@ -19,11 +20,12 @@ export function directoryVeto(rows: Snapshot[], now = Date.now()) {
 }
 
 // Caller holds the owner lock. Positive results never grant access or resume VPN.
-async function enforce(tx: Prisma.TransactionClient, userId: number, previous?: Snapshot) {
+async function enforce(tx: Prisma.TransactionClient, userId: number, previous?: Snapshot, lostGroup = false) {
   const user = await tx.user.findUniqueOrThrow({where:{id:userId},include:{identities:{select:directoryFields}}});
   // Include the locked pre-renewal evidence until the transition commits.
   const reason = directoryVeto(user.identities) ??
-    (previous?.directoryStatus === "ACTIVE" ? directoryVeto([previous]) : null);
+    (previous?.directoryStatus === "ACTIVE" ? directoryVeto([previous]) : null) ??
+    (lostGroup ? "DIRECTORY_GROUP_LOST" : null);
   if (!reason) return;
   await tx.session.deleteMany({where:{userId}});
   const status = user.adminBlocked ? "BLOCKED" : user.status === "REVOKE_PENDING" ? "REVOKE_PENDING" : "DISABLED";
@@ -36,9 +38,18 @@ async function enforce(tx: Prisma.TransactionClient, userId: number, previous?: 
   }
 }
 
+/** Drops stored watched groups the directory no longer reports; never adds one. */
+async function removeLostGroups(tx: Prisma.TransactionClient, userId: number, key: Key, membership: Membership) {
+  // Stored groups are policy input only for the owner's primary identity.
+  if (!await tx.user.findFirst({where:{id:userId,issuer:key.issuer,subject:key.subject},select:{id:true}})) return false;
+  const absent = membership.watched.filter(name => !membership.groups.includes(name));
+  const {count} = await tx.userGroup.deleteMany({where:{userId,group:{providerId:key.issuer,name:{in:absent}}}});
+  return count > 0;
+}
+
 /** Internal trusted adapter boundary. Timestamp is the poll start, not its completion. */
 export async function observeIdentity(db: PrismaClient, key: Key & {directoryObjectId?:string; userId?:number},
-  status: Exclude<DirectoryStatus,"UNMANAGED">, started: Date, ttlSeconds: number) {
+  status: Exclude<DirectoryStatus,"UNMANAGED">, started: Date, ttlSeconds: number, membership?: Membership) {
   if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > 86400 ||
       !Number.isFinite(+started) || +started > Date.now()+1000) throw new Error("Invalid directory observation");
   const where = {issuer_subject:{issuer:key.issuer,subject:key.subject}};
@@ -66,7 +77,8 @@ export async function observeIdentity(db: PrismaClient, key: Key & {directoryObj
       await recordAudit(tx,{actorType:"system",action:"directory.observed",targetType:"user",targetId:String(userId),
         success:!error,metadata:{issuer:key.issuer,status,previous:row.directoryStatus}});
     }
-    await enforce(tx,userId,row);
+    const lostGroup = status === "ACTIVE" && !!membership && await removeLostGroups(tx,userId,key,membership);
+    await enforce(tx,userId,row,lostGroup);
     return true;
   });
 }

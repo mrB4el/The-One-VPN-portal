@@ -1,4 +1,5 @@
 {
+  "c_restoreAssignment": "Reassignment clears previous device records for this panel. Old keys will not be restored. The employee must add a new device.",
   "c_assignPanel": "Assign panel",
   "adm_requested": "Assignment requested",
   "c_noOptions": "No panels available for a new assignment.",
@@ -14,6 +15,7 @@
   "c_queued": "Queued job",
   "c_retryScope": "A new job will verify the existing subscription on this panel only. This does not restore access.",
   "c_retrySuspendScope": "A new job will retry the failed revocation on this panel only. A missing key on the panel does not confirm revocation.",
+  "err_PANEL_AUTH_REQUIRED": "Check the panel token and permissions, then retry revocation.",
   "err_PANEL_OFFLINE": "Panel is offline. Try again later.",
   "err_REVOKE_PENDING": "Revocation is awaiting panel confirmation.",
   "err_PANEL_REMOVED_UNVERIFIED": "The key is absent from the panel, but revocation is not confirmed.",

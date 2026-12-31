@@ -29,13 +29,12 @@ export interface IdentityOutcome {
 export async function findOrCreateUser(
   db: PrismaClient,
   claims: ClaimsView,
-  opts: { allowedGroups: string[]; roleMap: Record<string, Role>; revision?: string; login?: boolean; requireDirectory?: boolean },
+  opts: { allowedGroups: string[]; roleMap: Record<string, Role>; revision?: string; login?: boolean; requireDirectory?: boolean; membershipStamp?: number | null },
 ): Promise<IdentityOutcome> {
   // Fail-closed on incomplete snapshots: role and policy only ever
   // see the normalized (deduped, sorted) group list, or [] when the
   // IdP did not deliver a complete claims set.
-  const groups = claims.groupsComplete ? normalizeGroups(claims.groups) : [];
-  const mappedRole = resolveRole(groups, opts.roleMap);
+  const claimedGroups = claims.groupsComplete ? normalizeGroups(claims.groups) : [];
 
   // One interactive transaction: lookup, create/update, session
   // revocation, group sync, and audit are all-or-nothing.
@@ -75,6 +74,22 @@ export async function findOrCreateUser(
       throw new ApiError("CONFLICT", "Identity mapping requires review", 409);
     }
 
+    // A cached account status cannot authorize new group grants. Recheck the
+    // observation under the owner lock: another poll may have revoked a role.
+    let groups = claimedGroups;
+    if (opts.membershipStamp !== undefined) {
+      const current = await tx.externalIdentity.findUnique({where:{issuer_subject},
+        select:{checkedAt:true,userId:true,detachedAt:true}});
+      if (!current || current.detachedAt || current.userId !== existing?.id)
+        throw new ApiError("CONFLICT", "Directory binding changed", 409);
+      if (opts.membershipStamp === null || current.checkedAt?.getTime() !== opts.membershipStamp) {
+        const links = await tx.userGroup.findMany({where:{userId:current.userId,group:{providerId:claims.issuer}},
+          select:{group:{select:{name:true}}}});
+        const retained = new Set(links.map(link => link.group.name));
+        groups = claimedGroups.filter(name => retained.has(name));
+      }
+    }
+    const mappedRole = resolveRole(groups, opts.roleMap);
     const decision: PolicyDecision = veto
       ? {allowed:false, reason:"PROFILE_DISABLED", matchedGroup:null}
       : evaluateAccess({

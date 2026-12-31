@@ -18,8 +18,10 @@ export function removalBinding(userId:number, panel:Backend, deviceId:number, ex
 
 type Policy = {revision:string; protocol:string};
 export function retryableRemoval(job:SyncJob, policy?:Policy) {
-  if (!policy || job.action !== "suspend" || job.status !== "FAILED" || !job.completedAt ||
-      job.attempts < MAX_ATTEMPTS || !["PANEL_OFFLINE", "REVOKE_PENDING", "LEASE_EXHAUSTED"].includes(job.lastError ?? "")) return false;
+  if (!policy || job.action !== "suspend" || job.status !== "FAILED" || !job.completedAt) return false;
+  const authDenied = job.lastError === "PANEL_AUTH_REQUIRED" && job.attempts > 0;
+  if (!authDenied && (job.attempts < MAX_ATTEMPTS ||
+      !["PANEL_OFFLINE", "REVOKE_PENDING", "LEASE_EXHAUSTED"].includes(job.lastError ?? ""))) return false;
   const p = removalIntent.safeParse(job.payloadJson).data;
   return !!p?.binding && (!p.operation || p.revision === policy.revision) &&
     job.idempotencyKey === suspensionKey(p.assignmentId,p.version,p.deviceId);
@@ -37,6 +39,7 @@ export async function requeueRemoval(tx:Prisma.TransactionClient, source:SyncJob
   const job = await tx.syncJob.findUnique({where:{id}});
   if (!panel || !policy || !job || job.attempts !== attempts || job.userId !== userId || job.backendId !== backendId ||
       !retryableRemoval(job,policy)) return;
+  if (!actorId && job.lastError === "PANEL_AUTH_REQUIRED") return;
   const p = removalIntent.parse(job.payloadJson);
   const assignment = await tx.backendUser.findUnique({where:{userId_backendId:{userId,backendId}}});
   const device = await tx.vpnDevice.findUnique({where:{id:p.deviceId}});

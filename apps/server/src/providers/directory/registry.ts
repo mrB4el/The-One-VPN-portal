@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { parseCsvList, providers, type AppConfig } from "../../config.js";
+import { parseCsvList, parseRoleMap, providers, type AppConfig } from "../../config.js";
 import { createDirectory, guid, type Directory } from "./client.js";
 
 const base = z.object({providerId:z.string(),secretRef:z.string().regex(/^DIRECTORY_SECRET_[A-Z0-9_]+$/)});
@@ -29,7 +29,8 @@ export function loadDirectories(cfg:AppConfig, env = process.env, transport = fe
         if (!tenantId || !guid.test(tenantId) || issuer !== `https://login.microsoftonline.com/${tenantId}/v2.0`) throw new Error();
         clients.set(issuer,createDirectory({kind:"graph",tenantId,clientId:item.clientId,clientSecret:secret,allowedGroups},transport));
       } else {
-        clients.set(issuer,createDirectory({kind:"authentik",origin:url.origin,token:secret,allowedGroups},transport));
+        clients.set(issuer,createDirectory({kind:"authentik",origin:url.origin,token:secret,allowedGroups,
+          roleGroups:Object.keys(parseRoleMap(provider.groupRoleMap))},transport));
       }
     }
     return {clients,poll,retry,ttl};

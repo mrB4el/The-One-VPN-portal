@@ -261,6 +261,8 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
       expect((await app.inject(remove)).json()).toEqual({removed:true});
       expect(await db.backend.findUnique({where:{id:backend.id}})).toBeNull();
       expect(await db.auditEvent.count({where:{action:"xui.remove",targetId:String(backend.id)}})).toBe(1);
+      const history = await db.auditEvent.findMany({where:{targetType:"backend",targetId:String(backend.id),backendId:null}});
+      expect(history.map(e=>e.action)).toEqual(expect.arrayContaining(["xui.rename","xui.update","xui.remove"]));
       expect(calls).toBe(before);
     } finally {
       await db.backend.deleteMany({where:{id:backend.id}});

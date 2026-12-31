@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-31
+
+- Recheck access after confirmed primary Authentik group loss when complete direct membership is available. Repair missing local suspension jobs without replaying failed writes.
+- Allow explicit administrator reassignment after verified suspension without restoring old device credentials. Support manual retry of panel authentication failures after credential repair.
+- Revalidate the worker lease before client creation and preserve cleanup handles after interrupted issuance.
+- Report safe startup failure reasons, display operator identities and retain panel IDs in new audit events. No new database migration.
+
 ## [1.15.0] - 2026-12-29
 
 - Permanently remove disabled 3X-UI/LucX connections with no assignments, devices or jobs. Apply the new database migration and refreshed grants. The upstream server and its portal profile are unchanged.

@@ -225,9 +225,9 @@ it('bulk retains the key if a success response omits the job count', async () =>
   expect(keys).toEqual([expect.any(String),keys[0]]);
 });
 
-it('explicit assignment requires ADMIN review and sends the selected revision', async () => {
+it.each([undefined, 3])('explicit assignment requires ADMIN review and sends the selected revision: %s', async (restoreVersion) => {
   const row = {id: 71, role:'USER',displayName:'Employee',status:'ACTIVE',groups:['vpn-users'],devices:[],recentJobs:[],backendUsers:[]};
-  const panel = {backendId:8,name:'Office',group:'vpn-users',revision:crypto.randomUUID()};
+  const panel = {backendId:8,name:'Office',group:'vpn-users',revision:crypto.randomUUID(),restoreVersion};
   const writes:unknown[] = [];
   vi.stubGlobal('fetch', async (url:string, init?:RequestInit) => {
     if (url.endsWith('/panels/assignments/71')) {
@@ -253,9 +253,10 @@ it('explicit assignment requires ADMIN review and sends the selected revision', 
   expect(review).toContain('Employee');
   expect(review).toContain('Office');
   expect(review).toContain('Strict');
+  if (restoreVersion) expect(review).toContain('Старые ключи не восстановятся');
   expect(writes).toEqual([]);
   await click('Подтвердить');
-  expect(writes).toEqual([{backendId:8,revision:panel.revision}]);
+  expect(writes).toEqual([{backendId:8,revision:panel.revision,...(restoreVersion && {restoreVersion})}]);
   expect(host.textContent).toContain('Заявка на назначение создана');
 });
 
@@ -359,7 +360,7 @@ it('bulk retry locks its actions while sending and refreshes the list once',asyn
 });
 
 it('shows localized safe job errors in Jobs and retries failed suspend jobs',async()=>{
-  const codes=['PANEL_OFFLINE','REVOKE_PENDING','PANEL_REMOVED_UNVERIFIED','FAILED'];
+  const codes=['PANEL_OFFLINE','REVOKE_PENDING','PANEL_REMOVED_UNVERIFIED','FAILED','PANEL_AUTH_REQUIRED'];
   const writes:string[]=[];
   const jobs=codes.map((lastError,i)=>({id:200+i,status:'FAILED',userId:2,backendId:3,action:'suspend',attempts:5,maxAttempts:5,retryCandidate:i===0,availableAt:'2026-01-01T10:00:00Z',lastError}));
   vi.stubGlobal('fetch',async(url:string,init?:RequestInit)=>{
@@ -368,6 +369,7 @@ it('shows localized safe job errors in Jobs and retries failed suspend jobs',asy
   });
   await act(async()=>root.render(<AdminPage manage onSignOut={async()=>{}}/>));
   await click('Задачи');
+  expect(host.textContent).toContain('Проверьте токен и права доступа к панели');
   for(const key of ['err_PANEL_OFFLINE','err_REVOKE_PENDING','err_PANEL_REMOVED_UNVERIFIED','err_FAILED'])
     expect(host.textContent).toContain(strings('ru').t(key));
   for(const code of codes) expect(host.textContent).not.toContain(code);

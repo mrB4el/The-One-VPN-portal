@@ -333,8 +333,9 @@ export async function adminRoutes(
       orderBy: { createdAt: "desc" },
       take: limit,
     });
+    const isPerson = (type: string | null) => type === "user" || type === "admin" || type === "operator";
     const userIds = [...new Set(events.flatMap((event) =>
-      [event.actorType === "user" || event.actorType === "admin" ? event.actorId : null,
+      [isPerson(event.actorType) ? event.actorId : null,
        event.targetType === "user" ? event.targetId : null]
         .map(value => Number(value))
         .filter(value => Number.isSafeInteger(value) && value > 0)))];
@@ -344,7 +345,7 @@ export async function adminRoutes(
     });
     const identities = new Map(users.map(user => [String(user.id), user]));
     const identity = (type: string | null, id: string | null) =>
-      (type === "user" || type === "admin") && id ? identities.get(id) ?? null : null;
+      isPerson(type) && id ? identities.get(id) ?? null : null;
     return {
       events: events.map((e) => ({
         id: e.id,

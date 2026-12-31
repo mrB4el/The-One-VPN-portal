@@ -28,10 +28,10 @@ export interface PanelModule {
     guard: ReturnType<typeof import("../../plugins/session-guard.js").makeSessionGuard>): void;
   assignments?: {
     options(tx: Prisma.TransactionClient, userId: number): Promise<{
-      backendId: number; revision: string; name: string; group: string;
+      backendId: number; revision: string; restoreVersion?: number; name: string; group: string;
     }[]>;
     request(tx: Prisma.TransactionClient, userId: number, actor: number,
-      data: {backendId: number; revision: string}): Promise<boolean>;
+      data: {backendId: number; revision: string; restoreVersion?: number}): Promise<boolean>;
   };
   /** Transaction-local planning only. Do not call upstream inside a login. */
   planLogin?(tx: Prisma.TransactionClient, userId: number): Promise<void>;
@@ -90,10 +90,11 @@ export function createPanelModules(entries: readonly PanelModule[]) {
       for (const entry of modules.values()) {
         if (entry.assignments) panels.push(...await entry.assignments.options(tx, userId));
       }
-      return panels.map(({backendId, revision, name, group}) => ({backendId, revision, name, group}));
+      return panels.map(({backendId, revision, name, group, restoreVersion}) =>
+        ({backendId, revision, name, group, ...(restoreVersion !== undefined && {restoreVersion})}));
     },
     async requestAssignment(tx: Prisma.TransactionClient, userId: number, actor: number,
-      data: {backendId: number; revision: string}) {
+      data: {backendId: number; revision: string; restoreVersion?: number}) {
       // Each adapter rechecks the locked panel kind, revision and membership before writing.
       const row = await tx.backend.findUnique({where:{id:data.backendId},select:{kind:true, enabled:true}});
       if (!row?.enabled) return false;

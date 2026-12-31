@@ -302,6 +302,10 @@ describe("admin API (RBAC §5, §16)", () => {
   it("enriches audit actors and targets with safe user labels", async () => {
     const admin = await seedUser("audit-admin", "ADMIN");
     const target = await seedUser("audit-target", "USER");
+    const operator = await seedUser("audit-operator", "OPERATOR");
+    await db.user.update({where:{id:operator.userId},data:{displayName:"Operator Test", email:"op@example.test"}});
+    await db.auditEvent.create({data:{actorType:"operator",actorId:String(operator.userId),
+      targetType:"user",targetId:String(target.userId),action:"test.operator",success:true}});
     await db.user.update({
       where: { id: admin.userId },
       data: { displayName: "Local Administrator", email: null },
@@ -326,6 +330,9 @@ describe("admin API (RBAC §5, §16)", () => {
       headers: { cookie: `${cfg.cookieName}=${admin.sessionId}` },
     });
     expect(response.statusCode).toBe(200);
+    expect(response.json().events.find((row: {action:string}) => row.action === "test.operator")).toMatchObject({
+      actor: {displayName:"Operator Test",email:"op@example.test",role:"OPERATOR"},
+    });
     expect(response.json().events.find((row: {id:number}) => row.id === event.id)).toMatchObject({
       actor: { displayName: "Local Administrator", email: null, role: "ADMIN" },
       target: { displayName: "Olga Employee", email: "olga@example.test", role: "USER" },
@@ -1309,7 +1316,7 @@ it.each(["fresh","existing","legacy","rotate"])("Native slot release: %s", async
   } finally {await local.close()}
 });
 
-it.each(["normal","admin","auto"])("managed xui removal deletes the client, confirms absence, and records disabled: %s", async scenario => {
+it.each(["normal","admin","auto","auth401","auth403"])("managed xui removal deletes the client, confirms absence, and records disabled: %s", async scenario => {
   const { config, guid, clients, bulkDel, send } = xuiDeleteLab(`removal_${scenario}`);
   const local = await buildApp({ config, db, logger: pino({ level: "silent" }), oidc: fakeOidc(), xuiFetch: send });
   try {
@@ -1334,7 +1341,16 @@ it.each(["normal","admin","auto"])("managed xui removal deletes the client, conf
       idempotencyKey:`suspend:${assignment.id}:1`,payloadJson:{assignmentId:assignment.id,version:1}}});
     await db.syncJob.create({ data: { userId, backendId, action: "suspend", idempotencyKey: `suspend:${assignment.id}:1:${device.id}`, payloadJson: { assignmentId: assignment.id, version: 1, deviceId: device.id } } });
     const { runManagedOnce } = await import("../../src/workers/managed-xui.js");
-    if (scenario !== "normal") {
+    if (scenario.startsWith("auth")) {
+      const denied = async () => new Response(null,{status:Number(scenario.slice(4))});
+      expect(await runManagedOnce(db,config,backendId,denied)).toBe("FAILED");
+      const job = await db.syncJob.findUniqueOrThrow({where:{idempotencyKey:`suspend:${assignment.id}:1:${device.id}`}});
+      expect(job).toMatchObject({attempts:1,lastError:"PANEL_AUTH_REQUIRED"});
+      expect(await runManagedOnce(db,config,backendId,send)).toBe("IDLE");
+      expect(clients).toHaveLength(1);
+      const retry = await local.inject({url:`/api/admin/jobs/${job.id}/retry`,method:"POST",cookies,headers:{"x-csrf-token":csrf}});
+      expect(retry.statusCode).toBe(200);
+    } else if (scenario !== "normal") {
       const where = {idempotencyKey:`suspend:${assignment.id}:1:${device.id}`};
       await db.syncJob.update({where,data:{attempts:4}});
       const offline=async()=>{throw Error("offline")};
@@ -1782,6 +1798,24 @@ it("explicit assignment checks policy again and creates the membership without i
     await db.backendUser.updateMany({ where, data: { desiredStatus: "disabled" } });
     expect((await post()).statusCode).toBe(409);
     expect(await db.backendUser.count({ where: { ...where, desiredStatus: "disabled" } })).toBe(1);
+    const row = await db.backendUser.update({where:{userId_backendId:where},data:{version:1}});
+    const restore = {...body,restoreVersion:1};
+    const device = await db.vpnDevice.create({data:{...where,title:"Old",protocol:"VLESS",backendResourceId:"old",confirmedStatus:"disabled",subscriptionCiphertext:"old"}});
+    expect((await list()).json()).toEqual({panels:[]});
+    const job = await db.syncJob.create({data:{...where,action:"suspend",idempotencyKey:`suspend:${row.id}:1:${device.id}`,
+      payloadJson:{assignmentId:row.id,version:1,deviceId:device.id}}});
+    expect((await list()).json()).toEqual({panels:[]});
+    await db.syncJob.update({where:{id:job.id},data:{status:"DONE",completedAt:new Date()}});
+    expect((await list()).json().panels).toMatchObject([restore]);
+    expect((await post()).statusCode).toBe(409);
+    expect((await post({...restore,restoreVersion:2})).statusCode).toBe(409);
+    expect((await post(restore,op)).statusCode).toBe(403);
+    const restored = await Promise.all([post(restore),post(restore)]);
+    expect(restored.map(x=>x.statusCode).sort()).toEqual([200,409]);
+    expect(await db.backendUser.findUnique({where:{id:row.id}})).toMatchObject({version:2,desiredStatus:"enabled",confirmedStatus:null});
+    expect(await db.vpnDevice.count({where})).toBe(0);
+    expect(await db.syncJob.count({where})).toBe(1);
+    expect(await db.auditEvent.count({where:{backendId,action:"xui.assignment.restored"}})).toBe(1);
     expect(calls).toHaveLength(before);
   } finally { await local.close(); }
 });

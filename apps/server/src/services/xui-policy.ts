@@ -233,28 +233,58 @@ export async function assignmentOptions(
   const panels = await tx.backend.findMany({
     where: {
       id: backendId, kind: "3xui", enabled: true,
-      backendUsers: { none: { userId } },
+      backendUsers: { none: { userId, desiredStatus: {not:"disabled"} } },
+    },
+    include: {
+      backendUsers: {where:{userId},select:{id:true,version:true,externalResourceId:true}},
+      devices: {where:{userId},select:{id:true,backendResourceId:true,confirmedStatus:true,desiredStatus:true}},
+      jobs: {where:{userId,status:{in:["RUNNING","PENDING"]}},select:{id:true},take:1},
     },
     orderBy: { id: "asc" },
   });
+  const keys = panels.flatMap(panel => {
+    const row = panel.backendUsers[0];
+    return row ? panel.devices.map(d => suspensionKey(row.id,row.version,d.id)) : [];
+  });
+  const completed = keys.length ? await tx.syncJob.findMany({where:{userId,action:"suspend",status:"DONE",
+    completedAt:{not:null},idempotencyKey:{in:keys}},select:{backendId:true,idempotencyKey:true}}) : [];
+  const verified = new Set(completed.map(j=>`${j.backendId}:${j.idempotencyKey}`));
   return panels.flatMap(panel => {
+    const row = panel.backendUsers[0];
+    if (row && (!row.version || row.externalResourceId !== null || panel.jobs.length ||
+      panel.devices.some(d=>d.backendResourceId ? d.confirmedStatus !== "disabled" ||
+        !verified.has(`${panel.id}:${suspensionKey(row.id,row.version,d.id)}`) :
+        d.desiredStatus !== "requested" || d.confirmedStatus !== null))) return [];
+    if (!row && panel.devices.length) return [];
     const policy = resolvePanel(config, panel)?.policy;
     if (!policy || !policyAllows(policy, assignedGroup, !!eligible)) return [];
     return [{ backendId: panel.id, name: panel.name, group: policyGroups(policy).map(group => group.group).join(", "),
-      revision: policy.revision }];
+      revision: policy.revision, ...(row && {restoreVersion:row.version}) }];
   });
 }
 
 export async function requestAssignment(
   tx: Prisma.TransactionClient, config: AppConfig, userId: number, adminId: number,
-  { backendId, revision }: { backendId: number; revision: string },
+  { backendId, revision, restoreVersion }: { backendId: number; revision: string; restoreVersion?: number },
 ) {
-  // Match login lock order. Never reactivate an existing (even disabled) assignment.
+  // Match login lock order. Ordinary assignment requests cannot undo suspension.
   const users = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
   if (!users.length) return false;
   await tx.$queryRaw`SELECT id FROM "Backend" WHERE id = ${backendId} FOR SHARE`;
   const [option] = await assignmentOptions(tx, config, userId, backendId);
-  if (!option || option.revision !== revision) return false;
+  if (!option || option.revision !== revision || option.restoreVersion !== restoreVersion) return false;
+  if (restoreVersion !== undefined) {
+    const where = {userId,backendId};
+    const changed = await tx.backendUser.updateMany({where:{...where,version:restoreVersion,desiredStatus:"disabled"},
+      data:{version:{increment:1},desiredStatus:"enabled",confirmedStatus:null,lastSyncedAt:null,lastError:null}});
+    if (!changed.count) return false;
+    // The owner lock protects the verified set above. Never reuse old device IDs or ciphertext.
+    const retired = await tx.vpnDevice.deleteMany({where});
+    await recordAudit(tx,{actorType:"admin",actorId:String(adminId),action:"xui.assignment.restored",
+      backendId,targetType:"user",targetId:String(userId),success:true,
+      metadata:{backendId,previousVersion:restoreVersion,retiredDevices:retired.count}});
+    return true;
+  }
   await enqueueAssignment(tx, userId, backendId, revision, adminId);
   return true;
 }

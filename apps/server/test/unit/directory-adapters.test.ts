@@ -202,6 +202,23 @@ describe("graph adapter", () => {
     await expect(make(fetch).lookup(USER)).resolves.toBe("UNKNOWN");
   });
 });
+it("reports membership only from a complete Authentik direct group list", async () => {
+  const make = (body:unknown, allowedGroups?:string[]) => createDirectory({kind:"authentik",
+    origin:"https://sso.example.test",token:"fixture",allowedGroups,roleGroups:["ops"]},async () => Response.json(body));
+  const full = {pk:42,is_active:true,groups_obj:[{name:"staff",parent:null},{name:"extra",parents:[]}]};
+  await expect(make(full,["staff"]).inspect!("42")).resolves.toEqual(
+    {status:"ACTIVE",membership:{groups:["staff","extra"],watched:["staff","ops"]}});
+  await expect(make(full,["staff"]).lookup("42")).resolves.toBe("ACTIVE");
+  // linkOnly (no allowed groups), nested, missing and inactive answers carry no evidence.
+  await expect(make(full).inspect!("42")).resolves.toEqual({status:"ACTIVE"});
+  for (const nested of [{parent:"uuid"},{parents:["uuid"]}]) {
+    await expect(make({...full,groups_obj:[{name:"staff",...nested}]},["staff"]).inspect!("42"))
+      .resolves.toEqual({status:"ACTIVE"});
+  }
+  await expect(make({pk:42,is_active:true},["staff"]).inspect!("42")).resolves.toEqual({status:"UNKNOWN"});
+  await expect(make({pk:42,is_active:false},["staff"]).inspect!("42")).resolves.toEqual({status:"DISABLED"});
+});
+
 it("honors Retry-After across lookups", async () => {
   const transport = vi.fn(async () => new Response(null,{status:429,headers:{"Retry-After":"20"}}));
   const client = createDirectory({kind:"authentik",origin:"https://sso.example.test",token:"fixture"},transport);

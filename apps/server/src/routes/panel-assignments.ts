@@ -39,7 +39,7 @@ export function assignmentRoutes(
   });
   app.post(assignmentPath, write, async (req) => {
     const userId = targetId(req.params);
-    const parsed = z.object({ backendId: positiveId, revision: z.string().uuid() }).strict().safeParse(req.body);
+    const parsed = z.object({ backendId: positiveId, revision: z.string().uuid(), restoreVersion: positiveId.optional() }).strict().safeParse(req.body);
     if (!parsed.success) throw invalid();
     const created = await db.$transaction(tx =>
       modules.requestAssignment(tx, userId, req.user!.id, parsed.data),

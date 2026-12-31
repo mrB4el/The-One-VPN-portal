@@ -203,7 +203,7 @@ export function xuiRoutes(
       const next = randomUUID();
       await tx.backend.update({ where: { id }, data: { name, capabilitiesJson: { ...current, editorRevision: next } } });
       await recordAudit(tx, { actorType: "admin", actorId: String(req.user!.id), action: "xui.rename",
-        backendId: id, success: true, metadata: { revision: next } });
+        backendId: id, targetType: "backend", targetId: String(id), success: true, metadata: { revision: next } });
       return { id, revision: next };
     }).catch(e => {
       if (e?.code === "P2002") throw conflict();
@@ -309,6 +309,8 @@ export function xuiRoutes(
           actorId: String(req.user!.id),
           action: id ? "xui.update" : "xui.create",
           backendId: row.id,
+          targetType: "backend",
+          targetId: String(row.id),
           success: true,
           metadata: { enabled, ...(policy.native ? {native:true} : {}), revision: capabilitiesJson.revision },
         });
