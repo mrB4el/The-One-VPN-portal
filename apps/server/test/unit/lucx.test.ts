@@ -108,6 +108,7 @@ it("accepts LucX .434 inventory and rejects unknown LucX patch versions", async 
   const inventory = await new XuiClient(base, "test", reply("3.12.0-lucx.434")).inventory(guid);
   expect(inventory.version).toBe("3.12.0-lucx.434");
   expect(inventory.rows).toHaveLength(2);
+  expect((await new XuiClient(base, "test", reply("3.13.5-lucx.435")).inventory(guid)).version).toBe("3.13.5-lucx.435");
   await expect(new XuiClient(base, "test", reply("3.12.0-lucx.435")).inventory(guid))
     .rejects.toThrow("XUI_VERSION");
 });

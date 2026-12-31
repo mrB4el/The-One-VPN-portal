@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Support LucX 3.13.5-lucx.435; device issuing was refused after upgrading the panel.
+
 ## [1.18.0] - 2026-12-31
 
 - The page footer links to the project repository on GitHub.

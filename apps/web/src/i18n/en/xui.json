@@ -32,7 +32,7 @@
   "x_auth": "Panel rejected the API token.",
   "x_scope": "Token cannot read panel status or inbounds.",
   "x_identity": "Panel GUID mismatch. Check the registered profile.",
-  "x_version": "Unsupported panel version. Expected 3X-UI 3.12.0/3.13.0 or LucX 3.12.0-lucx.431 / 3.12.0-lucx.434.",
+  "x_version": "Unsupported panel version. Expected 3X-UI 3.12.0/3.13.0 or LucX 3.12.0-lucx.431 / 3.12.0-lucx.434 / 3.13.5-lucx.435.",
   "x_network": "Cannot reach the panel. Check HTTPS, DNS and timeouts.",
   "x_response": "Unexpected panel response. Check the API path.",
   "x_missing": "is unavailable. Choose a replacement explicitly.",

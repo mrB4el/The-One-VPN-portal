@@ -4,7 +4,7 @@ import { ApiError } from "../../../errors.js";
 import type { SubscriptionBinding } from "../3xui/subscription.js";
 import type { vlessIdentity } from "../xui-identity.js";
 
-export const releases = ["3.12.0-lucx.431", "3.12.0-lucx.434"] as const;
+export const releases = ["3.12.0-lucx.431", "3.12.0-lucx.434", "3.13.5-lucx.435"] as const;
 export const release = releases[releases.length - 1]!;
 export function isRelease(version: string) {
   return (releases as readonly string[]).includes(version);
