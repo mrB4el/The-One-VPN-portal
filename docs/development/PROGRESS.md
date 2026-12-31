@@ -237,6 +237,7 @@ is green (suite 7/7; full suite 69/69). The assertion was **not** weakened.
 
 ### Someday (not planned)
 
+- Drop the hard LucX panel version allowlist: accept newer versions, and show that the integration targets them but state the last verified one (currently `3.13.5-lucx.435`, checked 2026-12-31). Keep responses strictly validated so an incompatible panel still fails closed.
 - Per-user traffic totals. Source: per-client `up`/`down` in 3X-UI/LucX (VLESS, AWG); CSQTT Native only from the member server `GET /api/clients` (LucX meters the CSQTT core as a whole). Counters are cumulative and vanish with a deleted or rotated key, so persist deltas; no retroactive history; missing data is not zero. Field semantics not verified on live servers. Limits/quotas are a separate, larger task.
 
 - [x] **Done in 1.18.0 (footer link):** show a link to the project's GitHub repository (<https://github.com/mrB4el/The-One-VPN-portal>) on the portal pages, e.g. a footer visible on login, employee and admin views.

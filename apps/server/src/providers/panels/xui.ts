@@ -32,7 +32,8 @@ const clientInventory = ack.extend({ obj: z.array(inbound.extend({
 // LucX auxiliary listeners are inventory only, never provisioning targets.
 const lucxInbound = inbound.extend({
   remark: z.string().trim().max(80).regex(/^[\p{L}\p{N} _().-]+$/u).optional().catch(undefined),
-  protocol: inbound.shape.protocol.or(z.enum(["cover", "tproxy", "gateway"])),
+  protocol: inbound.shape.protocol.or(z.enum(["cover", "tproxy", "gateway", "telemt", "naive", "olcrtc",
+    "qwdtt", "mrtt", "masterdns", "aivpn", "openflux", "mieru", "trusttunnel", "anytls", "wgosocks"])),
 });
 function inventoryRow(version: string) {
   return lucx.isRelease(version) ? lucxInbound : inbound;

@@ -100,6 +100,16 @@ it("auto member uses only the pinned proxy and the current local inbound webPass
   await expect(check()).rejects.toThrow();
   expect(calls).toBe(2);
 });
+it("keeps the inventory usable next to other LucX protocols", async () => {
+  const others = ["telemt", "naive", "olcrtc", "qwdtt", "mrtt", "masterdns", "aivpn", "openflux",
+    "mieru", "trusttunnel", "anytls", "wgosocks"].map((protocol, i) => ({id: 100 + i, enable: true, protocol, port: 2000 + i}));
+  const send: typeof fetch = async url => Response.json({
+    success: true,
+    obj: String(url).endsWith("status") ? {panelGuid: guid, panelVersion: "3.13.5-lucx.435"} : [...rows, ...others],
+  });
+  const inventory = await new XuiClient(base, "test", send).inventory(guid);
+  expect(inventory.rows).toHaveLength(rows.length + others.length);
+});
 it("accepts LucX .434 inventory and rejects unknown LucX patch versions", async () => {
   const reply = (panelVersion: string): typeof fetch => async url => Response.json({
     success: true,
