@@ -226,6 +226,9 @@ export function Shell({
         <footer>
           <span>v{version}</span>
           <span>{brand.organizationName || brand.productName}</span>
+          <a href="https://github.com/mrB4el/The-One-VPN-portal" rel="noreferrer" target="_blank">
+            GitHub
+          </a>
           {brand.supportUrl && (
             <a href={brand.supportUrl} rel="noreferrer" target="_blank">
               {t("support")}

@@ -234,7 +234,7 @@ is green (suite 7/7; full suite 69/69). The assertion was **not** weakened.
 
 ## 5. Next steps (suggested order)
 
-- [ ] **Backlog:** show a link to the project's GitHub repository (<https://github.com/mrB4el/The-One-VPN-portal>) on the portal pages, e.g. a footer visible on login, employee and admin views.
+- [x] **Done, unreleased (footer link):** show a link to the project's GitHub repository (<https://github.com/mrB4el/The-One-VPN-portal>) on the portal pages, e.g. a footer visible on login, employee and admin views.
 
 C first slice is implemented locally: [UI demo](../../README.md#local-ui-demo-git-bash--wsl), employee quotas/OS guides, admin navigation, [validated config export](../web-branding.md), C3 server-side branding, [C3.2 IdP controls](../multi-oidc.md) and [C3.3 web session limits](../environment.md#web-session-limit-c33). Real IdP staging and real device issuance remain the next acceptance step. Device keys and rotation are implemented; the remaining panel limitation is the 3X-UI global-sweep revocation mode, not local key creation.
 

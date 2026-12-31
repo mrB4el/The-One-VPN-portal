@@ -38,6 +38,12 @@ afterEach(async () => {
   host.remove();
   vi.unstubAllGlobals();vi.restoreAllMocks();
 });
+it('links the project repository from the footer', () => {
+  const link = host.querySelector<HTMLAnchorElement>('footer a[href="https://github.com/mrB4el/The-One-VPN-portal"]');
+  expect(link?.textContent).toBe('GitHub');
+  expect(link?.rel).toBe('noreferrer');
+});
+
 it('refresh reloads access on the same route', async () => {
   expect(host.textContent).toContain('team-1');
   await click('Обновить');

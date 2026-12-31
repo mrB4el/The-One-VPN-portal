@@ -6,6 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- The page footer links to the project repository on GitHub.
 - Administrators see, per panel, how many removed device keys have no revocation evidence.
 
 ## [1.17.0] - 2026-12-31
