@@ -5,7 +5,8 @@
 > snapshot at the top accurate; move finished items from *Open issues* into *Done*.
 
 - **Last updated:** 2026-12-31
-- **Current release:** 1.19.0 (`977a559`), live 2026-12-31. CI 52977661143 / 52978269517, S3 backup 14:09 UTC. Health, SPA, providers and CORS verified.
+- **Current release:** 1.19.1 (`5fd95ce`), live 2026-12-31. CI 52991238800 / 52991864400 including logical restore passed. 479 server, 94 web tests. S3 `pgfresh115` 15:41 UTC, 8.14 MB. No migration. Health, footer, SPA, providers and CORS verified. Web/API/Postgres healthy, Worker running without healthcheck. No real device operations during smoke.
+- **Previous release:** 1.19.0 (`977a559`), live 2026-12-31. CI 52977661143 / 52978269517, S3 backup 14:09 UTC. Health, SPA, providers and CORS verified.
 - **Previous release:** 1.18.2 (`74c84a3`, tag `v1.18.2`), live 2026-12-31: CI 52962472212 / 52963205561 green, `pgfresh115` S3 backup 12:26 UTC, no migration. Web/API/Postgres healthy, Worker running without healthcheck. Verified footer, healthz, providers and CORS. Owner confirmed removal and successful new issuance after rollout.
 - **Previous release:** 1.18.1 (`71ccc33`), LucX .435 support, deployed 2026-12-31.
 - **Previous release:** 1.18.0 (`e3962fa`, tag `v1.18.0`), live 2026-12-31: CI 52937944207 and 52938683490 green, `pgfresh115` S3 backup 09:28 UTC, no migration, web/API/Postgres healthy.
