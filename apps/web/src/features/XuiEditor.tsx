@@ -41,12 +41,15 @@ const post = (path: string, data: object) =>
 export function XuiEditor({ refresh }: { refresh: () => void }) {
   const [created, select] = useState("");
   const [generation, reload] = useState(0);
+  const [connectNew, setConnectNew] = useState(false);
   const { data, failure } = useResource(load, generation);
   const { error, t } = useUI();
   if (failure) return <p role="alert">{error(failure)}</p>;
   if (!data) return <p role="status">{t("loading")}</p>;
-  return <Editor catalog={data} refresh={refresh} created={created} onRegistered={id => {
+  return <Editor catalog={data} refresh={refresh} created={created}
+    connectNew={connectNew} onConnectStarted={() => setConnectNew(false)} onRegistered={id => {
     select(id);
+    setConnectNew(true);
     reload(n => n + 1);
   }} onRemoved={id => {
     if (id === created) select("");
@@ -55,9 +58,11 @@ export function XuiEditor({ refresh }: { refresh: () => void }) {
 }
 function Editor({
   catalog: { panels, profiles, groups, targets = [], canRegister },
-  refresh, created, onRegistered, onRemoved,
+  refresh, created, connectNew, onConnectStarted, onRegistered, onRemoved,
 }: {
   created: string;
+  connectNew: boolean;
+  onConnectStarted: () => void;
   onRegistered: (id: string) => void;
   onRemoved: (id: string) => void;
   catalog: Catalog;
@@ -147,6 +152,7 @@ function Editor({
         profile: draft.profile,
       })) as Report;
       const { inbounds } = result;
+      if (!Array.isArray(inbounds)) throw new Error();
       list(result);
       set({
         ...draft,
@@ -160,6 +166,14 @@ function Editor({
       });
     });
   }
+  // A just-registered panel continues straight to its first connection; the probe only reads.
+  useEffect(() => {
+    if (!connectNew || !profiles.includes(created)) return;
+    onConnectStarted();
+    setOpen(true);
+    setFormOpened(n => n + 1);
+    probe();
+  }, []);
   const removable = (target: Target) =>
     typeof target.removalRevision === "string" && target.removalRevision.length > 0 &&
     !target.readOnly && !target.assigned && !panels.some(panel => panel.profile === target.id);

@@ -730,11 +730,16 @@ it("disables CSQTT Native verification fields while services are saving", async 
   expect(host.querySelector('input[name="memberCheckBase"]')).toBeNull();
 });
 
-it("registers another panel through a write-only profile form", async () => {
+it("registers another panel through a write-only profile form, then opens its connection", async () => {
   vi.spyOn(navigator, "language", "get").mockReturnValue("en");
   document.body.append(host);
   const writes: unknown[] = [];
+  const probes: unknown[] = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/xui/probe")) {
+      probes.push(JSON.parse(String(init?.body)));
+      return Response.json({version:"3.12.0",total:1,inbounds:[{id:7,port:443,protocol:"VLESS"}]});
+    }
     if (url.endsWith("/xui/profiles")) {
       writes.push(JSON.parse(String(init.body)));
       return Response.json({id:"east",revision:"rev"});
@@ -759,6 +764,9 @@ it("registers another panel through a write-only profile form", async () => {
   expect(host.textContent).toContain("east");
   expect([...host.querySelectorAll("select")].find(s=>s.textContent?.includes("east"))?.value).toBe("east");
   expect(host.innerHTML).not.toContain(data.token);
+  await act(async () => {});
+  expect(probes).toEqual([{profile:"east"}]);
+  expect(host.querySelector<HTMLSelectElement>(".panel-connection-form select")?.value).toBe("east");
 });
 
 it("registers a CSQTT-only LucX profile without a subscription base", async () => {
