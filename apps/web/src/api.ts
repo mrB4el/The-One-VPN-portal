@@ -250,9 +250,14 @@ export async function getAdminPanels() {
   return (await request("/api/admin/panels")) as { panels: PanelSummary[] };
 }
 
-export async function getAdminJobs(status?: string, limit = 50): Promise<{ jobs: SyncJobRow[] }> {
-  const suffix = status !== undefined ? `&status=${encodeURIComponent(status)}` : "";
-  return (await request(`/api/admin/jobs?limit=${limit}${suffix}`)) as { jobs: SyncJobRow[] };
+export async function getAdminJobs(status?: string, limit = 50,
+  scope: {backendId?:string; userId?:string; before?:number} = {}) {
+  const query = new URLSearchParams({limit:String(limit)});
+  if (status) query.set(status === "issues" || status === "overdue" ? "view" : "status", status);
+  if (scope.backendId) query.set("backendId",scope.backendId);
+  if (scope.userId) query.set("userId",scope.userId);
+  if (scope.before) query.set("before",String(scope.before));
+  return (await request(`/api/admin/jobs?${query}`)) as { jobs: SyncJobRow[]; nextBefore?:number|null };
 }
 
 export async function getAdminAudit(limit = 50): Promise<{ events: AuditRow[] }> {
@@ -316,5 +321,5 @@ export async function resyncUser(id: number): Promise<ActionResponse> {
   return result;
 }
 export async function getAdminSummary() {
-  return await request('/api/admin/summary') as Record<'total'|'blocked'|'pending'|'failed',number>;
+  return await request('/api/admin/summary') as Record<'total'|'blocked'|'pending'|'failed'|'issues'|'overdue'|'running',number>;
 }

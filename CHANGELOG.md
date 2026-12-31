@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.20.0] - 2026-12-31
+
+- Global queue console: open pending, running, delayed or failed/unsupported jobs across all panels. Inspect a panel's failures directly from Overview.
+- Filter by user and backend, browse beyond the first 50 jobs, and discard retry confirmations when changing the selection. No database migration.
+
 ## [1.19.1] - 2026-12-31
 
 - Hide stale removal retries and recovery times after assignment or device changes. Skip automatic panel probes for obsolete targets.

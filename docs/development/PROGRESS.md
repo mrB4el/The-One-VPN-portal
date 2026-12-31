@@ -296,6 +296,9 @@ docker compose up -d --build
 
 ## 7. Change log
 
+### 2026-12-31 — 1.20.0 global queue console
+- All-panel issue and delay counters, scoped filters, ID cursor and per-panel drill-down. Admin-only retry stays attempt-bound and limited to visible rows. No migrations. Server 480 and web 96 tests passed; typecheck/build passed.
+
 ### 2026-12-31 — 1.19.1 removal recovery
 - Reproduced stale retry hints and a redundant remote probe after assignment changes. List and worker now check current targets; transactional checks remain mandatory. Focused tests passed including concurrent admin/worker recovery and a second refusal after a successful probe. No migrations. Added logical restore verification to stack CI.
 

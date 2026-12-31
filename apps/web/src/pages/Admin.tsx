@@ -44,12 +44,13 @@ const metrics = {
   pending: Clock3,
   failed: CircleAlert,
 };
-function Summary({ revision }: { revision: number }) {
+function Summary({ revision, open, busy }: { revision: number; open:(filter:string)=>void; busy:boolean }) {
   const { t, error } = useUI();
   const { data, failure } = useResource(getAdminSummary, revision);
   if (failure) return <p role="alert">{error(failure)}</p>;
   if (!data) return <p role="status">{t("loading")}</p>;
   return (
+    <>
     <dl className="metrics">
       {(Object.keys(metrics) as (keyof typeof metrics)[]).map((key) => {
         const Icon = metrics[key];
@@ -64,6 +65,13 @@ function Summary({ revision }: { revision: number }) {
         );
       })}
     </dl>
+    {typeof data.overdue === "number" && <div className="queue-pulse" role="group" aria-label={t("adm_queueGlobal")}>
+      <strong>{t("adm_queueGlobal")}</strong>
+      {([ ["PENDING",data.pending], ["RUNNING",data.running], ["overdue",data.overdue], ["issues",data.issues] ] as const)
+        .map(([filter,count]) => <button key={filter} className="btn" data-queue={filter} disabled={busy}
+          onClick={()=>open(filter)}>{t("adm_"+filter)} <b>{count}</b></button>)}
+    </div>}
+    </>
   );
 }
 
@@ -72,7 +80,9 @@ const recentEvents = () => getAdminAudit(5);
 type Destination = "panels" | "jobs" | "audit";
 
 
-function Overview({ revision, go, manage }: { manage: boolean; revision: number; go: (tab: Destination) => void }) {
+function Overview({ revision, go, manage, openPanel }: {
+  manage: boolean; revision: number; go: (tab: Destination) => void; openPanel:(id:number)=>void;
+}) {
   const { t, date } = useUI();
   const panels = useResource(getAdminPanels, revision);
   const jobs = useResource(recentJobs, revision);
@@ -99,6 +109,9 @@ function Overview({ revision, go, manage }: { manage: boolean; revision: number;
                 <strong>{p.name}</strong>
                 <small>{t("adm_assignments")}: {p.assignments} · {t("adm_panelQueued")}: {p.queued}</small>
                 {!!p.unverified && <small className="error-text">{t("adm_panelUnverified")}: {p.unverified}</small>}
+                {!!p.issues && <button className="btn" data-panel-issues={p.id} onClick={()=>openPanel(p.id)}>
+                  {t("adm_issues")}: {p.issues}
+                </button>}
                 {manage && p.enabled && p.capabilities?.monitoring && <>
                   <button className="btn" aria-expanded={selected === p.id}
                     onClick={() => select(selected === p.id ? undefined : p.id)}>
@@ -164,6 +177,11 @@ export function AdminPage({
 }) {
   const { t } = useUI();
   const [tab, go] = useState<(typeof tabs)[number]>(manage ? "overview" : "users");
+  const [queue, selectQueue] = useState({filter:"",backend:"",key:0});
+  function openQueue(filter="",backend="") {
+    selectQueue(previous=>({filter,backend,key:previous.key+1}));
+    go("jobs");
+  }
   const [revision, refresh] = React.useReducer((n) => n + 1, 0);
   const [busy, lock] = useState(false);
   return (
@@ -186,7 +204,7 @@ export function AdminPage({
                 aria-current={tab === key ? "page" : undefined}
                 aria-pressed={tab === key}
                 disabled={busy}
-                onClick={() => go(key)}
+                onClick={() => key === "jobs" ? openQueue() : go(key)}
               >
                 {React.createElement(icons[key], {
                   size: 18,
@@ -197,10 +215,11 @@ export function AdminPage({
             ))}
         </nav>
         <div className="workbody">
-          <Summary revision={revision} />
+          <Summary revision={revision} open={openQueue} busy={busy} />
           <h2>{t(tab === "brand" ? "c_brand" : "adm_" + tab)}</h2>
           {tab === "overview" ? (
-            <Overview manage={manage === true} revision={revision} go={go} />
+            <Overview manage={manage === true} revision={revision} openPanel={id=>openQueue("issues",String(id))}
+              go={destination=>destination === "jobs" ? openQueue() : go(destination)} />
           ) : tab === "security" && manage ? (
             <SecurityEditor key={revision} {...{busy, lock}} />
           ) : tab === "idp" && manage ? (
@@ -215,7 +234,7 @@ export function AdminPage({
               {manage && <PanelEditors key={revision} refresh={refresh} />}
             </>
           ) : tab === "jobs" ? (
-            <Jobs {...{revision, manage, busy, lock, refresh}} />
+            <Jobs key={queue.key} initial={queue} {...{revision, manage, busy, lock, refresh}} />
           ) : (
             <Audit revision={revision} />
           )}
@@ -798,7 +817,8 @@ function Panels({ revision }: { revision: number }) {
   );
 }
 
-function Jobs({ revision, manage, busy, lock, refresh }: {
+function Jobs({ revision, manage, busy, lock, refresh, initial }: {
+  initial: {filter:string; backend:string};
   revision: number; manage?: boolean; busy: boolean;
   lock: (busy: boolean) => void; refresh: () => void;
 }) {
@@ -811,8 +831,17 @@ function Jobs({ revision, manage, busy, lock, refresh }: {
   React.useEffect(() => { review(undefined); setBulk(undefined); }, [revision]);
   const isRetryable = (j: SyncJobRow) =>
     (j.status === "FAILED" || j.status === "UNSUPPORTED") && j.retryCandidate && (j.action === "resync" || j.action === "suspend");
-  const [status, set] = useState("");
-  const load = useCallback(() => getAdminJobs(status || undefined), [status]);
+  const [status, set] = useState(initial.filter);
+  const [backendId, backend] = useState(initial.backend);
+  const [userId, user] = useState("");
+  const [pages, paginate] = useState<number[]>([]);
+  const before = pages.at(-1);
+  function navigate(stack:number[] = []) {
+    review(undefined); setBulk(undefined); reportBulk(undefined); report(undefined); fail(undefined);
+    paginate(stack);
+  }
+  const load = useCallback(() => getAdminJobs(status || undefined, 50, {before, backendId, userId}),
+    [status, before, backendId, userId]);
   const { data, failure } = useResource(load, revision);
   const eligible = (data?.jobs ?? []).filter(isRetryable);
   async function retry() {
@@ -881,21 +910,36 @@ function Jobs({ revision, manage, busy, lock, refresh }: {
           aria-label={t("adm_status")}
           value={status}
           disabled={busy}
-          onChange={(e) => { review(undefined); setBulk(undefined); set(e.target.value); }}
+          onChange={(e) => { navigate(); set(e.target.value); }}
         >
           <option value="">{t("adm_all")}</option>
+          <option value="overdue">{t("adm_overdue")}</option>
+          <option value="issues">{t("adm_issues")}</option>
           {jobStates.map((s) => (
             <option key={s} value={s}>
               {t("adm_" + s)}
             </option>
           ))}
         </select>
+        <label>{t("adm_server")} ID <input name="backendId" inputMode="numeric" disabled={busy} value={backendId}
+          onChange={e=>{navigate(); backend(e.target.value);}} /></label>
+        <label>{t("adm_user")} ID <input name="userId" inputMode="numeric" disabled={busy} value={userId}
+          onChange={e=>{navigate(); user(e.target.value);}} /></label>
+        <button className="btn" disabled={busy} onClick={()=>{navigate(); set(""); backend(""); user("");}}>{t("adm_clearQueue")}</button>
         {manage && (
-          <button className="btn" disabled={busy || !eligible.length || !!pending} onClick={askBulk}>
+          <button className="btn" disabled={busy || !eligible.length || !!pending || !!bulk} onClick={askBulk}>
             {t("adm_retryFailed")}
           </button>
         )}
         <span className="muted">{t("adm_queue")}</span>
+      </div>
+      <div className="toolbar">
+        <button className="btn" disabled={busy || !pages.length} onClick={()=>navigate(pages.slice(0,-1))}>{t("adm_prev")}</button>
+        <span role="status">{t("adm_queuePage", {page:pages.length+1})}</span>
+        <button className="btn" disabled={busy || !data?.nextBefore} onClick={()=>{
+          if (data?.nextBefore) navigate([...pages,data.nextBefore]);
+        }}>{t("adm_next")}</button>
+        {status === "overdue" && <small>{t("adm_overdueHint")}</small>}
       </div>
       <p className="muted">{t("c_retryPolicy")}</p>
       {created && <p role="status">{t("c_queued")} #{created}</p>}

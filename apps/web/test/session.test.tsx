@@ -86,6 +86,57 @@ it('monitors by capability, not provider name, and drops obsolete readings on fa
   expect(host.querySelector('.overview [role=alert]')).toBeTruthy();
 });
 
+it('queue console opens overdue work and clears confirmations on navigation', async()=>{
+  const urls:URL[]=[];
+  vi.stubGlobal('fetch',async(url:string,init?:RequestInit)=>{
+    const u=new URL(url,location.origin);
+    if(init?.method==='POST') throw Error('unexpected write');
+    if(u.pathname.endsWith('/summary')) return Response.json({total:18,blocked:1,pending:4,failed:2,issues:5,overdue:3,running:2});
+    if(u.pathname.endsWith('/jobs')) urls.push(u);
+    return Response.json({panels:[],events:[],jobs:[{id:90,userId:2,backendId:7,status:'FAILED',attempts:5,
+      maxAttempts:5,action:'suspend',retryCandidate:true}],nextBefore:u.searchParams.has('before')?null:90});
+  });
+  await act(async()=>root.render(<AdminPage manage onSignOut={async()=>{}}/>));
+  const overdue=host.querySelector<HTMLButtonElement>('[data-queue="overdue"]');
+  expect(overdue?.textContent).toContain('3');
+  await act(async()=>overdue!.click());
+  const query=()=>urls.at(-1)!.searchParams;
+  expect(query().get('view')).toBe('overdue');
+  await click('Повторить задачу');
+  expect(host.querySelector('[role=alertdialog]')).toBeTruthy();
+  await click('Далее');
+  expect(host.querySelector('[role=alertdialog]')).toBeNull();
+  expect(query().get('before')).toBe('90');
+  await click('Назад');
+  expect(query().has('before')).toBe(false);
+  await click('Повторить неудачные');
+  await act(async()=>setInput(host.querySelector<HTMLInputElement>('input[name=backendId]')!,'7'));
+  expect(host.querySelector('[role=alertdialog]')).toBeNull();
+  expect(query().get('backendId')).toBe('7');
+  await act(async()=>setInput(host.querySelector<HTMLInputElement>('input[name=userId]')!,'2'));
+  expect(query().get('userId')).toBe('2');
+  expect(query().get('view')).toBe('overdue');
+  await click('Сбросить фильтры');
+  expect(query().toString()).toBe('limit=50');
+});
+
+it('queue console opens a panel issue list without leaking filters between tabs',async()=>{
+  const urls:URL[]=[];
+  vi.stubGlobal('fetch',async(url:string)=>{
+    const u=new URL(url,location.origin);
+    if(u.pathname.endsWith('/jobs')) urls.push(u);
+    return Response.json({panels:[{id:7,name:'Oslo',enabled:true,assignments:1,issues:4,queued:0}],events:[],jobs:[]});
+  });
+  await act(async()=>root.render(<AdminPage manage onSignOut={async()=>{}}/>));
+  const open=host.querySelector<HTMLButtonElement>('[data-panel-issues="7"]');
+  expect(open?.textContent).toContain('4');
+  await act(async()=>open!.click());
+  expect(urls.at(-1)?.searchParams.get('backendId')).toBe('7');
+  expect(urls.at(-1)?.searchParams.get('view')).toBe('issues');
+  await click('Задачи');
+  expect(urls.at(-1)?.search).toBe('?limit=50');
+});
+
 it('opens admin overview, isolates audit failures and links to jobs', async () => {
   let broken = false;
   const createdAt = '2026-12-23T12:00:00Z';

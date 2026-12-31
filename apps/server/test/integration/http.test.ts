@@ -951,6 +951,39 @@ it("reveals only confirmed, owner-bound CSQTT with CSRF and rejects transplanted
   } finally {await local.close()}
 });
 
+it("queue console filters before cursor pagination and isolates overdue work", async () => {
+  const {sessionId} = await seedUser("queue-operator", "OPERATOR");
+  const owner = await seedUser("queue-owner", "USER");
+  const panel = await db.backend.create({data:{name:"queue-lab",kind:"fixture",baseUrl:"https://private.invalid",credentialsRef:"hidden"}});
+  const scope = `backendId=${panel.id}&userId=${owner.userId}`;
+  const get = (query:string, session=sessionId) => app.inject({url:`/api/admin/jobs?${query}`,cookies:{[cfg.cookieName]:session}});
+  const add = (status:"FAILED"|"UNSUPPORTED"|"PENDING"|"RUNNING", time:Date, userId=owner.userId) =>
+    db.syncJob.create({data:{backendId:panel.id,userId,status,action:"suspend",availableAt:time,
+      startedAt:status==="RUNNING"?time:null,idempotencyKey:crypto.randomUUID(),payloadJson:{private:"hidden"}}});
+  const old = new Date(Date.now()-600000);
+  const summary = async () => (await app.inject({url:"/api/admin/summary",cookies:{[cfg.cookieName]:sessionId}})).json();
+  const baseline = await summary();
+  const first = await add("FAILED",old);
+  const second = await add("UNSUPPORTED",old);
+  const pending = await add("PENDING",old);
+  const running = await add("RUNNING",old);
+  await add("PENDING",new Date(Date.now()+60000));
+  await add("RUNNING",new Date());
+  await add("FAILED",old,(await seedUser("queue-other","USER")).userId);
+  expect(await summary()).toMatchObject({issues:baseline.issues+3,overdue:baseline.overdue+2,running:baseline.running+2});
+  const issues = `${scope}&view=issues&limit=1`;
+  expect((await get(issues,owner.sessionId)).statusCode).toBe(403);
+  const page = await get(issues);
+  expect(page.json()).toMatchObject({jobs:[{id:second.id,retryCandidate:false}],nextBefore:second.id});
+  expect(page.body).not.toContain("hidden");
+  await add("FAILED",old);
+  expect((await get(`${issues}&before=${second.id}`)).json()).toMatchObject({jobs:[{id:first.id}],nextBefore:null});
+  expect((await get(`${scope}&view=overdue`)).json().jobs.map((j:{id:number})=>j.id)).toEqual([running.id,pending.id]);
+  for(const invalid of ["view=bogus","view=issues&status=DONE","before=-1","backendId=0","userId=1e2","userId=2147483648"])
+    expect((await get(invalid)).statusCode).toBe(400);
+  await db.syncJob.deleteMany({where:{backendId:panel.id}});
+});
+
 it("xui gate exposes only operator inventory", async () => {
   const get = (sessionId: string) => app.inject({url:"/api/admin/panels",cookies:{[cfg.cookieName]:sessionId}});
   expect((await get((await seedUser("inventory-user","USER")).sessionId)).statusCode).toBe(403);

@@ -85,6 +85,13 @@ export async function adminRoutes(
   const readOpts = { preHandler: [sessionGuard, roleGuard] };
   const writeOpts = { preHandler: [sessionGuard, roleGuard, csrfGuard] };
 
+  // Queue age is a local signal, not proof that a worker or panel is down.
+  const issueJobs: Prisma.SyncJobWhereInput = {status:{in:["FAILED","UNSUPPORTED"]}};
+  const overdueJobs = (now=Date.now()): Prisma.SyncJobWhereInput => ({OR:[
+    {status:"PENDING",availableAt:{lt:new Date(now - 300_000)}},
+    {status:"RUNNING",OR:[{startedAt:null},{startedAt:{lt:new Date(now - 60_000)}}]},
+  ]});
+
   // ---------- read ----------
 
   app.get("/api/admin/panels", readOpts, async () => {
@@ -141,11 +148,13 @@ export async function adminRoutes(
   });
 
   app.get("/api/admin/summary", readOpts, async () => {
-    const [total,blocked,pending,failed] = await db.$transaction([
+    const [total,blocked,pending,failed,unsupported,running,overdue] = await db.$transaction([
       db.user.count(), db.user.count({where:{adminBlocked:true}}),
       db.syncJob.count({where:{status:"PENDING"}}), db.syncJob.count({where:{status:"FAILED"}}),
+      db.syncJob.count({where:{status:"UNSUPPORTED"}}), db.syncJob.count({where:{status:"RUNNING"}}),
+      db.syncJob.count({where:overdueJobs()}),
     ], {isolationLevel:"RepeatableRead"});
-    return {total,blocked,pending,failed};
+    return {total,blocked,pending,failed,running,overdue,issues:failed+unsupported};
   });
 
   app.get("/api/admin/users", readOpts, async (req) => {
@@ -290,17 +299,23 @@ export async function adminRoutes(
   });
 
   app.get("/api/admin/jobs", readOpts, async (req) => {
-    const query = req.query as Record<string, string | undefined>;
-    const limit = clampInt(query.limit, 50, 1, 200);
-    const status = z.nativeEnum(JobStatus).optional().safeParse(query.status);
-    if (!status.success) throw new ApiError("INVALID_REQUEST", "Invalid job status", 400);
-    const where = status.data ? { status: status.data } : {};
-    const jobs = await db.syncJob.findMany({
+    const id = z.string().regex(/^[1-9]\d{0,9}$/).transform(Number).pipe(z.number().max(2147483647));
+    const parsed = z.object({
+      limit:z.string().optional(), status:z.nativeEnum(JobStatus).optional(),
+      view:z.enum(["issues","overdue"]).optional(), before:id.optional(),
+      backendId:id.optional(), userId:id.optional(),
+    }).strict().safeParse(req.query);
+    if (!parsed.success || (parsed.data.view && parsed.data.status))
+      throw new ApiError("INVALID_REQUEST", "Invalid job filter", 400);
+    const {status,view,before,backendId,userId} = parsed.data;
+    const limit = clampInt(parsed.data.limit, 50, 1, 200);
+    const page = await db.syncJob.findMany({
       include: { backend: true },
-      where,
-      orderBy: { createdAt: "desc" },
-      take: limit,
+      where: { backendId, userId, id:before ? {lt:before} : undefined,
+        ...(view === "overdue" ? overdueJobs() : view === "issues" ? issueJobs : {status}) },
+      orderBy: { id: "desc" }, take: limit + 1,
     });
+    const jobs = page.slice(0,limit);
     const removals = await currentRemovals(db, jobs, panel => modules.devicePolicy(panel));
     const candidates = req.user?.role === "ADMIN" ? jobs.filter(job => resyncCandidate(modules, job)) : [];
     const latest = candidates.length ? await db.syncJob.groupBy({
@@ -310,6 +325,7 @@ export async function adminRoutes(
     const latestIds = new Set(latest.map(row => row._max.id));
     const resyncIds = new Set(candidates.filter(job => latestIds.has(job.id)).map(job => job.id));
     return {
+      nextBefore: page.length > limit ? jobs[limit-1]!.id : null,
       jobs: jobs.map((j) => ({
         recoveryCheckAt: removals.get(j.id) ?? null,
         maxAttempts: Math.max(MAX_ATTEMPTS, j.attempts + (j.status === "PENDING" ? 1 : 0)),

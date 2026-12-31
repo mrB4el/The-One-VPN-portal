@@ -111,7 +111,15 @@ with sync_playwright() as pw:
           UPDATE "SyncJob" SET status='FAILED',attempts=5,"completedAt"=now(),"lastError"='XUI_SUB_UNVERIFIED'
             WHERE action='resync' AND "userId"=(SELECT id FROM "User" WHERE subject='employee');
           COMMIT;""")
-        click('Задачи')
+        click('Обновить')
+        click('Обзор')
+        admin.locator('[data-panel-issues]').first.click()
+        expect(admin.locator('input[name=backendId]')).to_have_value(sql('SELECT id FROM "Backend"'))
+        expect(admin.locator('.admin-panel select').first).to_have_value('issues')
+        admin.set_viewport_size({'width':375,'height':820})
+        snapshot('queue-mobile')
+        admin.set_viewport_size({'width':1360,'height':920})
+        click('Сбросить фильтры')
         click('Повторить задачу')
         click('Подтвердить')
         expect(admin.get_by_text('В очередь поставлена задача',exact=False)).to_be_visible()

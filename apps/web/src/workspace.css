@@ -191,6 +191,13 @@
   color: var(--card);
   box-shadow: none;
 }
+.queue-pulse {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-block:12px 20px;
+}
+.queue-pulse strong {margin-inline-end:6px; font-size:.9rem}
+.queue-pulse b {font-variant-numeric:tabular-nums; color:var(--accent); margin-inline-start:6px}
+.queue-pulse .btn {min-height:44px; white-space:normal}
+.admin-panel .toolbar input[inputmode="numeric"] {width:8rem; max-width:100%}
 .admin .metrics .card {
   padding: 18px;
   margin: 0;
