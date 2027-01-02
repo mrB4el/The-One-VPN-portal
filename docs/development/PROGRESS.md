@@ -243,7 +243,7 @@ is green (suite 7/7; full suite 69/69). The assertion was **not** weakened.
 
 ### Someday (not planned)
 
-- Drop the hard LucX panel version allowlist: accept newer versions, and show that the integration targets them but state the last verified one (currently `3.13.5-lucx.435`, checked 2026-12-31). Keep responses strictly validated so an incompatible panel still fails closed.
+
 - Per-user traffic totals. Source: per-client `up`/`down` in 3X-UI/LucX (VLESS, AWG); CSQTT Native only from the member server `GET /api/clients` (LucX meters the CSQTT core as a whole). Counters are cumulative and vanish with a deleted or rotated key, so persist deltas; no retroactive history; missing data is not zero. Field semantics not verified on live servers. Limits/quotas are a separate, larger task.
 
 - [x] **Done in 1.18.0 (footer link):** show a link to the project's GitHub repository (<https://github.com/mrB4el/The-One-VPN-portal>) on the portal pages, e.g. a footer visible on login, employee and admin views.
@@ -297,6 +297,10 @@ docker compose up -d --build
 ---
 
 ## 7. Change log
+
+### 2027-01-02 — 1.21.0 compatibility
+- LucX x.y.z-lucx.N now selects the variant independently of test coverage. On untested builds discovery validates clients/list in addition to inventory. No write probe; worker ownership/target checks remain mandatory. Last tested .435 (isolated AWG and CSQTT client CRUD, not active session termination). No migration.
+- Release manifest inspection retries after 5/10/20/40 seconds; fail after five unsuccessful attempts.
 
 ### 2026-12-31 — 1.20.1 partial bulk retry
 - `retry-failed` returns `queued`, `skipped`, `failed`, `skippedIds`, `failedIds`; UI lists them. 200/201 boundary and injected database failure covered.

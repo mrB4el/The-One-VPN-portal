@@ -191,6 +191,9 @@ export class XuiClient {
     if (!parsed.success) throw failure("XUI_RESPONSE");
     const rows: XuiInbound[] = parsed.data.obj;
     if (new Set(rows.map(row => row.id)).size !== rows.length) throw failure("XUI_RESPONSE");
+    // A compatible inventory alone does not establish access to the ownership API.
+    if (lucx.isRelease(status.panelVersion) && !lucx.isTested(status.panelVersion) &&
+        !lucx.supportsClientList(await this.request("clients/list"))) throw failure("XUI_RESPONSE");
     const awg31 = lucx.isRelease(status.panelVersion) ? this.awgIds(data) : [];
     const awg30 = lucx.isRelease(status.panelVersion) ? this.awgIds(data,"3") : [];
     return { version: status.panelVersion, rows, ...(awg30.length ? {awg30} : {}), ...(awg31.length ? {awg31} : {}) };
@@ -418,7 +421,7 @@ export class XuiClient {
   private async checkedStatus(signal?: AbortSignal) {
     const parsed = statusEnvelope.safeParse(await this.request("server/status", undefined, signal));
     if (!parsed.success) throw failure("XUI_RESPONSE");
-    if (!["3.12.0", "3.13.0", ...lucx.releases].includes(parsed.data.obj.panelVersion)) {
+    if (!["3.12.0", "3.13.0"].includes(parsed.data.obj.panelVersion) && !lucx.isRelease(parsed.data.obj.panelVersion)) {
       throw new ApiError("BACKEND_UNSUPPORTED", "XUI_VERSION", 501);
     }
     return parsed.data.obj;

@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.21.0] - 2027-01-02
+
+- LucX compatibility: accept numbered LucX builds without a portal update. Untested releases must pass read-only inventory and client API checks during discovery. Existing identity, ownership and protocol checks still apply.
+- Show the detected and last tested LucX versions in the connection editor. Warn about untested builds. Stock 3X-UI support is unchanged.
+- Retry release manifest inspection up to five times before failing publication.
+
 ## [1.20.1] - 2026-12-31
 
 - Bulk retry no longer aborts with a generic error when one job fails: the rest are processed, and skipped and failed job IDs are shown.

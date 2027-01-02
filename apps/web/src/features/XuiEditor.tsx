@@ -96,7 +96,7 @@ function Editor({
   const formRef = useRef<HTMLFormElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   type Listener = { id:number; port:number; protocol?:string; native?:true; remark?:string; reason?:"remote"|"unsupported"|"member"|"subscription"|"disabled" };
-  type Report = { inventory?: Listener[]; version: string; total: number; inbounds: Listener[]; revocationIsolation?: boolean; mcpEnabled?: boolean };
+  type Report = { lastTested?: string; tested?: boolean; inventory?: Listener[]; version: string; total: number; inbounds: Listener[]; revocationIsolation?: boolean; mcpEnabled?: boolean };
   const [report, list] = useState<Report>();
   const ports = report?.inbounds;
   const native = ports?.find(r=>r.id===draft.inboundId && r.protocol===draft.protocol)?.native;
@@ -385,7 +385,11 @@ function Editor({
                 {t("x_probe")}
               </button>
             </div>
-            {report && <p role="status">3X-UI {report.version} · {t("x_connected")} {report.inbounds.length}/{report.total}</p>}
+            {report && <p role="status">{report.lastTested ? "LucX" : "3X-UI"} {report.version} · {t("x_connected")} {report.inbounds.length}/{report.total}</p>}
+            {report?.lastTested && <p>
+              {t("x_lastTested", { version: report.lastTested })}
+              {report.tested === false && <> {t("x_untested")}</>}
+            </p>}
             {report?.version === "3.13.0" && (
               <p role="status">{t(report.mcpEnabled === undefined ? "x_mcpUnknown" : report.mcpEnabled ? "x_mcpOn" : "x_mcpOff")}</p>
             )}

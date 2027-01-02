@@ -17,7 +17,7 @@ import { XuiClient } from "../providers/panels/xui.js";
 import { recordAudit } from "../services/audit.js";
 import { refreshTokens, removeProfile, saveToken } from "../services/xui-tokens.js";
 
-import { isRelease } from "../providers/panels/lucx/adapter.js";
+import { isRelease, isTested, release as lastTested } from "../providers/panels/lucx/adapter.js";
 
 const input = settings
   .extend({
@@ -69,7 +69,7 @@ export function xuiRoutes(
         return {id,port,protocol:kind ?? protocol,remark,reason,...(native?{native:true as const}:{})};
       });
       const inbounds=inventory.filter(r=>!r.reason).map(({id,port,protocol,native})=>({id,port,protocol,native}));
-      return {version,total:rows.length,inbounds,inventory};
+      return {version,lastTested,tested:isTested(version),total:rows.length,inbounds,inventory};
     }
     if (p.memberBase || p.autoMember) throw invalid();
     const inbounds = rows

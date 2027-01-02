@@ -154,7 +154,15 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
       - name: Verify published release manifest
         if: startsWith(github.ref, 'refs/tags/v')
-        run: docker buildx imagetools inspect "ghcr.io/mrb4el/${{ matrix.image }}:${GITHUB_REF_NAME#v}"
+        timeout-minutes: 3
+        run: |
+          image="ghcr.io/mrb4el/${{ matrix.image }}:${GITHUB_REF_NAME#v}"
+          for delay in 0 5 10 20 40; do
+            sleep "$delay"
+            if docker buildx imagetools inspect "$image"; then exit 0; fi
+          done
+          echo "::error::Could not verify $image after five attempts"
+          exit 1
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')

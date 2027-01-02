@@ -303,6 +303,7 @@ it("diagnoses only registered profiles before OIDC setup without exposing upstre
       const report=await app.inject({...post,payload:{profile:luc.id}});
       expect(report.json().inbounds).toEqual([{id:1,port:443,protocol:"AWG3.1"},{id:2,port:444,protocol:"AWG3.0"},{id:4,port:446,protocol:"VLESS"},{id:3,port:445,protocol:"CSQTT"}]);
       expect(report.body).not.toContain(luc.memberKey);
+      expect(report.json()).toMatchObject({tested:true,lastTested:"3.13.5-lucx.435"});
       expect(report.body).not.toContain("hidden");
     } finally { await db.xuiToken.deleteMany({where:{id:{in:["luc_test","@luc_test"]}}}); }
     const verifyProfile = {id:"luc_verify",base:"https://lucverify.invalid/",subBase:"https://links.invalid/sub/",

@@ -6,7 +6,11 @@ import type { vlessIdentity } from "../xui-identity.js";
 
 export const releases = ["3.12.0-lucx.431", "3.12.0-lucx.434", "3.13.5-lucx.435"] as const;
 export const release = releases[releases.length - 1]!;
+// The version identifies the API family, not the available operations.
 export function isRelease(version: string) {
+  return /^\d{1,6}\.\d{1,6}\.\d{1,6}-lucx\.\d{1,9}$/.test(version);
+}
+export function isTested(version: string) {
   return (releases as readonly string[]).includes(version);
 }
 export const protocols = z.enum(["CSQTT", "AWG3.1", "AWG3.0", "VLESS"]);
@@ -20,6 +24,9 @@ const clients = z.object({success:z.literal(true),obj:z.array(z.object({
   email:z.string(), uuid:z.string().nullish(), subId:z.string().nullish(), enable:z.boolean(),
   inboundIds:z.array(z.number().int()).nullable(), privateKey:z.string().nullish(),
 }))});
+export function supportsClientList(data: unknown) {
+  return clients.safeParse(data).success;
+}
 // CSQTT members are not present in settings.clients. Check global ownership before bulkDel.
 export function owned(data:unknown, id:number, identity:ReturnType<typeof vlessIdentity>) {
   const parsed = clients.safeParse(data);

@@ -1352,7 +1352,7 @@ it("lets only an administrator probe a registered 3X-UI profile", async () => {
   vi.stubGlobal("fetch", async (url: string) =>
     Response.json(
       url.endsWith("/probe")
-        ? { version:"3.12.0-lucx.431", total:3, inbounds: [{ id: 9, port: 443, protocol:"VLESS" },{id:14,port:46000,protocol:"CSQTT",native:true}],
+        ? { version:"3.14.0-lucx.451", lastTested:"3.13.5-lucx.435", tested:false, total:3, inbounds: [{ id: 9, port: 443, protocol:"VLESS" },{id:14,port:46000,protocol:"CSQTT",native:true}],
             inventory:[{id:14,port:46000,protocol:"CSQTT",native:true},{id:9,port:443,protocol:"VLESS",remark:"Local"},{id:10,port:445,protocol:"VLESS",remark:"Branch",reason:"remote"}] }
         : url.endsWith("/xui")
           ? {
@@ -1381,6 +1381,9 @@ it("lets only an administrator probe a registered 3X-UI profile", async () => {
   await click("New connection");
   expect(host.textContent).toContain("office");
   await click("Check connection");
+  expect(host.textContent).toContain("LucX 3.14.0-lucx.451");
+  expect(host.textContent).toContain("Last tested: 3.13.5-lucx.435");
+  expect(host.textContent).toContain("This version has not been tested");
   expect(host.textContent).toContain("VLESS #9");
   expect(host.textContent).toContain("Branch");
   const select=host.querySelector<HTMLOptionElement>('option[value="14"]')!.parentElement as HTMLSelectElement;
@@ -1393,7 +1396,7 @@ it("lets only an administrator probe a registered 3X-UI profile", async () => {
   expect(host.querySelector<HTMLOptionElement>('option[value="10"]')?.disabled).toBe(true);
 });
 
-it("lists both supported LucX versions when the panel version is rejected", async () => {
+it("describes the LucX version format instead of listing a fixed allowlist", async () => {
   vi.spyOn(navigator, "language", "get").mockReturnValue("en");
   vi.stubGlobal("fetch", async (url: string) => Response.json(
     url.endsWith("/probe")
@@ -1408,8 +1411,8 @@ it("lists both supported LucX versions when the panel version is rejected", asyn
   await click("VPN panels");
   await click("New connection");
   await click("Check connection");
-  expect(host.textContent).toContain("3.12.0-lucx.431");
-  expect(host.textContent).toContain("3.12.0-lucx.434");
+  expect(host.textContent).toContain("x.y.z-lucx.N");
+  expect(host.textContent).not.toContain("3.12.0-lucx.431");
 });
 
 import { Devices } from "../src/features/Devices";

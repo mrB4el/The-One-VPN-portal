@@ -110,7 +110,7 @@ it("keeps the inventory usable next to other LucX protocols", async () => {
   const inventory = await new XuiClient(base, "test", send).inventory(guid);
   expect(inventory.rows).toHaveLength(rows.length + others.length);
 });
-it("accepts LucX .434 inventory and rejects unknown LucX patch versions", async () => {
+it("checks the client API on untested LucX releases without relaxing stock checks", async () => {
   const reply = (panelVersion: string): typeof fetch => async url => Response.json({
     success: true,
     obj: String(url).endsWith("status") ? {panelGuid: guid, panelVersion} : rows,
@@ -119,7 +119,15 @@ it("accepts LucX .434 inventory and rejects unknown LucX patch versions", async 
   expect(inventory.version).toBe("3.12.0-lucx.434");
   expect(inventory.rows).toHaveLength(2);
   expect((await new XuiClient(base, "test", reply("3.13.5-lucx.435")).inventory(guid)).version).toBe("3.13.5-lucx.435");
-  await expect(new XuiClient(base, "test", reply("3.12.0-lucx.435")).inventory(guid))
+  const future = "3.14.0-lucx.451";
+  const compatible: typeof fetch = async (url, init) => {
+    expect(init?.body).toBeUndefined();
+    return String(url).endsWith("clients/list") ? Response.json({success:true,obj:[]}) : reply(future)(url);
+  };
+  expect((await new XuiClient(base, "test", compatible).inventory(guid)).version).toBe(future);
+  await expect(new XuiClient(base, "test", reply(future)).inventory(guid)).rejects.toThrow("XUI_RESPONSE");
+  await expect(new XuiClient(base, "test", compatible).inventory("different")).rejects.toThrow("XUI_PANEL");
+  await expect(new XuiClient(base, "test", reply("3.14.0")).inventory(guid))
     .rejects.toThrow("XUI_VERSION");
 });
 it("confirms CSQTT Native removal through the configured panel API", async () => {
