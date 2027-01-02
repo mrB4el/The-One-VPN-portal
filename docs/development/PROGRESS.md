@@ -299,6 +299,7 @@ docker compose up -d --build
 ## 7. Change log
 
 ### 2027-01-02 — 1.21.0 compatibility
+- Published `v1.21.0` (`856495b`); branch CI 53261570535 and tag CI 53262060438 green, all three registry manifests verified. Local server 480/480, web 97/97. Production still 1.20.1 pending Coolify rollout.
 - LucX x.y.z-lucx.N now selects the variant independently of test coverage. On untested builds discovery validates clients/list in addition to inventory. No write probe; worker ownership/target checks remain mandatory. Last tested .435 (isolated AWG and CSQTT client CRUD, not active session termination). No migration.
 - Release manifest inspection retries after 5/10/20/40 seconds; fail after five unsuccessful attempts.
 
